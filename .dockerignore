@@ -29,3 +29,5 @@ ssh-secrets/
 *.pfx
 *.sqlite*
 known_hosts
+
+!favicon.svg

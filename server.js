@@ -271,7 +271,7 @@ function adminAPI(method,route,d){
  }
  if(method==='GET'&&route==='/api/state')return {
   hosts:many('SELECT * FROM hosts'),identities:many('SELECT id,host_id,username,enabled FROM identities'),
-  agents:many('SELECT id,name,enabled FROM agents'),grants:many('SELECT * FROM grants'),
+  agents:many('SELECT a.id,a.name,a.enabled,k.id key_id,k.user_id,k.name key_name,k.expires key_expires,k.revoked key_revoked,u.username owner_name FROM agents a LEFT JOIN web_keys k ON k.agent_id=a.id LEFT JOIN web_users u ON u.id=k.user_id'),grants:many('SELECT * FROM grants'),
   leases:many('SELECT * FROM leases WHERE revoked=0 AND expires>?',Date.now()),
   jobs:many('SELECT id,agent_id,identity_id,command,status,created,expires,exit_code FROM jobs ORDER BY created DESC LIMIT 100'),
   audit:many('SELECT * FROM audit ORDER BY id DESC LIMIT 100'),managed_ssh:managed.metadata()};
@@ -279,7 +279,8 @@ function adminAPI(method,route,d){
  if(route==='/api/jobs/cancel')return cancelJob(str(d.job_id,80),'admin');
  if(route==='/api/hosts'){
   const address=str(d.address,253);if(!/^[A-Za-z0-9][A-Za-z0-9.-]*$/.test(address))err('Invalid host address');
-  const r=exec('INSERT INTO hosts(name,address,port) VALUES(?,?,?)',str(d.name,64),address,num(d.port||22,1,65535));audit('admin','host.create',r.lastInsertRowid);return {id:Number(r.lastInsertRowid)};
+  const folder=String(d.folder||'').trim();if(folder.length>80||/[\0\r\n]/.test(folder))err('Invalid folder name');
+  const r=exec('INSERT INTO hosts(name,address,port,folder) VALUES(?,?,?,?)',str(d.name,64),address,num(d.port||22,1,65535),folder);audit('admin','host.create',r.lastInsertRowid);return {id:Number(r.lastInsertRowid)};
  }
  if(route==='/api/identities'){
   const user=str(d.username,32),key=str(d.key_path,2048);managed.ensureLegacyPath(key);
@@ -378,6 +379,7 @@ let webFeatures;
 const publicAssets={
  '/web-login.js':path.join(__dirname,'web-login.js'),
  '/ui.css':path.join(__dirname,'ui.css'),
+ '/favicon.svg':path.join(__dirname,'favicon.svg'),
  '/ui-common.js':path.join(__dirname,'ui-common.js'),
  '/vendor/xterm.js':require.resolve('@xterm/xterm/lib/xterm.js'),
  '/vendor/xterm.css':require.resolve('@xterm/xterm/css/xterm.css'),
@@ -417,7 +419,7 @@ const server=http.createServer(async(req,res)=>{
   const url=new URL(req.url,'http://localhost'),pathname=url.pathname;
   if(pathname==='/healthz')return send(res,200,{ok:true});
   if(req.method==='GET'&&publicAssets[pathname]){
-   res.writeHead(200,{'content-type':pathname.endsWith('.css')?'text/css':'application/javascript',
+   res.writeHead(200,{'content-type':pathname.endsWith('.svg')?'image/svg+xml':pathname.endsWith('.css')?'text/css':'application/javascript',
     'x-content-type-options':'nosniff','cache-control':['/web-login.js','/ui.css','/ui-common.js'].includes(pathname)?'no-store':'public,max-age=3600'});
    return fs.createReadStream(publicAssets[pathname]).pipe(res);
   }
@@ -435,7 +437,7 @@ const server=http.createServer(async(req,res)=>{
    }
    res.writeHead(200,{'content-type':'text/html; charset=utf-8','cache-control':'no-store','x-frame-options':'DENY',
     'content-security-policy':"default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self' ws: wss:; font-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"});
-   return res.end(pathname==='/login'?LOGIN_UI:pathname==='/'?APP_UI:ADMIN_UI);
+   return res.end((pathname==='/login'?LOGIN_UI:pathname==='/'?APP_UI:ADMIN_UI).replaceAll('__APP_VERSION__',require('./package.json').version));
   }
   if(!pathname.startsWith('/api/'))return send(res,404,{error:'Not found'});
   if(req.method!=='GET'&&req.method!=='POST')return send(res,405,{error:'Method not allowed'});
