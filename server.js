@@ -26,6 +26,8 @@ for(const [table,column] of [['jobs','lease_id'],['command_grants','lease_id']])
  if(!cols.some(c=>c.name===column))db.exec('ALTER TABLE '+table+' ADD COLUMN lease_id TEXT');
 }
 db.exec('CREATE INDEX IF NOT EXISTS jobs_lease_id ON jobs(lease_id);');
+// Replaying an uncertain execution on restart is unsafe: require explicit resubmission.
+db.exec("UPDATE jobs SET status='interrupted' WHERE status IN ('queued','running','cancelling');");
 const one=(s,...a)=>db.prepare(s).get(...a),many=(s,...a)=>db.prepare(s).all(...a),exec=(s,...a)=>db.prepare(s).run(...a);
 const uuid=()=>crypto.randomUUID(),hash=s=>crypto.createHash('sha256').update(s).digest('hex');
 const audit=(actor,action,target)=>exec('INSERT INTO audit(ts,actor,action,target) VALUES(?,?,?,?)',Date.now(),actor,action,String(target));
@@ -41,6 +43,13 @@ function activeLease(a,i){return one('SELECT id,expires FROM leases WHERE agent_
 function leased(a,i){return !!activeLease(a,i);}
 function leaseValid(id,a,i){return !!one('SELECT id FROM leases WHERE id=? AND agent_id=? AND identity_id=? AND revoked=0 AND expires>?',id,a,i,Date.now());}
 const running=new Map();
+function terminate(jobId,reason){
+ const p=running.get(jobId);if(!p)return;
+ p.reason=reason;
+ // Kill the local POSIX process group. Does NOT guarantee remote descendants exit.
+ try{process.kill(-p.child.pid,'SIGKILL');}
+ catch(e){if(e.code!=='ESRCH')try{p.child.kill('SIGKILL');}catch{}}
+}
 function revoke(a=null,i=null){
  // The agent+identity intersection is critical: revoking one grant must
  // never revoke other grants owned by that agent or using that SSH identity.
@@ -52,8 +61,8 @@ function revoke(a=null,i=null){
  exec('UPDATE leases SET revoked=1 WHERE '+where,...args);
  exec('DELETE FROM command_grants WHERE '+where,...args);
  exec("UPDATE jobs SET status='denied' WHERE "+where+" AND status IN ('pending','queued')",...args);
- for(const [,p] of running){
-  if((a===null||p.a===a)&&(i===null||p.i===i))p.child.kill('SIGKILL');
+ for(const [jobId,p] of running){
+  if((a===null||p.a===a)&&(i===null||p.i===i))terminate(jobId,'revoked');
  }
 }
 function revokeLease(id){
@@ -62,12 +71,12 @@ function revokeLease(id){
  exec('UPDATE leases SET revoked=1 WHERE id=?',id);
  exec('DELETE FROM command_grants WHERE lease_id=?',id);
  exec("UPDATE jobs SET status='denied' WHERE lease_id=? AND status IN ('pending','queued')",id);
- for(const [,p] of running)if(p.leaseId===id)p.child.kill('SIGKILL');
+ for(const [jobId,p] of running)if(p.leaseId===id)terminate(jobId,'revoked');
  return true;
 }
 // Expiring leases terminate ongoing local SSH sessions on a bounded schedule.
 setInterval(()=>{
- for(const [,p] of running)if(!allowed(p.a,p.i)||!leaseValid(p.leaseId,p.a,p.i))p.child.kill('SIGKILL');
+ for(const [jobId,p] of running)if(!allowed(p.a,p.i)||!leaseValid(p.leaseId,p.a,p.i))terminate(jobId,'revoked');
 },1000).unref();
 // Resume queued jobs when a worker slot becomes available; expire unapproved requests.
 setInterval(()=>{
@@ -145,20 +154,34 @@ async function execute(id){
   exec("UPDATE jobs SET status='failed',stderr='SSH configuration invalid or missing' WHERE id=?",id);return;
  }
  const args=['-F','/dev/null','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','UserKnownHostsFile='+known,'-o','IdentitiesOnly=yes','-o','PasswordAuthentication=no','-o','ConnectTimeout=8','-i',t.key_path,'-p',String(t.port),'--',t.username+'@'+t.address,j.command];
- const child=spawn('/usr/bin/ssh',args,{env:{PATH:'/usr/bin:/bin',HOME:path.resolve(DIR)},stdio:['ignore','pipe','pipe']});
- running.set(id,{child,a:j.agent_id,i:j.identity_id,leaseId:j.lease_id});
+ const child=spawn('/usr/bin/ssh',args,{env:{PATH:'/usr/bin:/bin',HOME:path.resolve(DIR)},stdio:['ignore','pipe','pipe'],detached:true});
+ running.set(id,{child,a:j.agent_id,i:j.identity_id,leaseId:j.lease_id,reason:null});
  exec("UPDATE jobs SET status='running' WHERE id=?",id);
  let out='',errors='';
  child.stdout.on('data',b=>out=(out+b.toString()).slice(0,65536));
  child.stderr.on('data',b=>errors=(errors+b.toString()).slice(0,65536));
- const timeout=setTimeout(()=>child.kill('SIGKILL'),30000);
+ const timeout=setTimeout(()=>terminate(id,'timed_out'),30000);
  const result=await new Promise(resolve=>{child.once('error',e=>resolve({code:null,error:e.message}));child.once('close',(code,signal)=>resolve({code,signal}));});
- clearTimeout(timeout);running.delete(id);
- const status=!allowed(j.agent_id,j.identity_id)||!leaseValid(j.lease_id,j.agent_id,j.identity_id)?'revoked':result.code===0?'completed':'failed';
- // The terminal status is published LAST: get_job clients and test teardown
- // may act immediately when they observe completion.
+ clearTimeout(timeout);
+ const reason=running.get(id)?.reason;
+ running.delete(id);
+ const current=one('SELECT status FROM jobs WHERE id=?',id)?.status;
+ const status=current==='cancelling'||current==='cancelled'?'cancelled':reason==='timed_out'?'timed_out':
+   (reason==='revoked'||!allowed(j.agent_id,j.identity_id)||!leaseValid(j.lease_id,j.agent_id,j.identity_id))?'revoked':
+   result.code===0?'completed':'failed';
+ // Publish terminal status only after audit is persisted.
  audit('system','command.finish',id);
- exec('UPDATE jobs SET status=?,stdout=?,stderr=?,exit_code=? WHERE id=?',status,out,(errors+(result.error||'')).slice(0,65536),result.code,id);
+ exec("UPDATE jobs SET status=?,stdout=?,stderr=?,exit_code=? WHERE id=? AND status IN ('running','cancelling')",status,out,(errors+(result.error||'')).slice(0,65536),result.code,id);
+}
+function cancelJob(id,actor,agentId=null){
+ const j=agentId===null?one('SELECT id,status FROM jobs WHERE id=?',id):
+   one('SELECT id,status FROM jobs WHERE id=? AND agent_id=?',id,agentId);
+ if(!j)err('Job not found',404);
+ if(!['queued','pending','running','cancelling'].includes(j.status))return {job_id:id,status:j.status};
+ const next=j.status==='running'||j.status==='cancelling'?'cancelling':'cancelled';
+ const changed=exec("UPDATE jobs SET status=? WHERE id=? AND status=?",next,id,j.status);
+ if(changed.changes){audit(actor,'command.cancel',id);if(next==='cancelling')terminate(id,'cancelled');}
+ return {job_id:id,status:changed.changes?next:one('SELECT status FROM jobs WHERE id=?',id).status};
 }
 function adminAPI(method,route,d){
  if(method==='GET'&&route==='/api/state')return {
@@ -168,6 +191,7 @@ function adminAPI(method,route,d){
   jobs:many('SELECT id,agent_id,identity_id,command,status,created,expires,exit_code FROM jobs ORDER BY created DESC LIMIT 100'),
   audit:many('SELECT * FROM audit ORDER BY id DESC LIMIT 100')};
  if(method!=='POST')err('Not found',404);
+ if(route==='/api/jobs/cancel')return cancelJob(str(d.job_id,80),'admin');
  if(route==='/api/hosts'){
   const address=str(d.address,253);if(!/^[A-Za-z0-9][A-Za-z0-9.-]*$/.test(address))err('Invalid host address');
   const r=exec('INSERT INTO hosts(name,address,port) VALUES(?,?,?)',str(d.name,64),address,num(d.port||22,1,65535));audit('admin','host.create',r.lastInsertRowid);return {id:Number(r.lastInsertRowid)};
@@ -228,6 +252,7 @@ const defs=[
  ['get_access_status','Check permission and current lease',{type:'object',properties:{identity_id:{type:'integer'}},required:['identity_id']}],
  ['execute','Run a command or request approval',{type:'object',properties:{identity_id:{type:'integer'},command:{type:'string'}},required:['identity_id','command']}],
  ['execute_batch','Run up to 10 commands',{type:'object',properties:{identity_id:{type:'integer'},commands:{type:'array',items:{type:'string'}}},required:['identity_id','commands']}],
+ ['cancel_job','Cancel a queued, pending, or running command owned by this agent',{type:'object',properties:{job_id:{type:'string'}},required:['job_id']}],
  ['get_job','Check execution results',{type:'object',properties:{job_id:{type:'string'}},required:['job_id']}],
  ['get_approval_status','Check approval status',{type:'object',properties:{job_id:{type:'string'}},required:['job_id']}]
 ].map(([name,description,inputSchema])=>({name,description,inputSchema}));
@@ -239,6 +264,7 @@ function tool(a,name,args){
   if(!Array.isArray(args.commands)||!args.commands.length||args.commands.length>10)err('Batch size must be 1-10');
   return args.commands.map(c=>request(a.id,args.identity_id,c));
  }
+ if(name==='cancel_job')return cancelJob(str(args.job_id,80),'agent:'+a.id,a.id);
  if(name==='get_job'||name==='get_approval_status'){
   const j=one('SELECT id,status,stdout,stderr,exit_code FROM jobs WHERE id=? AND agent_id=?',str(args.job_id,80),a.id);
   if(!j)err('Job not found',404);return j;

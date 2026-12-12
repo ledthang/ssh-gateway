@@ -72,6 +72,9 @@ function render(state){
     actions.append(button('Allow 15m',()=>action('/api/approvals',{job_id:item.id,approve:true,minutes:15})));
     actions.append(button('Deny',()=>action('/api/approvals',{job_id:item.id,approve:false})));
    }
+   if(name==='jobs'&&['pending','queued','running'].includes(item.status)){
+    actions.append(button('Cancel',()=>action('/api/jobs/cancel',{job_id:item.id})));
+   }
    tr.append(actions);table.append(tr);
   }
   section.append(table);root.append(section);

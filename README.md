@@ -12,7 +12,7 @@ A self-hosted SSH access gateway with **multi-host**, **multiple SSH identities 
 - A built-in Web UI to enable/disable hosts, users and agents, manage leases and review commands; approve one command or the same exact command for a short TTL.
 - Deterministic allow-list for a few strictly bounded read-only commands. All root commands, mutations and unrecognized commands require human approval.
 - SSH via system OpenSSH client with host key verification and independently configured key file per identity.
-- Bounded prototype execution queue (4 concurrent SSH processes, up to 50 outstanding requests per agent, 60 requests per rolling minute), output truncation, 30-second command timeout, expiration of pending approvals and SQLite audit trail.
+- Bounded prototype execution queue (4 concurrent SSH processes, up to 50 outstanding requests per agent, 60 requests per rolling minute), output truncation, 30-second command timeout, expiration of pending approvals, agent/admin cancellation, SQLite audit trail.
 - Unit tests, security guardrail checks, and a GitHub Actions OpenSSH integration test using an ephemeral test account.
 
 ## Quick start (development only)
@@ -56,7 +56,7 @@ The administrator's `ADMIN_TOKEN` **must never** be supplied to an agent or MCP 
 
 ### MCP methods and tools
 
-Supported JSON-RPC methods: `initialize`, `ping`, `tools/list`, `tools/call`, `notifications/initialized`. Tools: `list_hosts`, `get_access_status`, `execute`, `execute_batch`, `get_job`, `get_approval_status`.
+Supported JSON-RPC methods: `initialize`, `ping`, `tools/list`, `tools/call`, `notifications/initialized`. Tools: `list_hosts`, `get_access_status`, `execute`, `execute_batch`, `cancel_job`, `get_job`, `get_approval_status`.
 
 Example of a tool invocation:
 
@@ -82,7 +82,8 @@ Set `AI_REVIEW_URL` to an OpenAI-compatible chat completions URL, `AI_REVIEW_MOD
 
 - Optional bounded AI reviewer supports only a narrow, deterministic non-root read-only command subset. It is **not** a general-purpose shell safety checker. AI is disabled unless configured, and any model uncertainty falls back to human review. Root commands always require human approval. Independent adversarial testing is still required.
 - SSH commands execute remotely through the user's shell. Human-approved commands can have arbitrary side effects. Never treat shell command text as a sandbox.
-- Active SSH process cancellation is best effort; descendants already detached on the remote host may survive. Closing local SSH does not guarantee remote process termination.
+- Local SSH process cancellation sends SIGKILL to a dedicated local process group; cancellation of remote command descendants is still **best effort**. A detached or daemonized process on a remote host may survive. On process restart, all previously queued/running/cancelling jobs are marked `interrupted`, never replayed automatically. `interrupted` means the remote side effect is **unknown**, not that the remote command was safely stopped. Agents must reconcile remote state before resubmitting potentially mutating commands.
+- During cancellation, an active job enters `cancelling` and becomes `cancelled` only when the local SSH process finishes. API `/api/jobs/cancel` allows an administrator to cancel; MCP `cancel_job` is only permitted for the submitting agent. Timeouts become `timed_out` after local SSH termination. None of these terminal states prove remote process-tree termination.
 - Single administrator bearer token has no separate admin accounts, CSRF-aware cookie login, recovery workflow, or built-in MFA.
 - Current audit trail records events but does not provide tamper evidence, retention policies or centralized export.
 - No production-grade distributed job scheduler, persistent per-agent rate limiting, command policy versioning, key rotation UI or encrypted secret store. Current concurrency and queue-size limits are fixed and process-local.
