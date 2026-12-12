@@ -56,13 +56,14 @@ test('login, session/csrf, human and service users, groups and scoped keys',asyn
  assert.equal(server.auth.canIdentity({...op,source:'session'},identity),false);
  const grant=await post('/api/users/grant',{identity_id:identity,subject_type:'group',subject_id:group.data.id,enabled:true},header);
  assert.equal(grant.status,200);
- assert.equal(server.auth.canIdentity({...op,source:'session'},identity),true);
+ assert.equal(server.auth.canIdentity({...op,source:'session'},identity),false,'initial password change is mandatory');
  const operatorSession=await post('/api/auth/login',{username:'operator01',password:operator.data.password});
  assert.equal(operatorSession.status,200);
  const operatorCookie=operatorSession.headers.get('set-cookie').split(';')[0],operatorCsrf=operatorSession.data.csrf;
  const updatedPass=await post('/api/auth/password',{current_password:operator.data.password,new_password:'Operator_Strong_Password_1234'},
   {cookie:operatorCookie,'x-csrf-token':operatorCsrf});
  assert.equal(updatedPass.status,200);
+ assert.equal(server.auth.canIdentity({...server.auth.user(operator.data.user.id),source:'session'},identity),true);
  const deniedAdmin=await post('/api/users',{username:'forbiddenuser'},
   {cookie:operatorCookie,'x-csrf-token':operatorCsrf});
  assert.equal(deniedAdmin.status,403);
