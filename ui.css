@@ -12,3 +12,13 @@ dialog{background:var(--panel);color:var(--text);border:1px solid #65706c;border
 @media(max-width:760px){.admin-content #userList,.admin-content #groupsList,.admin-content #userGrants,.admin-content #keysList{overflow-x:auto}.admin-content .form-grid{gap:8px}}
 
 .ssh-setup{margin-top:18px;border-top:1px solid var(--border);padding-top:16px;max-width:840px;display:grid;gap:12px}.ssh-setup textarea{width:100%;background:var(--terminal);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:9px;font:12px/1.5 ui-monospace,monospace;resize:vertical}.ssh-setup #pinStep{display:grid;gap:8px;padding:12px 0;border-top:1px solid var(--border);border-bottom:1px solid var(--border)}.ssh-setup #scanResult{white-space:pre-wrap;overflow-wrap:anywhere}.ssh-setup .setup-error{color:var(--danger)}.ssh-setup textarea:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
+/* Long SSH fingerprints and setup commands must not determine grid track width. */
+.ssh-setup{grid-template-columns:minmax(0,1fr);min-width:0;width:100%}
+.ssh-setup #pinStep{grid-template-columns:minmax(0,1fr);min-width:0}
+.ssh-setup>*,
+.ssh-setup .line>*{min-width:0;max-width:100%}
+.ssh-setup #setupTitle,.ssh-setup #pinnedFingerprint,.ssh-setup #scanResult,.ssh-setup .description{overflow-wrap:anywhere}
+.ssh-setup textarea{min-width:0;max-width:100%}
+.ssh-setup #setupTitle{flex:1 1 180px}
+@media(max-width:760px){.admin-layout{grid-template-columns:minmax(0,1fr)}}
