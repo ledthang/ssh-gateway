@@ -9,11 +9,11 @@ A self-hosted SSH access gateway with **multi-host**, **multiple SSH identities 
 - Node.js 22 server with built-in SQLite (experimental Node API), no npm runtime dependencies.
 - Stateless Streamable HTTP JSON-RPC MCP endpoint at `/mcp` with per-agent bearer API keys.
 - Hosts, SSH identities, agent API tokens, agent-to-identity grants, temporary leases (1–240 minutes).
-- A built-in Web UI to enable/disable hosts, users and agents, manage leases and review commands.
+- A built-in Web UI to enable/disable hosts, users and agents, manage leases and review commands; approve one command or the same exact command for a short TTL.
 - Deterministic allow-list for a few strictly bounded read-only commands. All root commands, mutations and unrecognized commands require human approval.
 - SSH via system OpenSSH client with host key verification and independently configured key file per identity.
 - Limited concurrency via OS processes (not a production scheduler), output truncation, command timeout, SQLite audit trail.
-- Tests and GitHub Actions CI.
+- Unit tests, security guardrail checks, and a GitHub Actions OpenSSH integration test using an ephemeral test account.
 
 ## Quick start (development only)
 
@@ -38,7 +38,7 @@ When registering an identity, specify the absolute path to an OpenSSH private ke
 4. Create an explicit `agent_id × identity_id` grant.
 5. Issue a time-limited lease. Even an enabled grant is insufficient without a live lease.
 6. Configure the MCP client with `Authorization: Bearer <agent-key>` and `http://127.0.0.1:3000/mcp`.
-7. Agent calls `list_hosts`, then `execute`. Requests requiring human approval appear in the UI. Agent checks results with `get_job`.
+7. Agent calls `list_hosts`, then `execute`. Requests requiring human approval appear in the UI. Agent checks results with `get_job`. Human approvals can be one-shot or give the **exact same command** a 15-minute grant (still requiring an active identity lease).
 
 The administrator's `ADMIN_TOKEN` **must never** be supplied to an agent or MCP client.
 
