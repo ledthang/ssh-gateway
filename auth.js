@@ -84,6 +84,12 @@ function install(db,log=console.log){
   return {user:user(row.id),csrf:c,expires:N()+12*3600000};
  };
  const logout=(res,a)=>{if(a.source==='session')run('DELETE FROM web_sessions WHERE hash=?',a.sessionHash);cookie(res,'',true);return{ok:true}};
+ const rotateCsrf=a=>{
+  if(a.source!=='session')fail('Browser session required',403);
+  const csrf=random();
+  run('UPDATE web_sessions SET csrf=? WHERE hash=?',digest(csrf),a.sessionHash);
+  return {user:user(a.id),csrf};
+ };
  const mustAdmin=a=>{if(!scope(a,'users:manage'))fail('Admin permission required',403)};
  const changePassword=(a,b)=>{
   if(a.source!=='session'||a.kind!=='human')fail('Human session required',403);
@@ -138,6 +144,7 @@ function install(db,log=console.log){
    return {ok:true};
   }
   if(route==='/api/keys/create'){
+   if(a.must_change)fail('Change bootstrap password first',403);
    const uid=b.user_id===undefined?a.id:requireId(b.user_id);
    if(uid!==a.id)mustAdmin(a);
    const owner=user(uid);if(!owner?.enabled)fail('User disabled',403);
@@ -176,6 +183,6 @@ function install(db,log=console.log){
   if(actor.source==='key')return !!get('SELECT id FROM web_keys WHERE id=? AND revoked=0 AND expires>?',actor.key_id,N());
   return false;
  };
- return {authenticate:auth,scope,canIdentity,csrf,sameOrigin,login,logout,api,read,user,stillActive};
+ return {authenticate:auth,scope,canIdentity,csrf,sameOrigin,login,logout,api,read,user,stillActive,rotateCsrf};
 }
 module.exports={install,hashPassword,verifyPassword};
