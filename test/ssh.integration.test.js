@@ -1,0 +1,48 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict');
+const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+const enabled=!!(process.env.TEST_SSH_KEY&&process.env.TEST_KNOWN_HOSTS&&process.env.TEST_SSH_PORT);
+test('real SSH: agent grant + lease + MCP command execution', {skip:!enabled}, async()=>{
+ const dataDir=fs.mkdtempSync(path.join(os.tmpdir(),'sgm-ssh-'));
+ process.env.DATA_DIR=dataDir;
+ process.env.ADMIN_TOKEN='synthetic-admin-token-value-for-ci-only';
+ process.env.SSH_KNOWN_HOSTS=process.env.TEST_KNOWN_HOSTS;
+ const {server,db,adminAPI}=require('../server');
+ await new Promise(r=>server.listen(0,'127.0.0.1',r));
+ const url='http://127.0.0.1:'+server.address().port+'/mcp';
+ try{
+  const h=adminAPI('POST','/api/hosts',{name:'ci-example',address:'127.0.0.1',port:Number(process.env.TEST_SSH_PORT)}).id;
+  const i=adminAPI('POST','/api/identities',{host_id:h,username:'testoperator',key_path:process.env.TEST_SSH_KEY}).id;
+  const a=adminAPI('POST','/api/agents',{name:'ci-agent'});
+  adminAPI('POST','/api/toggle',{type:'host',id:h,enabled:true});
+  adminAPI('POST','/api/toggle',{type:'identity',id:i,enabled:true});
+  adminAPI('POST','/api/grants',{agent_id:a.id,identity_id:i,enabled:true});
+  adminAPI('POST','/api/leases',{agent_id:a.id,identity_id:i,minutes:5});
+  let rid=0;
+  async function call(name,args){
+   const res=await fetch(url,{method:'POST',headers:{'Authorization':'Bearer '+a.token,'Content-Type':'application/json'},
+    body:JSON.stringify({jsonrpc:'2.0',id:++rid,method:'tools/call',params:{name,arguments:args}})});
+   assert.equal(res.status,200);const d=await res.json();
+   assert.ok(!d.result.isError,JSON.stringify(d));
+   return JSON.parse(d.result.content[0].text);
+  }
+  const command=await call('execute',{identity_id:i,command:'id'});
+  assert.ok(command.job_id);
+  let result;
+  for(let n=0;n<70;n++){
+   result=await call('get_job',{job_id:command.job_id});
+   if(!['queued','running'].includes(result.status))break;
+   await new Promise(r=>setTimeout(r,150));
+  }
+  assert.equal(result.status,'completed',JSON.stringify(result));
+  assert.match(result.stdout,/uid=/);
+  const rootAttempt=await call('get_access_status',{identity_id:i});
+  assert.equal(rootAttempt.allowed,true);
+  adminAPI('POST','/api/toggle',{type:'identity',id:i,enabled:false});
+  const revoked=await call('get_access_status',{identity_id:i});
+  assert.equal(revoked.allowed,false);
+ }finally{
+  await new Promise(r=>server.close(r));
+  db.close();fs.rmSync(dataDir,{recursive:true,force:true});
+ }
+});
