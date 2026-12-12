@@ -4,29 +4,46 @@ A self-hosted **web-based SSH host manager and command console**, designed as a 
 
 > **Status: experimental.** The Web UI currently provides command-by-command SSH execution and host/identity management, **not** a full interactive PTY terminal. Do not expose to the public internet or use for privileged production access before independent security review.
 
-## Product direction
+## Web SSH Manager (v0.2 experimental)
+
+SSH Gateway is primarily a browser-based, multi-host SSH workspace. MCP remains an optional integration for automation agents.
+
+**Web application:** `/` — host explorer, favorites/folders/search, interactive SSH terminal tabs, SFTP file manager.
+**Administration:** `/admin` — host/user registration, enable/disable, agent API keys, temporary leases and approvals.
+**Agent MCP endpoint:** `/mcp` — independent authentication, identity ACLs and command approval.
 
 | Capability | Status |
 | --- | --- |
-| Multi-host inventory and multiple SSH users per host | Available |
-| Enable/disable hosts and identities | Available |
-| Browser command console with stdout/stderr and job cancellation | Initial implementation |
-| SSH host key verification | Available |
-| Persistent interactive Web terminal (PTY, resize, Ctrl-C) | Planned |
-| Multiple terminal tabs and sessions | Planned |
-| SFTP file browser and transfer | Planned |
-| SSH jump hosts, port forwarding | Planned |
-| Human identity and RBAC for Web UI | Planned |
-| MCP access for AI agents, with per-agent keys and approval | Optional feature available |
+| Multi-host and SSH identity management | Implemented |
+| Host groups/favorites/search and last-connection metadata | Implemented |
+| Multiple SSH PTY terminal tabs, keyboard input, ANSI output and resize | Initial implementation |
+| Single-use WebSocket tickets, strict host-key verification, idle timeout | Implemented |
+| SFTP browse, upload/download (8 MiB limit), mkdir, rename and delete | Initial implementation |
+| Optional MCP agents, leased access and command approvals | Implemented |
+| Persistent terminal reconnect / terminal session recording | Not implemented |
+| SSH jump hosts, local and remote port forwarding | Not implemented |
+| Human users with fine-grained Web RBAC, MFA and credential vault | Not implemented |
 
-**Security model:** Web administration and human console use a dedicated administrator token. MCP agents use different API keys, ACLs, temporary leases and command approvals. Agent API keys cannot invoke the Web console API.
+### Browser terminal access
+
+Authenticate with the administrator token in the Web UI. Select an enabled host and SSH identity, then open a tab. The browser obtains a **single-use, short-lived ticket** over the authenticated API and exchanges it for an SSH PTY WebSocket session. The privileged admin token is not embedded in the terminal WebSocket URL. Terminal tabs close their corresponding SSH connections, and inactive tabs are disconnected after 15 minutes.
+
+**Security limitation:** The Web administrator token currently authorizes **all** enabled SSH identities, including any privileged accounts. For deployments with multiple human operators, this is not a sufficiently granular authorization model. Do not expose the app publicly or grant access to privileged production identities without dedicated human RBAC, MFA and independent security review.
+
+### SFTP browser
+
+SFTP file transfers are carried through the authenticated Web API and SSH2. They inherit the permissions of the selected remote SSH user. Browsing and file transfer operations are bounded; transfers currently support up to **8 MiB per file**. Delete/rename/mkdir/upload require administrator access; the UI also confirms destructive deletes. There is no filesystem sandbox beyond the actual remote user's permissions, and symbolic link resolution should be considered when granting access.
+
+### Known-hosts pinning
+
+The browser terminal and SFTP use the same pinned `SSH_KNOWN_HOSTS` configuration as the command console. Pinned host-key lookup uses `ssh-keygen -F` to support hashed known-hosts entries and nondefault SSH ports. Unknown or mismatched keys are rejected; there is no automatic TOFU mode.
 
 ## Features currently implemented
 
-- Node.js 22 server with built-in SQLite (experimental Node API), no npm runtime dependencies.
+- Node.js 22 server with built-in SQLite (experimental Node API), and pinned NPM dependencies for SSH2, WebSockets, and xterm.js.
 - Optional stateless Streamable HTTP JSON-RPC MCP endpoint at `/mcp` with per-agent bearer API keys.
 - Hosts, SSH identities, agent API tokens, agent-to-identity grants, temporary leases (1–240 minutes), and per-agent API key rotation.
-- A Web UI with host inventory, browser SSH command console, stdout/stderr, exit codes and cancellation, plus management of agent permissions, temporary leases and approvals.
+- Browser-first app at `/` with interactive terminal tabs, host explorer, SFTP file manager, and an administration console at `/admin`.
 - Deterministic allow-list for a few strictly bounded read-only commands. All root commands, mutations and unrecognized commands require human approval.
 - SSH via system OpenSSH client with host key verification and independently configured key file per identity.
 - Bounded prototype execution queue (4 concurrent SSH processes, up to 50 outstanding requests per agent, 60 requests per rolling minute), output truncation, 30-second command timeout, expiration of pending approvals, agent/admin cancellation, SQLite audit trail.
@@ -34,16 +51,17 @@ A self-hosted **web-based SSH host manager and command console**, designed as a 
 
 ## Quick start (development only)
 
-Requires **Node.js 22.13+** and the `ssh` executable. The SQLite binding in Node 22 may print an experimental warning.
+Requires **Node.js 22.13+**, system OpenSSH clients and a trusted `known_hosts` file. The package installs SSH2, ws and xterm.js dependencies. The SQLite binding in Node 22 may print an experimental warning.
 
 ```sh
 export ADMIN_TOKEN="$(openssl rand -hex 32)"
 export DATA_DIR="./data"
 export SSH_KNOWN_HOSTS="/absolute/path/to/known_hosts"
+npm install --ignore-scripts
 npm start
 ```
 
-Open `http://127.0.0.1:3000`, paste the admin token, select an enabled host and SSH identity, then run commands in the **SSH Command Console**. Each command starts a new non-interactive SSH execution; this is not yet a persistent shell/PTY. The application binds to loopback by default. **Do not expose this bare HTTP listener to the internet.** For a multi-user deployment, add a TLS reverse proxy with appropriate access controls.
+Open `http://127.0.0.1:3000`, enter the administrator token, select an enabled host and SSH identity, and click **New tab** for a persistent PTY session. Use `/admin` to add hosts, users, agents and permissions. The application binds to loopback by default. **Do not expose this bare HTTP listener to the internet.** For a multi-user deployment, add a TLS reverse proxy with appropriate access controls.
 
 When registering an identity, specify the absolute path to an OpenSSH private key that is already securely mounted **outside the repository**. Host key pinning is mandatory. Creation does not automatically enable the host or identity.
 
@@ -103,7 +121,7 @@ Set `AI_REVIEW_URL` to an OpenAI-compatible chat completions URL, `AI_REVIEW_MOD
 - SSH commands execute remotely through the user's shell. Human-approved commands can have arbitrary side effects. Never treat shell command text as a sandbox.
 - Local SSH process cancellation sends SIGKILL to a dedicated local process group; cancellation of remote command descendants is still **best effort**. A detached or daemonized process on a remote host may survive. On process restart, all previously queued/running/cancelling jobs are marked `interrupted`, never replayed automatically. `interrupted` means the remote side effect is **unknown**, not that the remote command was safely stopped. Agents must reconcile remote state before resubmitting potentially mutating commands.
 - During cancellation, an active job enters `cancelling` and becomes `cancelled` only when the local SSH process finishes. API `/api/jobs/cancel` allows an administrator to cancel; MCP `cancel_job` is only permitted for the submitting agent. Timeouts become `timed_out` after local SSH termination. None of these terminal states prove remote process-tree termination.
-- Single administrator bearer token has no separate admin accounts, CSRF-aware cookie login, recovery workflow, or built-in MFA.
+- A single administrator bearer token currently controls all Web functions, including terminal and SFTP. There are no separate human accounts, granular Web RBAC, recovery workflows or MFA.
 - Current audit trail records events but does not provide tamper evidence, retention policies or centralized export.
 - No interactive PTY/SFTP/port forwarding yet. No interactive PTY/SFTP/port forwarding yet. No production-grade distributed job scheduler, persistent per-agent rate limiting, command policy versioning, key rotation UI or encrypted secret store. Current concurrency and queue-size limits are fixed and process-local.
 - `execute_batch` issues independent command requests, **not an atomic transaction**.
