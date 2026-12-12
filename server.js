@@ -77,17 +77,19 @@ function revokeLease(id){
  return true;
 }
 // Expiring leases terminate ongoing local SSH sessions on a bounded schedule.
-setInterval(()=>{
+const leaseMonitor=setInterval(()=>{
  for(const [jobId,p] of running)if(!allowed(p.a,p.i)||!leaseValid(p.leaseId,p.a,p.i))terminate(jobId,'revoked');
-},1000).unref();
+},1000);
+leaseMonitor.unref();
 // Resume queued jobs when a worker slot becomes available; expire unapproved requests.
-setInterval(()=>{
+const queueMonitor=setInterval(()=>{
  exec("UPDATE jobs SET status='expired' WHERE status='pending' AND expires<=?",Date.now());
  for(const job of many("SELECT id FROM jobs WHERE status='queued' ORDER BY created LIMIT 4")){
   if(running.size>=4)break;
   void execute(job.id);
  }
-},500).unref();
+},500);
+queueMonitor.unref();
 function classify(command,user){
  if(user==='root')return 'review';
  if(['uptime','free -h','df -h','hostname','id','date'].includes(command))return 'allow';
@@ -420,5 +422,12 @@ const server=http.createServer(async(req,res)=>{
 });
 webFeatures=require('./web-features').installWebFeatures(server,{db,DIR,ADMIN,one,many,exec,audit});
 server.webFeatures=webFeatures;
+// Explicit shutdown is required before closing SQLite (in tests and service
+// lifecycle), because unref'd maintenance timers still fire while sockets live.
+server.shutdown=async()=>{
+ clearInterval(leaseMonitor);
+ clearInterval(queueMonitor);
+ await webFeatures.shutdown();
+};
 if(require.main===module)server.listen(PORT,BIND,()=>console.log('Listening on '+BIND+':'+PORT));
 module.exports={server,db,classify,aiCandidate,adminAPI,tool,request,allowed,leased,hash};
