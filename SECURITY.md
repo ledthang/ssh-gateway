@@ -11,7 +11,7 @@ This service brokers potentially privileged remote shell access. Assume that age
 - Authentication for API clients and a separately authenticated management plane.
 - An authorization check on every command and every management action.
 - SSH host key pinning or validated known_hosts; independent credentials per SSH identity.
-- Encryption of stored secrets using protected key material; secure permissions and rotation. Managed SSH private keys are currently plaintext files with restrictive permissions; encrypted SSH key storage remains an explicit release blocker for privileged use.
+- Encryption of stored secrets using protected key material; secure permissions and rotation. Managed SSH private keys use authenticated AES-256-GCM encryption. Production deployments must protect the external master key independently; a local generated key does not protect a stolen complete volume. Decrypted command keys exist briefly on Linux tmpfs; a live compromised gateway, privileged host, swap or memory dump may still expose keys. Old plaintext snapshots are not retroactively encrypted.
 - Hard-deny rules and a default deny outcome; no automatic approval of complex shell constructs.
 - Approval/revocation race resistance, expiry enforcement, audit records, bounded command timeouts and output sizes.
 - TLS on all remote network connections to the gateway, CSRF protection where cookie auth applies, and protection against brute force.
@@ -84,4 +84,4 @@ Discord is an optional trusted external approval channel. The outbound bot uses 
 
 ## Residual risks and release gate
 
-This is a single-process, single-volume gateway, not a hardened bastion or a distributed scheduler. MFA/SSO and stronger recovery, encryption of managed SSH keys, persistent audit retention/tamper evidence, resource exhaustion review and independent authorization assessment are still required before privileged production use. See [operations](docs/operations.md) and [release readiness](docs/release-readiness.md). Never expose bare Web or MCP ports to untrusted networks. Browser/SFTP access runs with the remote SSH account's actual permissions, not the MCP command policy. Stopping local SSH cannot guarantee termination of detached remote processes.
+This is a single-process, single-volume gateway, not a hardened bastion or a distributed scheduler. MFA/SSO and stronger recovery, independent external key protection and restore rehearsal, persistent audit retention/tamper evidence, resource exhaustion review and independent authorization assessment are still required before privileged production use. See [operations](docs/operations.md) and [release readiness](docs/release-readiness.md). Never expose bare Web or MCP ports to untrusted networks. Browser/SFTP access runs with the remote SSH account's actual permissions, not the MCP command policy. Stopping local SSH cannot guarantee termination of detached remote processes.

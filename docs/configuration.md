@@ -18,7 +18,7 @@ The container defaults both listeners to 0.0.0.0 *inside* the container. Publish
 
 ## Persistent storage
 
-`gateway.sqlite` is SQLite in WAL mode. `keys/<random-id>/` stores generated private/public key pairs and per-key pinned known_hosts. Managed private keys are currently not encrypted by the application. Protect the directory (0700) and private files (0600), and the container identity (UID 10001).
+`gateway.sqlite` is SQLite in WAL mode. `keys/<random-id>/` stores generated private/public key pairs and per-key pinned known_hosts. Managed private keys are encrypted using AES-256-GCM, with authenticated per-key identity binding. `SSH_STORAGE_KEY_FILE` optionally points to a separately mounted 32-byte binary key (0400/0600, readable by gateway UID); otherwise `ssh-storage.key` is created in DATA_DIR. Use a separate external key for production: a complete volume backup with the local key permits decryption. Legacy plaintext managed keys are atomically migrated at startup; invalid or missing key fails startup. `/dev/shm` must be Linux tmpfs; OpenSSH receives temporary 0600 decrypted key files there, removed on process completion. PTY/SFTP decrypt in memory. Protect swap, core dumps, runtime UID and any old plaintext snapshots. Protect the directory (0700) and private files (0600), and the container identity (UID 10001).
 
 `approval-settings.key` is a generated 32-byte file (0600) unless an external `AI_REVIEW_SETTINGS_KEY` is supplied. Provider and Discord credentials are AES-256-GCM encrypted in SQLite. A stolen complete data volume may contain both ciphertext and key. Protect backups and keep the external key separately if used; changing or losing it disables stored credentials until replaced.
 

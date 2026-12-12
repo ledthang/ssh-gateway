@@ -44,7 +44,7 @@ const {chromium}=require('playwright');
   await page.locator('#hostForm input[name=name]').fill('example-host');await page.locator('#hostForm input[name=address]').fill('127.0.0.1');await page.locator('#hostForm input[name=port]').fill(process.env.TEST_SSH_PORT);await page.locator('#hostForm input[name=folder]').fill('Example group');await page.locator('#hostForm button').click();await page.locator('#identityForm').waitFor();await page.waitForFunction(()=>!!document.querySelector('#identityForm select[name=host_id]')?.value);
   await page.locator('#identityForm input[name=username]').fill('testoperator');await page.locator('#addIdentity').click();await page.locator('#sshSetup').waitFor();
   const command=await page.locator('#installCommand').inputValue();assert.match(command,/ssh-ed25519 /);assert.doesNotMatch(command,/PRIVATE KEY/);
-  const draft=db.prepare('SELECT i.id,i.enabled,i.key_path FROM identities i').get();assert.equal(draft.enabled,0);assert.equal(fs.statSync(draft.key_path).mode&0o777,0o600);
+  const draft=db.prepare('SELECT i.id,i.enabled,i.key_path FROM identities i').get();assert.equal(draft.enabled,0);assert.equal(fs.statSync(draft.key_path).mode&0o777,0o600);assert.equal(fs.readFileSync(draft.key_path).subarray(0,7).toString(),'SGKEY1\0');
   await page.locator('#scanHost').click();await page.waitForFunction(()=>document.getElementById('scanResult').textContent.includes('SHA256:'));
   const known=fs.readFileSync(process.env.TEST_KNOWN_HOSTS,'utf8').split(/\r?\n/).find(l=>l.includes(' ssh-rsa ')).split(/\s+/)[2];
   const fingerprint='SHA256:'+require('node:crypto').createHash('sha256').update(Buffer.from(known,'base64')).digest('base64').replace(/=+$/,'');

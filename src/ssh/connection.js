@@ -3,6 +3,7 @@ const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypt
 const {spawnSync}=require('node:child_process');
 const {Client}=require('ssh2');
 const managed=require('./managed');
+const vault=require('./key-vault');
 function parseKnownHostKeys(knownHostsFile, host, port) {
   // ssh-keygen -F supports hashed known_hosts entries, including [host]:port.
   // We never TOFU / auto-accept unknown host keys.
@@ -41,7 +42,7 @@ function promiseSSH(identity, getTarget, knownHosts, DIR) {
       algorithms={serverHostKey:[...hostKeyTypes]};
     }
     let key;
-    try { key = fs.readFileSync(t.key_path); }
+    try { key = vault.load(DIR,t.key_path); }
     catch { return reject(new Error('Private key is unavailable')); }
     const conn = new Client();
     let settled = false;
@@ -67,13 +68,14 @@ function promiseSSH(identity, getTarget, knownHosts, DIR) {
             return pinned.length === received.length && crypto.timingSafeEqual(pinned, received);
           })
       });
-    } catch (e) { fail(e); }
+    } catch (e) { fail(e); } finally { key.fill(0); }
   });
 }
 
-function commandArgs(DIR,t,command){
+function prepareCommand(DIR,t,command){
  const known=managed.knownHostsFor(DIR,t.key_path,process.env.SSH_KNOWN_HOSTS||path.resolve(DIR,'known_hosts'));
  if(!fs.existsSync(known)||!path.isAbsolute(t.key_path)||!fs.existsSync(t.key_path)||!/^[a-z_][a-z0-9_-]{0,31}$/.test(t.username)||!/^[A-Za-z0-9][A-Za-z0-9.-]*$/.test(t.address))return null;
- return ['-F','/dev/null','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','UserKnownHostsFile='+known,'-o','GlobalKnownHostsFile=/dev/null','-o','IdentitiesOnly=yes','-o','PasswordAuthentication=no','-o','ConnectTimeout=8','-i',t.key_path,'-p',String(t.port),'--',t.username+'@'+t.address,command];
+ const runtime=vault.materialize(DIR,t.key_path);
+ return {cleanup:runtime.cleanup,args:['-F','/dev/null','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','UserKnownHostsFile='+known,'-o','GlobalKnownHostsFile=/dev/null','-o','IdentitiesOnly=yes','-o','PasswordAuthentication=no','-o','ConnectTimeout=8','-i',runtime.file,'-p',String(t.port),'--',t.username+'@'+t.address,command]};
 }
-module.exports={promiseSSH,parseKnownHostKeys,commandArgs};
+module.exports={promiseSSH,parseKnownHostKeys,prepareCommand};

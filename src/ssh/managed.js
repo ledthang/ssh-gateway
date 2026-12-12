@@ -1,6 +1,7 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
-const {execFile,execFileSync}=require('node:child_process');
+const {execFile}=require('node:child_process');
+const vault=require('./key-vault');
 const {promisify}=require('node:util');
 const runFile=promisify(execFile);
 const fail=(message,status=400)=>{throw Object.assign(Error(message),{status});};
@@ -19,6 +20,7 @@ function install({db,DIR,one,many,exec,audit,webAuth,revokeIdentity}){
  fs.mkdirSync(root,{recursive:true,mode:0o700});
  if(fs.lstatSync(root).isSymbolicLink())throw Error('Managed key directory cannot be a symlink');
  fs.chmodSync(root,0o700);
+ vault.initialize(DIR);
  db.exec("CREATE TABLE IF NOT EXISTS managed_ssh(identity_id INTEGER PRIMARY KEY REFERENCES identities(id),active_key TEXT NOT NULL,pending_key TEXT,status TEXT NOT NULL DEFAULT 'draft',verified INTEGER NOT NULL DEFAULT 0)");
  const locks=new Set();
  function folder(id){if(!keyIdOK(id))fail('Invalid key reference',500);return path.join(root,id);}
@@ -28,8 +30,7 @@ function install({db,DIR,one,many,exec,audit,webAuth,revokeIdentity}){
  function generate(){
   const id=crypto.randomUUID(),dir=folder(id);fs.mkdirSync(dir,{mode:0o700});
   try{
-   execFileSync('/usr/bin/ssh-keygen',['-q','-t','ed25519','-N','','-C','ssh-gateway-'+id,'-f',privatePath(id)],{timeout:5000,stdio:'ignore'});
-   fs.chmodSync(privatePath(id),0o600);fs.chmodSync(privatePath(id)+'.pub',0o600);return id;
+   vault.generate(DIR,id,privatePath(id));return id;
   }catch{fs.rmSync(dir,{recursive:true,force:true});fail('SSH key generation failed',500);}
  }
  function removePrivate(id){if(id)fs.rmSync(privatePath(id),{force:true});}
@@ -74,14 +75,16 @@ function install({db,DIR,one,many,exec,audit,webAuth,revokeIdentity}){
  async function test(t,id){
   if(!fs.existsSync(knownPath(id)))fail('Verify the host fingerprint first',409);
   if(!fs.existsSync(privatePath(id)))fail('Managed private key is unavailable',409);
+  let runtime;
   try{
-   await runFile('/usr/bin/ssh',['-F','/dev/null','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','GlobalKnownHostsFile=/dev/null','-o','UserKnownHostsFile='+knownPath(id),'-o','IdentitiesOnly=yes','-o','PasswordAuthentication=no','-o','KbdInteractiveAuthentication=no','-o','ConnectTimeout=8','-i',privatePath(id),'-p',String(t.port),'--',t.username+'@'+t.address,'true'],{timeout:15000,maxBuffer:65536,env:{PATH:'/usr/bin:/bin',HOME:path.resolve(DIR)}});
+   runtime=vault.materialize(DIR,privatePath(id));
+   await runFile('/usr/bin/ssh',['-F','/dev/null','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','GlobalKnownHostsFile=/dev/null','-o','UserKnownHostsFile='+knownPath(id),'-o','IdentitiesOnly=yes','-o','PasswordAuthentication=no','-o','KbdInteractiveAuthentication=no','-o','ConnectTimeout=8','-i',runtime.file,'-p',String(t.port),'--',t.username+'@'+t.address,'true'],{timeout:15000,maxBuffer:65536,env:{PATH:'/usr/bin:/bin',HOME:path.resolve(DIR)}});
   }catch(e){
    const msg=String(e.stderr||'');
    if(/HOST IDENTIFICATION HAS CHANGED|Host key verification failed|No .* host key is known/i.test(msg))fail('Host key verification failed; do not bypass the pin.',422);
    if(/Permission denied/i.test(msg))fail('SSH authentication failed. Install the public key for the selected SSH user and retry.',422);
    fail('SSH test failed. Check connectivity, sshd configuration and remote account access.',422);
-  }
+  }finally{runtime?.cleanup();}
  }
  function transaction(fn){db.exec('BEGIN IMMEDIATE');try{const v=fn();db.exec('COMMIT');return v;}catch(e){db.exec('ROLLBACK');throw e;}}
  function assertEnable(id){const r=one('SELECT status FROM managed_ssh WHERE identity_id=?',id);if(r&&r.status!=='active')fail('Complete managed SSH setup before enabling this account',409);}
