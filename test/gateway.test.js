@@ -374,3 +374,30 @@ test('hard deny wins even while an AI verdict is pending',async()=>{
   await new Promise(resolve=>reviewer.close(resolve));
  }
 });
+
+
+test('manual command policy can restrict a temporary lease without expanding access',()=>{
+ const h=adminAPI('POST','/api/hosts',{name:'manual-policy-example',address:'192.0.2.83'}).id;
+ const i=adminAPI('POST','/api/identities',{host_id:h,username:'operator',key_path:'/nonexistent/key'}).id;
+ const a=adminAPI('POST','/api/agents',{name:'manual-policy-agent'}).id;
+ adminAPI('POST','/api/toggle',{type:'host',id:h,enabled:true});
+ adminAPI('POST','/api/toggle',{type:'identity',id:i,enabled:true});
+ adminAPI('POST','/api/grants',{agent_id:a,identity_id:i,enabled:true});
+ const lease=()=>adminAPI('POST','/api/leases',{agent_id:a,identity_id:i,minutes:5});
+ const mode=value=>adminAPI('POST','/api/command-policy/mode',{agent_id:a,identity_id:i,mode:value});
+ lease();
+ assert.equal(request(a,i,'uptime').status,'queued');
+ mode('manual');
+ assert.equal(leased(a,i),false);
+ lease();
+ const manual=request(a,i,'uptime');
+ assert.equal(manual.status,'pending_approval');
+ assert.throws(()=>adminAPI('POST','/api/approvals',{job_id:manual.job_id,approve:true,minutes:5}),/separate approval/);
+ assert.equal(tool({id:a},'get_job',{job_id:manual.job_id}).status,'pending');
+ assert.equal(adminAPI('POST','/api/approvals',{job_id:manual.job_id,approve:true}).status,'queued');
+ assert.equal(request(a,i,'uptime').status,'pending_approval');
+ mode('standard');
+ assert.throws(()=>request(a,i,'uptime'),/lease/);
+ lease();
+ assert.equal(request(a,i,'uptime').status,'queued');
+});

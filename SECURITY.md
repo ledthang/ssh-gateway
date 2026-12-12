@@ -54,6 +54,13 @@ records the administrator and scope, not the command. Adding a deny invalidates
 matching pending jobs, queued jobs and remembered approvals, and terminates any
 matching local SSH process. Removing it does not revive previous approvals.
 
+The same administrator can set a more restrictive, per-job human approval mode
+with `POST /api/command-policy/mode` and JSON fields `agent_id`, `identity_id`
+and `mode` (`manual` or `standard`). Manual mode disables built-in auto-allow,
+reviewer auto-approval and approval reuse. Standard retains the bounded default
+policy. A mode change revokes existing leases and pending work for that pair;
+a new lease is still required. The mode does not add access or bypass a deny.
+
 This is not a shell parser or a portable blocklist for equivalent commands. It
 applies only to MCP execution; constrain SSH identities on the remote host for
 enforcement across command spellings and interactive sessions. Killing a local
