@@ -1,0 +1,77 @@
+'use strict';
+const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
+const {DatabaseSync}=require('node:sqlite');
+function openStorage(DIR){
+process.umask(0o077);
+fs.mkdirSync(DIR,{recursive:true,mode:0o700});
+if(fs.lstatSync(DIR).isSymbolicLink())throw Error('DATA_DIR must not be a symbolic link');
+fs.chmodSync(DIR,0o700);
+const db=new DatabaseSync(path.join(DIR,'gateway.sqlite'));
+fs.chmodSync(path.join(DIR,'gateway.sqlite'),0o600);
+db.exec('PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;');
+db.exec('CREATE TABLE IF NOT EXISTS hosts(id INTEGER PRIMARY KEY,name TEXT UNIQUE NOT NULL,address TEXT NOT NULL,port INTEGER NOT NULL,enabled INTEGER NOT NULL DEFAULT 0);');
+db.exec('CREATE TABLE IF NOT EXISTS identities(id INTEGER PRIMARY KEY,host_id INTEGER NOT NULL REFERENCES hosts(id),username TEXT NOT NULL,key_path TEXT NOT NULL,enabled INTEGER NOT NULL DEFAULT 0,UNIQUE(host_id,username));');
+db.exec('CREATE TABLE IF NOT EXISTS agents(id INTEGER PRIMARY KEY,name TEXT UNIQUE NOT NULL,hash TEXT UNIQUE NOT NULL,enabled INTEGER NOT NULL DEFAULT 1);');
+db.exec('CREATE TABLE IF NOT EXISTS grants(agent_id INTEGER REFERENCES agents(id),identity_id INTEGER REFERENCES identities(id),enabled INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(agent_id,identity_id));');
+db.exec('CREATE TABLE IF NOT EXISTS leases(id TEXT PRIMARY KEY,agent_id INTEGER,identity_id INTEGER,expires INTEGER,revoked INTEGER DEFAULT 0);');
+db.exec('CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY,agent_id INTEGER,identity_id INTEGER,command TEXT,status TEXT,created INTEGER,expires INTEGER,stdout TEXT,stderr TEXT,exit_code INTEGER);');
+db.exec('CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY,ts INTEGER,actor TEXT,action TEXT,target TEXT);');
+db.exec('CREATE TABLE IF NOT EXISTS command_grants(agent_id INTEGER,identity_id INTEGER,command_hash TEXT,expires INTEGER,PRIMARY KEY(agent_id,identity_id,command_hash));');
+db.exec('CREATE TABLE IF NOT EXISTS command_denials(agent_id INTEGER REFERENCES agents(id),identity_id INTEGER REFERENCES identities(id),command_hash TEXT NOT NULL,PRIMARY KEY(agent_id,identity_id,command_hash));');
+db.exec('CREATE TABLE IF NOT EXISTS manual_command_approval(agent_id INTEGER REFERENCES agents(id),identity_id INTEGER REFERENCES identities(id),PRIMARY KEY(agent_id,identity_id));');
+db.exec('CREATE INDEX IF NOT EXISTS audit_actor_action_ts ON audit(actor,action,ts);');
+// Legacy records intentionally retain NULL lease_id and cannot obtain or reuse approvals.
+for(const [table,column] of [['jobs','lease_id'],['command_grants','lease_id']]){
+ const cols=db.prepare('PRAGMA table_info('+table+')').all();
+ if(!cols.some(c=>c.name===column))db.exec('ALTER TABLE '+table+' ADD COLUMN lease_id TEXT');
+}
+// One transaction prevents a partial migration from turning legacy grants off.
+db.exec('BEGIN IMMEDIATE');
+try{
+ if(!db.prepare('PRAGMA table_info(grants)').all().some(c=>c.name==='mode')){
+  db.exec("ALTER TABLE grants ADD COLUMN mode TEXT NOT NULL DEFAULT 'denied' CHECK(mode IN ('denied','temporary','standing'))");
+  db.exec("UPDATE grants SET mode='temporary' WHERE enabled=1");
+ }
+ if(!db.prepare('PRAGMA table_info(jobs)').all().some(c=>c.name==='access_mode')){
+  db.exec("ALTER TABLE jobs ADD COLUMN access_mode TEXT NOT NULL DEFAULT 'temporary' CHECK(access_mode IN ('temporary','standing'))");
+  db.exec('ALTER TABLE jobs ADD COLUMN standing_approver INTEGER');
+ }
+ if(!db.prepare('PRAGMA table_info(jobs)').all().some(c=>c.name==='result_revoked'))
+  db.exec('ALTER TABLE jobs ADD COLUMN result_revoked INTEGER NOT NULL DEFAULT 0');
+ db.exec('COMMIT');
+}catch(e){db.exec('ROLLBACK');throw e;}
+db.exec('CREATE INDEX IF NOT EXISTS jobs_lease_id ON jobs(lease_id);');
+db.exec('CREATE TABLE IF NOT EXISTS command_reviews(job_id TEXT PRIMARY KEY REFERENCES jobs(id),policy_revision TEXT NOT NULL,settings_revision INTEGER NOT NULL,binding TEXT NOT NULL,classification TEXT NOT NULL,risk_score INTEGER,reason TEXT NOT NULL,auto_approved INTEGER NOT NULL DEFAULT 0)');
+db.exec('CREATE TABLE IF NOT EXISTS discord_decisions(job_id TEXT PRIMARY KEY REFERENCES jobs(id),revision INTEGER NOT NULL,user_id INTEGER NOT NULL,discord_id TEXT NOT NULL,channel_id TEXT NOT NULL,binding TEXT NOT NULL)');
+db.exec("CREATE TABLE IF NOT EXISTS console_jobs(id TEXT PRIMARY KEY,identity_id INTEGER,command TEXT,status TEXT,created INTEGER,stdout TEXT,stderr TEXT,exit_code INTEGER,completed INTEGER)");
+// Replaying an uncertain execution on restart is unsafe: require explicit resubmission.
+db.exec("UPDATE jobs SET status='interrupted' WHERE status IN ('queued','running','cancelling');");
+db.exec("UPDATE console_jobs SET status='interrupted' WHERE status IN ('queued','running','cancelling');");
+const one=(s,...a)=>db.prepare(s).get(...a),many=(s,...a)=>db.prepare(s).all(...a),exec=(s,...a)=>db.prepare(s).run(...a);
+const uuid=()=>crypto.randomUUID(),hash=s=>crypto.createHash('sha256').update(s).digest('hex');
+const audit=(actor,action,target)=>exec('INSERT INTO audit(ts,actor,action,target) VALUES(?,?,?,?)',Date.now(),actor,action,String(target));
+function transaction(work){
+ db.exec('BEGIN IMMEDIATE');
+ try{const value=work();db.exec('COMMIT');return value;}
+ catch(e){db.exec('ROLLBACK');throw e;}
+}
+
+ return {db,one,many,exec,uuid,hash,audit,transaction};
+}
+function migrateAccountAccess({db,one,transaction}){
+db.exec('CREATE INDEX IF NOT EXISTS web_keys_agent_id ON web_keys(agent_id)');
+ // Development breaking change: retire all standalone MCP credentials. Keep
+ // history, but disable orphan principals and invalidate their execution state.
+ transaction(()=>{
+  db.exec("UPDATE agents SET enabled=0 WHERE NOT EXISTS (SELECT 1 FROM web_keys k WHERE k.agent_id=agents.id);");
+  db.exec("UPDATE leases SET revoked=1 WHERE agent_id IN (SELECT id FROM agents WHERE enabled=0);");
+  db.exec("DELETE FROM command_grants WHERE agent_id IN (SELECT id FROM agents WHERE enabled=0);");
+  db.exec("UPDATE jobs SET status='denied' WHERE status='pending' AND agent_id IN (SELECT id FROM agents WHERE enabled=0);");
+  db.exec('CREATE TABLE IF NOT EXISTS gateway_meta(name TEXT PRIMARY KEY,value TEXT NOT NULL)');
+  if(!one("SELECT 1 FROM gateway_meta WHERE name='account-access-v1'")){
+   db.exec("UPDATE leases SET revoked=1; DELETE FROM command_grants; UPDATE jobs SET status='denied' WHERE status='pending'; UPDATE grants SET enabled=0,mode='denied' WHERE mode='standing'; INSERT INTO gateway_meta VALUES('account-access-v1','1');");
+  }
+ });
+
+}
+module.exports={openStorage,migrateAccountAccess};

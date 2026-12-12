@@ -41,3 +41,6 @@ known_hosts
 !command-approval.js
 
 !discord-approval.js
+
+!src/
+!src/**/*.js

@@ -1,0 +1,225 @@
+'use strict';
+const fs=require('node:fs'),path=require('node:path');
+const {spawn}=require('node:child_process');
+const approval=require('../../command-approval');
+const managedSSH=require('../../managed-ssh');
+function createExecution({one,many,exec,audit,transaction,uuid,hash,err,str,num,DIR,webAuth,reviewer,accessRequests,getDiscord,target,activeAgent,allowed,humanAdmin,standingReviewer,validJob,activeLease,leaseValid}){
+const running=new Map();
+function terminate(jobId,reason){
+ const p=running.get(jobId);if(!p)return;
+ p.reason=reason;
+ // Kill the local POSIX process group. Does NOT guarantee remote descendants exit.
+ try{process.kill(-p.child.pid,'SIGKILL');}
+ catch(e){if(e.code!=='ESRCH')try{p.child.kill('SIGKILL');}catch{}}
+}
+function clearStanding(a,i){
+ // Used for credential/scope changes. Explicit re-enrollment is required.
+ if(a!==null)exec("UPDATE grants SET enabled=0,mode='denied' WHERE agent_id=? AND mode='standing'",a);
+ if(i!==null)exec("UPDATE grants SET enabled=0,mode='denied' WHERE identity_id=? AND mode='standing'",i);
+}
+function revoke(a=null,i=null){
+ // The agent+identity intersection is critical: revoking one grant must
+ // never revoke other grants owned by that agent or using that SSH identity.
+ let where='',args=[];
+ if(a!==null&&i!==null){where='agent_id=? AND identity_id=?';args=[a,i];}
+ else if(a!==null){where='agent_id=?';args=[a];}
+ else if(i!==null){where='identity_id=?';args=[i];}
+ else return;
+ accessRequests.revoke(a,i);
+ exec('UPDATE leases SET revoked=1 WHERE '+where,...args);
+ exec('DELETE FROM command_grants WHERE '+where,...args);
+ exec("UPDATE jobs SET result_revoked=1 WHERE access_mode='standing' AND "+where,...args);
+ exec("UPDATE jobs SET status='denied' WHERE "+where+" AND status IN ('pending','queued')",...args);
+ for(const [jobId,p] of running){
+  if((a===null||p.a===a)&&(i===null||p.i===i))terminate(jobId,'revoked');
+ }
+}
+// Losing the shared account grant immediately invalidates execution state
+// for that account's keys, without affecting unrelated accounts or identities.
+function revokeLostAccountAccess(uid,identity){
+ const keys=many('SELECT agent_id FROM web_keys WHERE user_id=? AND agent_id IS NOT NULL',uid);
+ const ids=identity===null?many('SELECT id FROM identities').map(i=>i.id):[identity];
+ for(const key of keys)for(const id of ids)if(!webAuth.hasIdentityPermission(uid,id)){
+  exec("UPDATE grants SET enabled=0,mode='denied' WHERE agent_id=? AND identity_id=? AND mode='standing'",key.agent_id,id);
+  exec('UPDATE jobs SET result_revoked=1 WHERE agent_id=? AND identity_id=?',key.agent_id,id);
+  revoke(key.agent_id,id);
+ }
+}
+function executionPolicies(){
+ const pairs=many(`SELECT DISTINCT k.agent_id,p.identity_id,k.user_id
+ FROM web_keys k JOIN web_permissions p ON
+ (p.subject_type='user' AND p.subject_id=k.user_id) OR
+ (p.subject_type='group' AND EXISTS(SELECT 1 FROM web_members m WHERE m.group_id=p.subject_id AND m.user_id=k.user_id))
+ WHERE k.agent_id IS NOT NULL AND k.revoked=0`);
+ return pairs.map(p=>{
+  const t=target(p.agent_id,p.identity_id);
+  return {...p,enabled:t?.ge??0,mode:t?.mode??'denied',approval_mode:manualApproval(p.agent_id,p.identity_id)?'manual':'standard',effective_mode:allowed(p.agent_id,p.identity_id)?.mode??'denied'};
+ });
+}
+function revokeLease(id){
+ const lease=one('SELECT * FROM leases WHERE id=?',id);
+ if(!lease)return false;
+ exec('UPDATE leases SET revoked=1 WHERE id=?',id);
+ exec('DELETE FROM command_grants WHERE lease_id=?',id);
+ exec("UPDATE jobs SET status='denied' WHERE lease_id=? AND status IN ('pending','queued')",id);
+ for(const [jobId,p] of running)if(p.leaseId===id)terminate(jobId,'revoked');
+ return true;
+}
+// Expiring leases terminate ongoing local SSH sessions on a bounded schedule.
+// SSH hands this string to the user's shell. Only explicit, bounded read-only
+// forms are automatically approved; exact deny rules are not a shell sandbox.
+function invalidCommand(command){
+ for(let i=0;i<command.length;i++){
+  const code=command.charCodeAt(i);
+  if(code<32||code===127)return true;
+ }
+ return false;
+}
+function hardDenied(agent,identity,command){
+ return invalidCommand(command)||!!one('SELECT 1 FROM command_denials WHERE agent_id=? AND identity_id=? AND command_hash=?',agent,identity,hash(command));
+}
+function manualApproval(agent,identity){
+ return !!one('SELECT 1 FROM manual_command_approval WHERE agent_id=? AND identity_id=?',agent,identity);
+}
+function classify(command,user){
+ if(invalidCommand(command))return 'deny';
+ if(user==='root')return 'review';
+ if(['uptime','free -h','df -h','hostname','id','date'].includes(command))return 'allow';
+ if(/^systemctl is-active [A-Za-z0-9][A-Za-z0-9_.@-]{0,63}$/.test(command))return 'allow';
+ return 'review';
+}
+
+// AI can only classify a deterministic subset of read-only commands for non-root users.
+// Anything else needs human review. A model response is never an authorization grant.
+function aiCandidate(command,user){return !!approval.candidateShape(command,user);}
+function reviewBinding(j,t){
+ const principal=activeAgent('id',j.agent_id);
+ if(!principal||!t)return null;
+ return hash(JSON.stringify([j.id,j.agent_id,principal.user_id,j.identity_id,j.command,j.lease_id,j.access_mode,j.created,j.expires,t.username,t.address,t.port,t.key_path]));
+}
+async function aiReview(id) {
+ try {
+  const config=reviewer.settings();
+  if(!config.enabled)return;
+  const j=one("SELECT * FROM jobs WHERE id=? AND status='pending' AND expires>?",id,Date.now());
+  if(!j)return;
+  const t=allowed(j.agent_id,j.identity_id);
+  if(j.access_mode!=='temporary'||!validJob(j,t)||hardDenied(j.agent_id,j.identity_id,j.command)||manualApproval(j.agent_id,j.identity_id))return;
+  const shape=approval.candidateShape(j.command,t.username),binding=reviewBinding(j,t);
+  if(!shape||!binding)return;
+  const verdict=await reviewer.query(config,[
+   {role:'system',content:approval.prompt},
+   {role:'user',content:JSON.stringify({operation:shape})}
+  ]);
+  // Compare exact immutable job/principal/destination snapshot and live policy.
+  const queued=transaction(()=>{
+   const live=one("SELECT * FROM jobs WHERE id=? AND status='pending' AND expires>?",id,Date.now());
+   if(!live)return false;
+   const current=allowed(live.agent_id,live.identity_id);
+   if(!reviewer.unchanged(config)||live.access_mode!=='temporary'||!validJob(live,current)||hardDenied(live.agent_id,live.identity_id,live.command)||manualApproval(live.agent_id,live.identity_id)||!aiCandidate(live.command,current.username)||reviewBinding(live,current)!==binding)return false;
+   const auto=approval.autoAllow(verdict);
+   exec('INSERT INTO command_reviews(job_id,policy_revision,settings_revision,binding,classification,risk_score,reason,auto_approved) VALUES(?,?,?,?,?,?,?,?)',id,approval.revision,config.revision,binding,verdict?.classification??'unknown',verdict?.risk_score??null,verdict?.reason??'provider_unavailable',auto?1:0);
+   audit('ai-reviewer',auto?'approval.allow':'approval.review',id);
+   audit('ai-reviewer','approval.classifier',JSON.stringify({job:id,policy:approval.revision,settings:config.revision,classification:verdict?.classification??'unknown',score:verdict?.risk_score??null,reason:verdict?.reason??'provider_unavailable'}));
+   if(!auto)return false;
+   return exec("UPDATE jobs SET status='queued' WHERE id=? AND status='pending'",id).changes===1;
+  });
+  if(queued)void execute(id);
+ }catch{}
+}
+
+function request(a,i,cmd){
+ i=num(i);
+ // Validate without normalizing: the stored command, rule and SSH invocation
+ // must all use exactly the same bytes.
+ str(cmd,4096);
+ const t=allowed(a,i),lease=t?.mode==='temporary'?activeLease(a,i):null;
+ if(!t||t.mode==='temporary'&&!lease)err('Permission or active lease required',403);
+ if(hardDenied(a,i,cmd))err('Command denied by policy',403);
+ const manual=t.mode==='standing'||manualApproval(a,i);
+ const cached=!manual&&t.username!=='root'&&one('SELECT g.expires FROM command_grants g JOIN leases l ON l.id=g.lease_id WHERE g.agent_id=? AND g.identity_id=? AND g.lease_id=? AND g.command_hash=? AND g.expires>? AND l.revoked=0 AND l.expires>? AND l.agent_id=? AND l.identity_id=? LIMIT 1',a,i,lease.id,hash(cmd),Date.now(),Date.now(),a,i);
+ const recent=one("SELECT COUNT(*) AS n FROM audit WHERE actor=? AND action='command.request' AND ts>?",'agent:'+a,Date.now()-60000).n;
+ if(recent>=60)err('Agent rate limit exceeded',429);
+ const outstanding=one("SELECT COUNT(*) AS n FROM jobs WHERE agent_id=? AND status IN ('pending','queued','running')",a).n;
+ if(outstanding>=50)err('Too many outstanding requests for this agent',429);
+ const id=uuid(),status=(!manual&&(cached||classify(cmd,t.username)==='allow'))?'queued':'pending';
+ transaction(()=>{
+  exec('INSERT INTO jobs(id,agent_id,identity_id,command,status,created,expires,lease_id,access_mode) VALUES(?,?,?,?,?,?,?,?,?)',id,a,i,cmd,status,Date.now(),Date.now()+900000,lease?.id??null,t.mode);
+  audit('agent:'+a,'command.request',id);
+ });
+ if(status==='queued')void execute(id);else if(!manual&&aiCandidate(cmd,t.username))void aiReview(id);
+ return {job_id:id,status:status==='pending'?'pending_approval':status};
+}
+async function execute(id){
+ if(running.size>=4)return;
+ const j=one('SELECT * FROM jobs WHERE id=?',id);if(!j||j.status!=='queued')return;
+ const t=allowed(j.agent_id,j.identity_id);
+ if(!validJob(j,t)){exec("UPDATE jobs SET status='denied' WHERE id=?",id);return;}
+ if(hardDenied(j.agent_id,j.identity_id,j.command)){exec("UPDATE jobs SET status='denied' WHERE id=?",id);return;}
+ if(j.expires<=Date.now()){exec("UPDATE jobs SET status='expired' WHERE id=?",id);return;}
+ const external=one('SELECT * FROM discord_decisions WHERE job_id=?',id);
+ if(external&&(!getDiscord().authorizedDecision(external)||!standingReviewer(j.agent_id,external.user_id)||external.binding!==reviewBinding(j,t))){
+  transaction(()=>{exec("UPDATE jobs SET status='pending',standing_approver=NULL WHERE id=?",id);exec('DELETE FROM discord_decisions WHERE job_id=?',id);audit('system','approval.discord.stale',id);});return;
+ }
+ const review=one('SELECT * FROM command_reviews WHERE job_id=? AND auto_approved=1',id);
+ if(review){const config=reviewer.settings();if(!config.enabled||review.settings_revision!==config.revision||review.policy_revision!==approval.revision||review.binding!==reviewBinding(j,t)||manualApproval(j.agent_id,j.identity_id)||!aiCandidate(j.command,t.username)){
+  transaction(()=>{exec("UPDATE jobs SET status='pending' WHERE id=?",id);exec("UPDATE command_reviews SET auto_approved=0,reason='policy_changed' WHERE job_id=?",id);audit('ai-reviewer','approval.stale',id);});return;
+ }}
+ const known=managedSSH.knownHostsFor(DIR,t.key_path,process.env.SSH_KNOWN_HOSTS||path.resolve(DIR,'known_hosts'));
+ if(!fs.existsSync(known)||!path.isAbsolute(t.key_path)||!fs.existsSync(t.key_path)||!(/^[a-z_][a-z0-9_-]{0,31}$/.test(t.username))||!(/^[A-Za-z0-9][A-Za-z0-9.-]*$/.test(t.address))){
+  exec("UPDATE jobs SET status='failed',stderr='SSH configuration invalid or missing' WHERE id=?",id);return;
+ }
+ const args=['-F','/dev/null','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','UserKnownHostsFile='+known,'-o','GlobalKnownHostsFile=/dev/null','-o','IdentitiesOnly=yes','-o','PasswordAuthentication=no','-o','ConnectTimeout=8','-i',t.key_path,'-p',String(t.port),'--',t.username+'@'+t.address,j.command];
+ const child=spawn('/usr/bin/ssh',args,{env:{PATH:'/usr/bin:/bin',HOME:path.resolve(DIR)},stdio:['ignore','pipe','pipe'],detached:true});
+ running.set(id,{child,a:j.agent_id,i:j.identity_id,leaseId:j.lease_id,command:j.command,job:j,reason:null});
+ exec("UPDATE jobs SET status='running' WHERE id=?",id);
+ let out='',errors='';
+ child.stdout.on('data',b=>out=(out+b.toString()).slice(0,65536));
+ child.stderr.on('data',b=>errors=(errors+b.toString()).slice(0,65536));
+ const timeout=setTimeout(()=>terminate(id,'timed_out'),30000);
+ const result=await new Promise(resolve=>{child.once('error',e=>resolve({code:null,error:e.message}));child.once('close',(code,signal)=>resolve({code,signal}));});
+ clearTimeout(timeout);
+ const reason=running.get(id)?.reason;
+ running.delete(id);
+ const current=one('SELECT status FROM jobs WHERE id=?',id)?.status;
+ const status=current==='cancelling'||current==='cancelled'?'cancelled':reason==='timed_out'?'timed_out':
+   (reason==='revoked'||!validJob(j,allowed(j.agent_id,j.identity_id))||hardDenied(j.agent_id,j.identity_id,j.command))?'revoked':
+   result.code===0?'completed':'failed';
+ // Publish terminal status only after audit is persisted.
+ audit('system','command.finish',id);
+ exec("UPDATE jobs SET status=?,stdout=?,stderr=?,exit_code=? WHERE id=? AND status IN ('running','cancelling')",status,out,(errors+(result.error||'')).slice(0,65536),result.code,id);
+}
+function cancelJob(id,actor,agentId=null){
+ const j=agentId===null?one('SELECT id,status FROM jobs WHERE id=?',id):
+   one('SELECT id,status FROM jobs WHERE id=? AND agent_id=?',id,agentId);
+ if(!j)err('Job not found',404);
+ if(!['queued','pending','running','cancelling'].includes(j.status))return {job_id:id,status:j.status};
+ const next=j.status==='running'||j.status==='cancelling'?'cancelling':'cancelled';
+ const changed=exec("UPDATE jobs SET status=? WHERE id=? AND status=?",next,id,j.status);
+ if(changed.changes){audit(actor,'command.cancel',id);if(next==='cancelling')terminate(id,'cancelled');}
+ return {job_id:id,status:changed.changes?next:one('SELECT status FROM jobs WHERE id=?',id).status};
+}
+
+let stopMonitor=null;
+function start(){
+ if(stopMonitor)return;
+ const leaseMonitor=setInterval(()=>{
+ for(const [jobId,p] of running)if(!validJob(p.job,allowed(p.a,p.i)))terminate(jobId,'revoked');
+},1000);
+leaseMonitor.unref();
+// Resume queued jobs when a worker slot becomes available; expire unapproved requests.
+const queueMonitor=setInterval(()=>{
+ exec("UPDATE jobs SET status='expired' WHERE status='pending' AND expires<=?",Date.now());
+ for(const job of many("SELECT id FROM jobs WHERE status='queued' ORDER BY created LIMIT 4")){
+  if(running.size>=4)break;
+  void execute(job.id);
+ }
+},500);
+queueMonitor.unref();
+ stopMonitor=()=>{clearInterval(leaseMonitor);clearInterval(queueMonitor);stopMonitor=null;};
+}
+function stop(){if(stopMonitor)stopMonitor();}
+
+ return {running,terminate,clearStanding,revoke,revokeLostAccountAccess,executionPolicies,revokeLease,invalidCommand,hardDenied,manualApproval,classify,aiCandidate,reviewBinding,aiReview,request,execute,cancelJob,start,stop};
+}
+module.exports={createExecution};

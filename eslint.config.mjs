@@ -25,7 +25,7 @@ const rules = {
 
 export default [
   {
-    files: ["*.js", "bin/*.js", "test/*.js", "e2e/*.cjs"],
+    files: ["*.js", "src/**/*.js", "scripts/*.js", "bin/*.js", "test/*.js", "e2e/*.cjs"],
     languageOptions: { ecmaVersion: 2024, sourceType: "commonjs" },
     rules
   },
