@@ -176,3 +176,34 @@ test('command approval cannot transfer between simultaneously active leases',()=
  adminAPI('POST','/api/leases',{agent_id:a,identity_id:i,minutes:10});
  assert.equal(request(a,i,'systemctl restart sshd').status,'pending_approval');
 });
+
+test('cancel_job is agent-isolated, idempotent, and blocks approvals of cancelled requests',()=>{
+ const h=adminAPI('POST','/api/hosts',{name:'cancel-example',address:'192.0.2.62'}).id;
+ const i=adminAPI('POST','/api/identities',{host_id:h,username:'operator',key_path:'/nonexistent/key'}).id;
+ const a=adminAPI('POST','/api/agents',{name:'cancel-own-agent'}).id;
+ const b=adminAPI('POST','/api/agents',{name:'cancel-other-agent'}).id;
+ adminAPI('POST','/api/toggle',{type:'host',id:h,enabled:true});
+ adminAPI('POST','/api/toggle',{type:'identity',id:i,enabled:true});
+ adminAPI('POST','/api/grants',{agent_id:a,identity_id:i,enabled:true});
+ adminAPI('POST','/api/leases',{agent_id:a,identity_id:i,minutes:5});
+ const job=request(a,i,'sleep 20');
+ assert.equal(job.status,'pending_approval');
+ assert.throws(()=>tool({id:b},'cancel_job',{job_id:job.job_id}),/Job not found/);
+ assert.equal(tool({id:a},'get_job',{job_id:job.job_id}).status,'pending');
+ assert.equal(tool({id:a},'cancel_job',{job_id:job.job_id}).status,'cancelled');
+ assert.equal(tool({id:a},'cancel_job',{job_id:job.job_id}).status,'cancelled');
+ assert.throws(()=>adminAPI('POST','/api/approvals',{job_id:job.job_id,approve:true}),/Pending request not found/);
+});
+test('restart recovery marks pending executions as interrupted without replaying',()=>{
+ const child=require('node:child_process');
+ // Insert uncertain work that might have reached the remote host before crash.
+ const id=require('node:crypto').randomUUID();
+ db.prepare('INSERT INTO jobs(id,agent_id,identity_id,command,status,created,expires) VALUES (?,?,?,?,?,?,?)')
+   .run(id,1,1,'dangerous-command','queued',Date.now(),Date.now()+300000);
+ const proc=child.spawnSync(process.execPath,['-e',"require('./server')"],{
+   cwd:require('node:path').resolve(__dirname,'..'),
+   env:{...process.env,ADMIN_TOKEN:'example-only-admin-token-with-32-characters'},
+   encoding:'utf8',timeout:10000});
+ assert.equal(proc.status,0,proc.stderr);
+ assert.equal(db.prepare('SELECT status FROM jobs WHERE id=?').get(id).status,'interrupted');
+});
