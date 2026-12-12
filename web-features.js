@@ -280,17 +280,15 @@ function installWebFeatures(server, deps) {
     // Browser file operations use a channel on the exact live terminal transport.
     // Explicitly scoped API-key clients retain their independent SFTP contract.
     let session=null;
-    if(actor.source==='session'){
-      session=sessions.get(body.session_id);
-      const live=()=>session&&sessions.get(body.session_id)===session&&session.actor.source==='session'&&
+    const live=()=>session&&sessions.get(body.session_id)===session&&session.actor.source==='session'&&
         session.actor.sessionHash===actor.sessionHash&&session.identity===identity&&session.channel&&
         session.ws.readyState===WebSocket.OPEN&&authorized(session)&&webAuth.stillActive(actor)&&getTarget(identity);
+    if(actor.source==='session'){
+      session=sessions.get(body.session_id);
       if(!live())throw Object.assign(new Error('Connected terminal session required'),{status:403});
-      session.checkFileAccess=live;
     }
     const runSftp=async fn=>{
       if(!session)return sftpCall(identity,fn);
-      const live=session.checkFileAccess;
       if(!live())throw Object.assign(new Error('Terminal session disconnected'),{status:403});
       if(session.fileBusy)throw Object.assign(new Error('File operation already running'),{status:429});
       session.fileBusy=true;

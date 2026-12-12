@@ -31,7 +31,7 @@ const {chromium}=require('playwright');
   await page.locator('#newPassword').fill('Synthetic-Reviewer-Browser-3');
   await page.locator('#confirmPassword').fill('Synthetic-Reviewer-Browser-3');
   await page.locator('#passwordForm button[type=submit]').click();
-  await page.getByRole('button',{name:'AI reviewer',exact:true}).click();
+  await page.getByRole('button',{name:'Command approval',exact:true}).click();
   await page.getByText('Reviewer inactive.',{exact:false}).waitFor();
   assert.equal(await page.getByRole('button',{name:'Test saved connection'}).isDisabled(),true);
   await page.locator('#reviewerMode').selectOption('custom');

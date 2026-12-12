@@ -160,6 +160,7 @@ async function createTab(){
  let id=null;
  try{
   const user=identity(),host=hostFor(user.host_id);
+  if(!host?.enabled||state.role==='viewer')throw Error('SSH account unavailable');
   if(state.tabs.size>=8)throw Error('Maximum eight terminal tabs');
   showView('terminal');
   id=String(Date.now())+'-'+String(Math.random());

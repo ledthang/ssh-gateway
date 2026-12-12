@@ -75,13 +75,13 @@ SSH Gateway is primarily a browser-based, multi-host SSH workspace. MCP remains 
 
 ### Browser terminal access
 
-Sign in with your username and password. The initial administrator password is generated once at first boot and printed to server logs. Select an enabled host and SSH identity, then open a tab. The browser obtains a **single-use, short-lived ticket** over the authenticated API and exchanges it for an SSH PTY WebSocket session. Browser session cookies and passwords are never embedded in terminal WebSocket URLs. Terminal tabs close their corresponding SSH connections, and inactive tabs are disconnected after 15 minutes.
+Sign in with your username and password. The initial administrator password is generated once at first boot and printed to server logs. Click an enabled SSH account to connect or focus its existing tab. Administration is available from the account menu. The browser obtains a **single-use, short-lived ticket** over the authenticated API and exchanges it for an SSH PTY WebSocket session. Browser session cookies and passwords are never embedded in terminal WebSocket URLs. Terminal tabs close their corresponding SSH connections, and inactive tabs are disconnected after 15 minutes.
 
 **Security limitation:** Administrators have access to all enabled SSH identities; operator access requires explicit user/group grants. MFA and independent security review are still missing. Do not expose this experimental service to the public internet.
 
 ### SFTP browser
 
-SFTP file transfers are carried through the authenticated Web API and SSH2. They inherit the permissions of the selected remote SSH user. Browsing and file transfer operations are bounded; transfers currently support up to **8 MiB per file**. Delete/rename/mkdir/upload require administrator access; the UI also confirms destructive deletes. There is no filesystem sandbox beyond the actual remote user's permissions, and symbolic link resolution should be considered when granting access.
+Browser SFTP opens a split view beside the active connected terminal and uses a channel on its live SSH transport. Browser requests must identify the live session belonging to the same authenticated login and SSH account. Closing or switching terminal tabs clears the file view. Explicitly scoped API-key clients retain independent SFTP access through the authenticated Web API. They inherit the permissions of the selected remote SSH user. Browsing and file transfer operations are bounded; transfers currently support up to **8 MiB per file**. Delete/rename/mkdir/upload require administrator access; the UI also confirms destructive deletes. There is no filesystem sandbox beyond the actual remote user's permissions, and symbolic link resolution should be considered when granting access.
 
 ### Known-hosts pinning
 
@@ -109,7 +109,7 @@ npm install --ignore-scripts
 npm start
 ```
 
-Open `http://127.0.0.1:3000`, use the one-time first-run password shown in the server logs, change it immediately, select an enabled host and SSH identity, and click **New tab** for a persistent PTY session. Use `/admin` to add hosts, users, agents and permissions. The application binds to loopback by default. **Do not expose this bare HTTP listener to the internet.** For a multi-user deployment, add a TLS reverse proxy with appropriate access controls.
+Open `http://127.0.0.1:3000`, use the one-time first-run password shown in the server logs, change it immediately, click an enabled SSH account in the host explorer to connect or focus its existing terminal. Use `/admin` to add hosts, users, agents and permissions. The application binds to loopback by default. **Do not expose this bare HTTP listener to the internet.** For a multi-user deployment, add a TLS reverse proxy with appropriate access controls.
 
 When registering an identity, specify the absolute path to an OpenSSH private key that is already securely mounted **outside the repository**. Host key pinning is mandatory. Creation does not automatically enable the host or identity.
 

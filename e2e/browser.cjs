@@ -105,9 +105,10 @@ const {chromium}=require('playwright');
   assert.match(before,/Connected terminal session required/);
   await page.locator('#toggleExplorer').click();assert.equal(await page.locator('.app>aside').isVisible(),false);await page.locator('#toggleExplorer').click();await page.locator('#hostList .identity').waitFor();
   await page.screenshot({path:'browser-screenshots/workspace-connections.png'});
-  await page.locator('#hostList .identity').dblclick();
+  await page.locator('#hostList .identity').click();await page.locator('#hostList .identity').click();
   await page.locator('#tabs').getByText(/Connected/).waitFor();assert.equal(await page.locator('#tabs .tab').count(),1);assert.equal(await page.locator('#toggleFiles').isEnabled(),true);
   const terminalSession=await page.evaluate(()=>state.tabs.get(state.current).sessionId);assert.ok(terminalSession);
+  const otherContext=await browser.newContext();try{const other=await otherContext.newPage();await other.goto(base+'/');await other.locator('#username').fill('admin');await other.locator('#loginPassword').fill('Browser_Test_New_Password_1234');await other.locator('#loginForm button[type=submit]').click();await other.locator('#terminalArea').waitFor();const cross=await other.evaluate(async ({id,session})=>{try{await GatewayAuth.request('/api/sftp/list',{identity_id:id,session_id:session,path:'.'});return 'allowed';}catch(e){return e.message;}},{id:draft.id,session:terminalSession});assert.match(cross,/Connected terminal session required/,'another login cannot borrow a terminal session');}finally{await otherContext.close();}
   const mismatched=await page.evaluate(async id=>{try{await GatewayAuth.request('/api/sftp/list',{identity_id:id,session_id:'invalid-session',path:'.'});return 'allowed';}catch(e){return e.message;}},draft.id);assert.match(mismatched,/Connected terminal session required/);
   await page.keyboard.type("printf 'browser-ssh-ok\\n'");await page.keyboard.press('Enter');
   await page.waitForFunction(()=>{const t=state.tabs.get(state.current)?.terminal;if(!t)return false;const b=t.buffer.active;return Array.from({length:b.length},(_,i)=>b.getLine(i)?.translateToString(true)||'').some(l=>l.trim()==='browser-ssh-ok');});
