@@ -67,6 +67,17 @@ test('login, session/csrf, human and service users, groups and scoped keys',asyn
  const deniedAdmin=await post('/api/users',{username:'forbiddenuser'},
   {cookie:operatorCookie,'x-csrf-token':operatorCsrf});
  assert.equal(deniedAdmin.status,403);
+ const operatorKey=await post('/api/keys/create',{
+  name:'operator-read',scopes:['web:read','ssh:connect'],expires_days:7
+ },{cookie:operatorCookie,'x-csrf-token':operatorCsrf});
+ assert.equal(operatorKey.status,200);
+ const operatorKeyState=await fetch(base()+'/api/auth/me',{headers:{Authorization:'Bearer '+operatorKey.data.token}});
+ assert.equal(operatorKeyState.status,200);
+ const downgrade=await post('/api/users/update',{id:operator.data.user.id,role:'viewer'},header);
+ assert.equal(downgrade.status,200);
+ assert.equal(server.auth.canIdentity({...server.auth.user(operator.data.user.id),source:'session'},identity),false);
+ const oldOperatorKey=await fetch(base()+'/api/auth/me',{headers:{Authorization:'Bearer '+operatorKey.data.token}});
+ assert.equal(oldOperatorKey.status,401,'role changes revoke previously issued keys');
  const serviceKey=await post('/api/keys/create',{
   user_id:service.data.user.id,name:'automation-agent',scopes:['web:read','mcp:call','ssh:connect'],expires_days:7},header);
  assert.equal(serviceKey.status,200,JSON.stringify(serviceKey.data));
