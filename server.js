@@ -1,0 +1,187 @@
+'use strict';
+const http=require('node:http'),fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
+const {spawn}=require('node:child_process');
+const {DatabaseSync}=require('node:sqlite');
+const DIR=process.env.DATA_DIR||'./data',ADMIN=process.env.ADMIN_TOKEN||'',PORT=Number(process.env.PORT||3000),BIND=process.env.BIND||'127.0.0.1';
+if(ADMIN.length<24) throw Error('Set ADMIN_TOKEN to at least 24 characters');
+fs.mkdirSync(DIR,{recursive:true,mode:0o700});
+const db=new DatabaseSync(path.join(DIR,'gateway.sqlite'));
+db.exec('PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;');
+db.exec('CREATE TABLE IF NOT EXISTS hosts(id INTEGER PRIMARY KEY,name TEXT UNIQUE NOT NULL,address TEXT NOT NULL,port INTEGER NOT NULL,enabled INTEGER NOT NULL DEFAULT 0);');
+db.exec('CREATE TABLE IF NOT EXISTS identities(id INTEGER PRIMARY KEY,host_id INTEGER NOT NULL REFERENCES hosts(id),username TEXT NOT NULL,key_path TEXT NOT NULL,enabled INTEGER NOT NULL DEFAULT 0,UNIQUE(host_id,username));');
+db.exec('CREATE TABLE IF NOT EXISTS agents(id INTEGER PRIMARY KEY,name TEXT UNIQUE NOT NULL,hash TEXT UNIQUE NOT NULL,enabled INTEGER NOT NULL DEFAULT 1);');
+db.exec('CREATE TABLE IF NOT EXISTS grants(agent_id INTEGER REFERENCES agents(id),identity_id INTEGER REFERENCES identities(id),enabled INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(agent_id,identity_id));');
+db.exec('CREATE TABLE IF NOT EXISTS leases(id TEXT PRIMARY KEY,agent_id INTEGER,identity_id INTEGER,expires INTEGER,revoked INTEGER DEFAULT 0);');
+db.exec('CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY,agent_id INTEGER,identity_id INTEGER,command TEXT,status TEXT,created INTEGER,expires INTEGER,stdout TEXT,stderr TEXT,exit_code INTEGER);');
+db.exec('CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY,ts INTEGER,actor TEXT,action TEXT,target TEXT);');
+const one=(s,...a)=>db.prepare(s).get(...a),many=(s,...a)=>db.prepare(s).all(...a),exec=(s,...a)=>db.prepare(s).run(...a);
+const uuid=()=>crypto.randomUUID(),hash=s=>crypto.createHash('sha256').update(s).digest('hex');
+const audit=(actor,action,target)=>exec('INSERT INTO audit(ts,actor,action,target) VALUES(?,?,?,?)',Date.now(),actor,action,String(target));
+function constant(a,b){return crypto.timingSafeEqual(Buffer.from(hash(a)),Buffer.from(hash(b)));}
+function err(message,status=400){const e=Error(message);e.status=status;throw e;}
+function str(s,max=256){if(typeof s!=='string'||!s.trim()||s.length>max)err('Invalid string');return s.trim();}
+function num(n,min=1,max=2147483647){if(!Number.isSafeInteger(n)||n<min||n>max)err('Invalid integer');return n;}
+function target(agent,identity){
+ return one('SELECT i.id,i.username,i.key_path,i.enabled ie,h.address,h.port,h.enabled he,g.enabled ge FROM identities i JOIN hosts h ON h.id=i.host_id LEFT JOIN grants g ON g.identity_id=i.id AND g.agent_id=? WHERE i.id=?',agent,identity);
+}
+function allowed(a,i){const t=target(a,i);return t&&t.ie&&t.he&&t.ge?t:null;}
+function leased(a,i){return !!one('SELECT id FROM leases WHERE agent_id=? AND identity_id=? AND revoked=0 AND expires>? LIMIT 1',a,i,Date.now());}
+const running=new Map();
+function revoke(a=null,i=null){
+ if(i!==null)exec('UPDATE leases SET revoked=1 WHERE identity_id=?',i);
+ if(a!==null)exec('UPDATE leases SET revoked=1 WHERE agent_id=?',a);
+ for(const [id,p] of running)if((i===null||p.i===i)&&(a===null||p.a===a))p.child.kill('SIGKILL');
+ if(a!==null&&i!==null)exec("UPDATE jobs SET status='denied' WHERE agent_id=? AND identity_id=? AND status='pending'",a,i);
+ else if(a!==null)exec("UPDATE jobs SET status='denied' WHERE agent_id=? AND status='pending'",a);
+ else if(i!==null)exec("UPDATE jobs SET status='denied' WHERE identity_id=? AND status='pending'",i);
+}
+function classify(command,user){
+ if(user==='root')return 'review';
+ if(['uptime','free -h','df -h','hostname','id','date'].includes(command))return 'allow';
+ if(/^systemctl is-active [A-Za-z0-9_.@-]{1,64}$/.test(command))return 'allow';
+ return 'review';
+}
+function request(a,i,cmd){
+ i=num(i);cmd=str(cmd,4096);
+ const t=allowed(a,i);if(!t||!leased(a,i))err('Permission or active lease required',403);
+ const id=uuid(),status=classify(cmd,t.username)==='allow'?'queued':'pending';
+ exec('INSERT INTO jobs(id,agent_id,identity_id,command,status,created,expires) VALUES(?,?,?,?,?,?,?)',id,a,i,cmd,status,Date.now(),Date.now()+900000);
+ audit('agent:'+a,'command.request',id);
+ if(status==='queued')void execute(id);
+ return {job_id:id,status:status==='pending'?'pending_approval':status};
+}
+async function execute(id){
+ const j=one('SELECT * FROM jobs WHERE id=?',id);if(!j||j.status!=='queued')return;
+ const t=allowed(j.agent_id,j.identity_id);
+ if(!t||!leased(j.agent_id,j.identity_id)){exec("UPDATE jobs SET status='denied' WHERE id=?",id);return;}
+ const known=process.env.SSH_KNOWN_HOSTS||path.resolve(DIR,'known_hosts');
+ if(!fs.existsSync(known)||!path.isAbsolute(t.key_path)||!fs.existsSync(t.key_path)||!(/^[a-z_][a-z0-9_-]{0,31}$/.test(t.username))||!(/^[A-Za-z0-9][A-Za-z0-9.-]*$/.test(t.address))){
+  exec("UPDATE jobs SET status='failed',stderr='SSH configuration invalid or missing' WHERE id=?",id);return;
+ }
+ const args=['-F','/dev/null','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','UserKnownHostsFile='+known,'-o','IdentitiesOnly=yes','-o','PasswordAuthentication=no','-o','ConnectTimeout=8','-i',t.key_path,'-p',String(t.port),'--',t.username+'@'+t.address,j.command];
+ const child=spawn('ssh',args,{env:{PATH:'/usr/bin:/bin',HOME:path.resolve(DIR)},stdio:['ignore','pipe','pipe']});
+ running.set(id,{child,a:j.agent_id,i:j.identity_id});
+ exec("UPDATE jobs SET status='running' WHERE id=?",id);
+ let out='',errors='';
+ child.stdout.on('data',b=>out=(out+b.toString()).slice(0,65536));
+ child.stderr.on('data',b=>errors=(errors+b.toString()).slice(0,65536));
+ const timeout=setTimeout(()=>child.kill('SIGKILL'),30000);
+ const result=await new Promise(resolve=>{child.once('error',e=>resolve({code:null,error:e.message}));child.once('close',(code,signal)=>resolve({code,signal}));});
+ clearTimeout(timeout);running.delete(id);
+ const status=!allowed(j.agent_id,j.identity_id)||!leased(j.agent_id,j.identity_id)?'revoked':result.code===0?'completed':'failed';
+ exec('UPDATE jobs SET status=?,stdout=?,stderr=?,exit_code=? WHERE id=?',status,out,(errors+(result.error||'')).slice(0,65536),result.code,id);
+ audit('system','command.finish',id);
+}
+function adminAPI(method,route,d){
+ if(method==='GET'&&route==='/api/state')return {
+  hosts:many('SELECT * FROM hosts'),identities:many('SELECT id,host_id,username,enabled FROM identities'),
+  agents:many('SELECT id,name,enabled FROM agents'),grants:many('SELECT * FROM grants'),
+  leases:many('SELECT * FROM leases WHERE revoked=0 AND expires>?',Date.now()),
+  jobs:many('SELECT id,agent_id,identity_id,command,status,created,expires,exit_code FROM jobs ORDER BY created DESC LIMIT 100'),
+  audit:many('SELECT * FROM audit ORDER BY id DESC LIMIT 100')};
+ if(method!=='POST')err('Not found',404);
+ if(route==='/api/hosts'){
+  const address=str(d.address,253);if(!/^[A-Za-z0-9][A-Za-z0-9.-]*$/.test(address))err('Invalid host address');
+  const r=exec('INSERT INTO hosts(name,address,port) VALUES(?,?,?)',str(d.name,64),address,num(d.port||22,1,65535));audit('admin','host.create',r.lastInsertRowid);return {id:Number(r.lastInsertRowid)};
+ }
+ if(route==='/api/identities'){
+  const user=str(d.username,32),key=str(d.key_path,2048);
+  if(!/^[a-z_][a-z0-9_-]{0,31}$/.test(user)||!path.isAbsolute(key))err('Invalid SSH identity');
+  const r=exec('INSERT INTO identities(host_id,username,key_path) VALUES(?,?,?)',num(d.host_id),user,key);audit('admin','identity.create',r.lastInsertRowid);return{id:Number(r.lastInsertRowid)};
+ }
+ if(route==='/api/agents'){
+  const token='sgm_'+crypto.randomBytes(32).toString('base64url'),r=exec('INSERT INTO agents(name,hash) VALUES(?,?)',str(d.name,64),hash(token));
+  audit('admin','agent.create',r.lastInsertRowid);return{id:Number(r.lastInsertRowid),token};
+ }
+ if(route==='/api/grants'){
+  const a=num(d.agent_id),i=num(d.identity_id),on=d.enabled===true?1:0;
+  exec('INSERT INTO grants(agent_id,identity_id,enabled) VALUES(?,?,?) ON CONFLICT(agent_id,identity_id) DO UPDATE SET enabled=excluded.enabled',a,i,on);
+  if(!on)revoke(a,i);audit('admin','grant.change',a+':'+i);return{ok:true};
+ }
+ if(route==='/api/toggle'){
+  const table={host:'hosts',identity:'identities',agent:'agents'}[d.type];if(!table)err('Invalid type');
+  const id=num(d.id),on=d.enabled===true?1:0;
+  if(!one('SELECT id FROM '+table+' WHERE id=?',id))err('Not found',404);
+  exec('UPDATE '+table+' SET enabled=? WHERE id=?',on,id);
+  if(!on&&d.type==='host')for(const i of many('SELECT id FROM identities WHERE host_id=?',id))revoke(null,i.id);
+  if(!on&&d.type==='identity')revoke(null,id);
+  if(!on&&d.type==='agent')revoke(id,null);
+  audit('admin','toggle.'+d.type,id);return{ok:true};
+ }
+ if(route==='/api/leases'){
+  const a=num(d.agent_id),i=num(d.identity_id),mins=num(d.minutes,1,240);
+  if(!allowed(a,i))err('Grant disabled',403);
+  const id=uuid(),expires=Date.now()+mins*60000;
+  exec('INSERT INTO leases(id,agent_id,identity_id,expires) VALUES(?,?,?,?)',id,a,i,expires);
+  audit('admin','lease.create',id);return{id,expires};
+ }
+ if(route==='/api/leases/revoke'){
+  const id=str(d.id,80),l=one('SELECT * FROM leases WHERE id=?',id);if(!l)err('Lease missing',404);
+  exec('UPDATE leases SET revoked=1 WHERE id=?',id);
+  if(!leased(l.agent_id,l.identity_id))revoke(l.agent_id,l.identity_id);
+  audit('admin','lease.revoke',id);return{ok:true};
+ }
+ if(route==='/api/approvals'){
+  const id=str(d.job_id,80),j=one("SELECT * FROM jobs WHERE id=? AND status='pending'",id);if(!j)err('Pending request not found',404);
+  if(j.expires<Date.now())err('Approval expired',409);
+  if(d.approve===true&&(!allowed(j.agent_id,j.identity_id)||!leased(j.agent_id,j.identity_id)))err('Access revoked',403);
+  const status=d.approve===true?'queued':'denied';
+  exec("UPDATE jobs SET status=? WHERE id=? AND status='pending'",status,id);
+  audit('admin','approval.'+status,id);if(status==='queued')void execute(id);return{status};
+ }
+ err('Not found',404);
+}
+const defs=[
+ ['list_hosts','List identities granted to this agent',{type:'object',properties:{}}],
+ ['get_access_status','Check permission and current lease',{type:'object',properties:{identity_id:{type:'integer'}},required:['identity_id']}],
+ ['execute','Run a command or request approval',{type:'object',properties:{identity_id:{type:'integer'},command:{type:'string'}},required:['identity_id','command']}],
+ ['execute_batch','Run up to 10 commands',{type:'object',properties:{identity_id:{type:'integer'},commands:{type:'array',items:{type:'string'}}},required:['identity_id','commands']}],
+ ['get_job','Check execution results',{type:'object',properties:{job_id:{type:'string'}},required:['job_id']}],
+ ['get_approval_status','Check approval status',{type:'object',properties:{job_id:{type:'string'}},required:['job_id']}]
+].map(([name,description,inputSchema])=>({name,description,inputSchema}));
+function tool(a,name,args){
+ if(name==='list_hosts')return many('SELECT h.name host,i.username,i.id identity_id FROM grants g JOIN identities i ON i.id=g.identity_id JOIN hosts h ON h.id=i.host_id WHERE g.agent_id=? AND g.enabled=1 AND i.enabled=1 AND h.enabled=1',a.id);
+ if(name==='get_access_status')return{allowed:!!allowed(a.id,num(args.identity_id)),active_lease:leased(a.id,args.identity_id)};
+ if(name==='execute')return request(a.id,args.identity_id,args.command);
+ if(name==='execute_batch'){
+  if(!Array.isArray(args.commands)||!args.commands.length||args.commands.length>10)err('Batch size must be 1-10');
+  return args.commands.map(c=>request(a.id,args.identity_id,c));
+ }
+ if(name==='get_job'||name==='get_approval_status'){
+  const j=one('SELECT id,status,stdout,stderr,exit_code FROM jobs WHERE id=? AND agent_id=?',str(args.job_id,80),a.id);
+  if(!j)err('Job not found',404);return j;
+ }
+ err('Tool not found',404);
+}
+async function read(req){let s='';for await(const b of req){s+=b;if(s.length>65536)err('Payload too large',413);}try{return s?JSON.parse(s):{}}catch{err('Invalid JSON');}}
+function send(res,status,obj){res.writeHead(status,{'content-type':'application/json','cache-control':'no-store','x-content-type-options':'nosniff'});res.end(JSON.stringify(obj));}
+const UI=fs.readFileSync(path.join(__dirname,'ui.html'),'utf8');
+const server=http.createServer(async(req,res)=>{
+ try{
+  const pathname=new URL(req.url,'http://localhost').pathname,token=(req.headers.authorization||'').replace(/^Bearer /,'');
+  if(pathname==='/healthz')return send(res,200,{ok:true});
+  if(pathname==='/'&&req.method==='GET'){res.writeHead(200,{'content-type':'text/html; charset=utf-8','content-security-policy':"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'",'cache-control':'no-store'});return res.end(UI);}
+  if(pathname==='/mcp'){
+   const a=one('SELECT id,name FROM agents WHERE hash=? AND enabled=1',hash(token));
+   if(!a)return send(res,401,{error:'Unauthorized'});
+   if(req.method!=='POST')return send(res,405,{error:'POST required'});
+   const d=await read(req);
+   if(d.method==='notifications/initialized'){res.writeHead(202);return res.end();}
+   if(!['initialize','ping','tools/list','tools/call'].includes(d.method))return send(res,200,{jsonrpc:'2.0',id:d.id,error:{code:-32601,message:'Method not found'}});
+   let result;
+   if(d.method==='initialize')result={protocolVersion:'2025-03-26',serverInfo:{name:'ssh-gateway-mcp',version:'0.1.0'},capabilities:{tools:{}}};
+   else if(d.method==='tools/list')result={tools:defs};
+   else if(d.method==='ping')result={};
+   else try{result={content:[{type:'text',text:JSON.stringify(tool(a,d.params?.name,d.params?.arguments||{}))}]};}
+   catch(e){result={content:[{type:'text',text:JSON.stringify({error:e.message})}],isError:true};}
+   return send(res,200,{jsonrpc:'2.0',id:d.id,result});
+  }
+  if(pathname.startsWith('/api/')){
+   if(!constant(token,ADMIN))return send(res,401,{error:'Unauthorized'});
+   return send(res,200,adminAPI(req.method,pathname,req.method==='POST'?await read(req):{}));
+  }
+  send(res,404,{error:'Not found'});
+ }catch(e){send(res,e.status||500,{error:e.status?e.message:'Internal server error'});if(!e.status)console.error(e);}
+});
+if(require.main===module)server.listen(PORT,BIND,()=>console.log('Listening on '+BIND+':'+PORT));
+module.exports={server,db,classify,adminAPI,tool,request,allowed,leased,hash};
