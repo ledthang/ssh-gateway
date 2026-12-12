@@ -11,7 +11,7 @@ function match(secret,code,last=-1,now=Date.now()){
  for(const step of [current,current-1,current+1])if(step>last&&step>=0&&crypto.timingSafeEqual(input,Buffer.from(hotp(secret,step))))return step;
  return null;
 }
-function install(db,dir){
+function install(db,dir,onEnroll=()=>{}){
  db.exec('CREATE TABLE IF NOT EXISTS web_mfa(user_id INTEGER PRIMARY KEY REFERENCES web_users(id) ON DELETE CASCADE, secret BLOB NOT NULL,last_step INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS web_mfa_recovery(user_id INTEGER NOT NULL REFERENCES web_users(id) ON DELETE CASCADE, digest TEXT NOT NULL,PRIMARY KEY(user_id,digest));');
  const enabled=id=>!!db.prepare('SELECT 1 FROM web_mfa WHERE user_id=?').get(id);
  const pending=new Map();
@@ -35,6 +35,7 @@ function install(db,dir){
    db.prepare('INSERT INTO web_mfa(user_id,secret,last_step) VALUES(?,?,?)').run(actor.id,encrypted,step);
    for(const code of codes)db.prepare('INSERT INTO web_mfa_recovery(user_id,digest) VALUES(?,?)').run(actor.id,digest(code));
    db.prepare('DELETE FROM web_sessions WHERE user_id=?').run(actor.id);
+   onEnroll(actor.id);
    db.exec('COMMIT');
   }catch(e){db.exec('ROLLBACK');throw e;}finally{p.secret.fill(0);pending.delete(actor.id);}
   return {recovery_codes:codes};

@@ -19,11 +19,12 @@ try{
  const hashed=hashPassword(password);
  db.exec('BEGIN IMMEDIATE');
  try{
-  db.prepare('UPDATE web_users SET password=?,must_change=1,enabled=1,role='admin' WHERE id=?').run(hashed,admin.id);
+  db.prepare("UPDATE web_users SET password=?,must_change=1,enabled=1,role='admin' WHERE id=?").run(hashed,admin.id);
   if(resetMfa&&db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='web_mfa'").get()){
    db.prepare('DELETE FROM web_mfa_recovery WHERE user_id=?').run(admin.id);db.prepare('DELETE FROM web_mfa WHERE user_id=?').run(admin.id);
   }
   db.prepare('DELETE FROM web_sessions WHERE user_id=?').run(admin.id);
+  db.prepare("DELETE FROM web_attempts WHERE username='admin'").run();
   db.prepare('UPDATE web_keys SET revoked=1 WHERE user_id=?').run(admin.id);
   const agents=db.prepare('SELECT agent_id FROM web_keys WHERE user_id=? AND agent_id IS NOT NULL').all(admin.id);
   for(const a of agents){
@@ -33,6 +34,7 @@ try{
    db.prepare("UPDATE grants SET mode='denied',enabled=0 WHERE agent_id=? AND mode='standing'").run(a.agent_id);
    db.prepare("UPDATE jobs SET result_revoked=1,status=CASE WHEN status IN ('pending','queued') THEN 'denied' ELSE status END WHERE agent_id=?").run(a.agent_id);
   }
+  db.prepare('INSERT INTO audit(ts,actor,action,target) VALUES(?,?,?,?)').run(Date.now(),'local-operator',resetMfa?'auth.recover.mfa':'auth.recover.password',String(admin.id));
   db.exec('COMMIT');
  }catch(e){db.exec('ROLLBACK');throw e;}
  console.log('Admin password reset successfully.');

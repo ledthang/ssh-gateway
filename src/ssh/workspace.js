@@ -60,6 +60,7 @@ function installWebFeatures(server, deps) {
     for(const [id,t] of tickets)if(userId===null||t.actor.id===userId)tickets.delete(id);
   }
   function revokeSessions(identityId = null) {
+    for(const [id,t] of tickets)if(identityId===null||t.identity===identityId)tickets.delete(id);
     for (const [sessionId, session] of sessions) {
       if (identityId !== null && session.identity !== identityId) continue;
       try { session.ws.close(4003, 'Access revoked'); } catch {}

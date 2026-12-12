@@ -43,7 +43,7 @@ function install(db,log=console.log,revokeRunning=()=>{},onAccessRemoved=()=>{},
   log('Change this password immediately after login.');
   log('==============================================');
  }
- const mfa=require('./mfa').install(db,dir),requiredMfa=process.env.REQUIRE_ADMIN_MFA==='true';
+ const mfa=require('./mfa').install(db,dir,id=>revokeOwnerKeys(id)),requiredMfa=process.env.REQUIRE_ADMIN_MFA==='true';
  const mfaRequired=id=>requiredMfa&&!!get("SELECT 1 FROM web_users WHERE id=? AND kind='human' AND role='admin'",id)&&!mfa.enabled(id);
  const requireId=id=>{if(!Number.isSafeInteger(id)||id<1)fail('Invalid ID');return id};
  const str=(v,name,max=64)=>{if(typeof v!=='string'||!v.trim()||v.length>max)fail('Invalid '+name);return v.trim()};
@@ -114,7 +114,17 @@ function install(db,log=console.log,revokeRunning=()=>{},onAccessRemoved=()=>{},
   run('UPDATE web_users SET password=?,must_change=0 WHERE id=?',hashPassword(b.new_password),a.id);
   run('DELETE FROM web_sessions WHERE user_id=? AND hash<>?',a.id,a.sessionHash);return{ok:true};
  };
- const api=(a,route,b)=>{
+ function revokeOwnerKeys(id){
+  run('UPDATE web_keys SET revoked=1 WHERE user_id=?',id);
+  for(const {agent_id} of all('SELECT agent_id FROM web_keys WHERE user_id=? AND agent_id IS NOT NULL',id)){
+   run('UPDATE agents SET enabled=0 WHERE id=?',agent_id);
+   run('UPDATE leases SET revoked=1 WHERE agent_id=?',agent_id);
+   run('DELETE FROM command_grants WHERE agent_id=?',agent_id);
+   run("UPDATE jobs SET result_revoked=1,status=CASE WHEN status IN ('queued','pending') THEN 'denied' ELSE status END WHERE agent_id=?",agent_id);
+   revokeRunning(agent_id);
+  }
+ }
+ const mutate=(a,route,b)=>{
   if(route==='/api/auth/password')return changePassword(a,b);
   if(route==='/api/auth/mfa/start'||route==='/api/auth/mfa/confirm'){
    if(a.source!=='session'||a.kind!=='human'||a.must_change||!stillActive(a))fail('Current human session required',403);
@@ -233,6 +243,10 @@ function install(db,log=console.log,revokeRunning=()=>{},onAccessRemoved=()=>{},
    return{ok:true};
   }
   fail('Unknown identity API endpoint',404);
+ };
+ const api=(a,route,b)=>{
+  if(route.startsWith('/api/auth/mfa/'))return mutate(a,route,b);
+  db.exec('BEGIN IMMEDIATE');try{const result=mutate(a,route,b);db.exec('COMMIT');return result;}catch(e){db.exec('ROLLBACK');throw e;}
  };
  const read=(a,route)=>{
   if(route==='/api/auth/me')return {user:user(a.id),source:a.source,scopes:a.scopes||null};

@@ -53,7 +53,7 @@ function install({db,DIR,one,many,exec,audit,webAuth,revokeIdentity}){
  function ensureLegacyPath(p){
   const resolved=path.resolve(p);
   let real=resolved;try{real=fs.realpathSync(resolved);}catch{}
-  if([resolved,real].some(v=>v===root||v.startsWith(root+path.sep)))fail('Managed keys cannot be registered as mounted keys');
+  if([resolved,real].some(v=>v===root||v.startsWith(root+path.sep)||v==='/dev/shm'||v.startsWith('/dev/shm/')))fail('Managed keys cannot be registered as mounted keys');
  }
  async function scan(t){
   if(!/^[A-Za-z0-9][A-Za-z0-9.-]*$/.test(t.address)||!Number.isInteger(t.port)||t.port<1||t.port>65535)fail('Invalid host');
