@@ -1,0 +1,105 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict');
+const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+const crypto=require('node:crypto');
+const { WebSocket }=require('ws');
+const { validateRemotePath, parseKnownHostKeys }=require('../web-features');
+
+test('reject unsafe SFTP paths and accept normal remote paths',()=>{
+ assert.equal(validateRemotePath('/tmp/safe.txt'),'/tmp/safe.txt');
+ assert.throws(()=>validateRemotePath(''),/Invalid remote path/);
+ assert.throws(()=>validateRemotePath('/tmp/a\0b'),/Invalid remote path/);
+ assert.throws(()=>validateRemotePath('/tmp/a\nb'),/Invalid remote path/);
+});
+
+const enabled=!!(process.env.TEST_SSH_KEY&&process.env.TEST_KNOWN_HOSTS&&process.env.TEST_SSH_PORT);
+test('host explorer, SFTP operations, SSH PTY and WS ticket access', {skip:!enabled},async()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'ssh-web-ci-'));
+ process.env.DATA_DIR=dir;
+ process.env.ADMIN_TOKEN='synthetic-web-admin-token-long-enough-for-ci';
+ process.env.SSH_KNOWN_HOSTS=process.env.TEST_KNOWN_HOSTS;
+ const {server,db,adminAPI}=require('../server');
+ await new Promise(r=>server.listen(0,'127.0.0.1',r));
+ const base='http://127.0.0.1:'+server.address().port;
+ const auth={'Authorization':'Bearer '+process.env.ADMIN_TOKEN,'Content-Type':'application/json'};
+ const post=async (route,body,headers=auth)=>{
+  const response=await fetch(base+route,{method:'POST',headers,body:JSON.stringify(body)});
+  const content=await response.json();
+  assert.equal(response.status,200,JSON.stringify(content));
+  return content;
+ };
+ let ws=null;
+ try{
+  const h=adminAPI('POST','/api/hosts',{name:'ci-web-host',address:'127.0.0.1',port:Number(process.env.TEST_SSH_PORT)}).id;
+  const i=adminAPI('POST','/api/identities',{host_id:h,username:'testoperator',key_path:process.env.TEST_SSH_KEY}).id;
+  adminAPI('POST','/api/toggle',{type:'host',id:h,enabled:true});
+  adminAPI('POST','/api/toggle',{type:'identity',id:i,enabled:true});
+  const keys=parseKnownHostKeys(process.env.TEST_KNOWN_HOSTS,'127.0.0.1',Number(process.env.TEST_SSH_PORT));
+  assert.ok(keys.length,'SSH host key must be pinned');
+
+  await post('/api/hosts/organize',{id:h,folder:'Test fixtures',favorite:true});
+  const state=await (await fetch(base+'/api/state',{headers:auth})).json();
+  assert.equal(state.hosts.find(x=>x.id===h).folder,'Test fixtures');
+  assert.equal(state.hosts.find(x=>x.id===h).favorite,1);
+
+  const remote='/home/testoperator/ci-web-'+crypto.randomUUID()+'.txt';
+  const text='example transfer content';
+  await post('/api/sftp/upload',{identity_id:i,path:remote,data:Buffer.from(text).toString('base64')});
+  const files=await post('/api/sftp/list',{identity_id:i,path:'/home/testoperator'});
+  assert.ok(files.entries.some(e=>e.name===path.posix.basename(remote)));
+  const download=await post('/api/sftp/download',{identity_id:i,path:remote});
+  assert.equal(Buffer.from(download.data,'base64').toString(),text);
+  const renamed=remote.replace('.txt','-renamed.txt');
+  await post('/api/sftp/rename',{identity_id:i,path:remote,to:renamed});
+  await post('/api/sftp/remove',{identity_id:i,path:renamed});
+  const directory='/home/testoperator/ci-web-dir-'+crypto.randomUUID();
+  await post('/api/sftp/mkdir',{identity_id:i,path:directory});
+  await post('/api/sftp/remove',{identity_id:i,path:directory,is_dir:true});
+
+  const ticket=await post('/api/terminal/ticket',{identity_id:i,cols:90,rows:27});
+  assert.ok(ticket.ticket);
+  const origin=base;
+  ws=new WebSocket(base.replace('http','ws')+'/ws/terminal',
+    ['ssh-gateway','sgt.'+ticket.ticket],{origin,handshakeTimeout:7000});
+  let output='';
+  const complete=await new Promise((resolve,reject)=>{
+   const timeout=setTimeout(()=>reject(new Error('PTY output timeout: '+output.slice(-400))),12000);
+   ws.on('error',e=>{clearTimeout(timeout);reject(e);});
+   ws.on('open',()=>{});
+   ws.on('message',buf=>{
+    const packet=JSON.parse(buf.toString());
+    if(packet.type==='error'){clearTimeout(timeout);reject(new Error(packet.message));}
+    if(packet.type==='ready')ws.send(JSON.stringify({type:'input',data:'printf ssh-web-ci-marker\\n'}));
+    if(packet.type==='data'){
+     output+=packet.data;
+     if(output.includes('ssh-web-ci-marker')){clearTimeout(timeout);resolve(output);}
+    }
+   });
+  });
+  assert.match(complete,/ssh-web-ci-marker/);
+  ws.close();
+  const reuse=new WebSocket(base.replace('http','ws')+'/ws/terminal',
+    ['ssh-gateway','sgt.'+ticket.ticket],{origin,handshakeTimeout:5000});
+  const refused=await new Promise(resolve=>{
+   reuse.on('error',()=>resolve(true));
+   reuse.on('unexpected-response',()=>resolve(true));
+   reuse.on('close',()=>resolve(true));
+   setTimeout(()=>resolve(false),3000);
+  });
+  assert.equal(refused,true,'one-time terminal ticket cannot be reused');
+  const noAuth=await fetch(base+'/api/sftp/list',{method:'POST',
+    headers:{'Content-Type':'application/json'},body:JSON.stringify({identity_id:i,path:'.'})});
+  assert.equal(noAuth.status,401);
+  const disabledTicket=await post('/api/terminal/ticket',{identity_id:i,cols:80,rows:24});
+  adminAPI('POST','/api/toggle',{type:'identity',id:i,enabled:false});
+  const response=await fetch(base+'/api/terminal/ticket',{method:'POST',headers:auth,
+    body:JSON.stringify({identity_id:i})});
+  assert.equal(response.status,403);
+  assert.ok(disabledTicket.ticket);
+ }finally{
+  ws?.close();
+  await new Promise(resolve=>server.close(resolve));
+  db.close();
+  fs.rmSync(dir,{recursive:true,force:true});
+ }
+});
