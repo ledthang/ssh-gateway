@@ -36,6 +36,10 @@ test('real SSH: agent grant + lease + MCP command execution', {skip:!enabled}, a
   }
   assert.equal(result.status,'completed',JSON.stringify(result));
   assert.match(result.stdout,/uid=/);
+  // A terminal status must imply that all database-side completion work,
+  // including the audit write, has finished before teardown.
+  const auditDone=db.prepare("SELECT COUNT(*) AS n FROM audit WHERE action='command.finish' AND target=?").get(command.job_id).n;
+  assert.equal(auditDone,1);
   const rootAttempt=await call('get_access_status',{identity_id:i});
   assert.equal(rootAttempt.allowed,true);
   adminAPI('POST','/api/toggle',{type:'identity',id:i,enabled:false});

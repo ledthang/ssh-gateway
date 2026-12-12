@@ -20,6 +20,12 @@ db.exec('CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY,agent_id INTEGER,id
 db.exec('CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY,ts INTEGER,actor TEXT,action TEXT,target TEXT);');
 db.exec('CREATE TABLE IF NOT EXISTS command_grants(agent_id INTEGER,identity_id INTEGER,command_hash TEXT,expires INTEGER,PRIMARY KEY(agent_id,identity_id,command_hash));');
 db.exec('CREATE INDEX IF NOT EXISTS audit_actor_action_ts ON audit(actor,action,ts);');
+// Legacy records intentionally retain NULL lease_id and cannot obtain or reuse approvals.
+for(const [table,column] of [['jobs','lease_id'],['command_grants','lease_id']]){
+ const cols=db.prepare('PRAGMA table_info('+table+')').all();
+ if(!cols.some(c=>c.name===column))db.exec('ALTER TABLE '+table+' ADD COLUMN lease_id TEXT');
+}
+db.exec('CREATE INDEX IF NOT EXISTS jobs_lease_id ON jobs(lease_id);');
 const one=(s,...a)=>db.prepare(s).get(...a),many=(s,...a)=>db.prepare(s).all(...a),exec=(s,...a)=>db.prepare(s).run(...a);
 const uuid=()=>crypto.randomUUID(),hash=s=>crypto.createHash('sha256').update(s).digest('hex');
 const audit=(actor,action,target)=>exec('INSERT INTO audit(ts,actor,action,target) VALUES(?,?,?,?)',Date.now(),actor,action,String(target));
@@ -31,22 +37,37 @@ function target(agent,identity){
  return one('SELECT i.id,i.username,i.key_path,i.enabled ie,h.address,h.port,h.enabled he,g.enabled ge FROM identities i JOIN hosts h ON h.id=i.host_id LEFT JOIN grants g ON g.identity_id=i.id AND g.agent_id=? WHERE i.id=?',agent,identity);
 }
 function allowed(a,i){const t=target(a,i);return t&&t.ie&&t.he&&t.ge?t:null;}
-function leased(a,i){return !!one('SELECT id FROM leases WHERE agent_id=? AND identity_id=? AND revoked=0 AND expires>? LIMIT 1',a,i,Date.now());}
+function activeLease(a,i){return one('SELECT id,expires FROM leases WHERE agent_id=? AND identity_id=? AND revoked=0 AND expires>? ORDER BY expires DESC LIMIT 1',a,i,Date.now());}
+function leased(a,i){return !!activeLease(a,i);}
+function leaseValid(id,a,i){return !!one('SELECT id FROM leases WHERE id=? AND agent_id=? AND identity_id=? AND revoked=0 AND expires>?',id,a,i,Date.now());}
 const running=new Map();
 function revoke(a=null,i=null){
- if(i!==null)exec('UPDATE leases SET revoked=1 WHERE identity_id=?',i);
- if(a!==null)exec('UPDATE leases SET revoked=1 WHERE agent_id=?',a);
- for(const [id,p] of running)if((i===null||p.i===i)&&(a===null||p.a===a))p.child.kill('SIGKILL');
- if(a!==null&&i!==null)exec('DELETE FROM command_grants WHERE agent_id=? AND identity_id=?',a,i);
- else if(a!==null)exec('DELETE FROM command_grants WHERE agent_id=?',a);
- else if(i!==null)exec('DELETE FROM command_grants WHERE identity_id=?',i);
- if(a!==null&&i!==null)exec("UPDATE jobs SET status='denied' WHERE agent_id=? AND identity_id=? AND status='pending'",a,i);
- else if(a!==null)exec("UPDATE jobs SET status='denied' WHERE agent_id=? AND status='pending'",a);
- else if(i!==null)exec("UPDATE jobs SET status='denied' WHERE identity_id=? AND status='pending'",i);
+ // The agent+identity intersection is critical: revoking one grant must
+ // never revoke other grants owned by that agent or using that SSH identity.
+ let where='',args=[];
+ if(a!==null&&i!==null){where='agent_id=? AND identity_id=?';args=[a,i];}
+ else if(a!==null){where='agent_id=?';args=[a];}
+ else if(i!==null){where='identity_id=?';args=[i];}
+ else return;
+ exec('UPDATE leases SET revoked=1 WHERE '+where,...args);
+ exec('DELETE FROM command_grants WHERE '+where,...args);
+ exec("UPDATE jobs SET status='denied' WHERE "+where+" AND status IN ('pending','queued')",...args);
+ for(const [,p] of running){
+  if((a===null||p.a===a)&&(i===null||p.i===i))p.child.kill('SIGKILL');
+ }
+}
+function revokeLease(id){
+ const lease=one('SELECT * FROM leases WHERE id=?',id);
+ if(!lease)return false;
+ exec('UPDATE leases SET revoked=1 WHERE id=?',id);
+ exec('DELETE FROM command_grants WHERE lease_id=?',id);
+ exec("UPDATE jobs SET status='denied' WHERE lease_id=? AND status IN ('pending','queued')",id);
+ for(const [,p] of running)if(p.leaseId===id)p.child.kill('SIGKILL');
+ return true;
 }
 // Expiring leases terminate ongoing local SSH sessions on a bounded schedule.
 setInterval(()=>{
- for(const [,p] of running)if(!allowed(p.a,p.i)||!leased(p.a,p.i))p.child.kill('SIGKILL');
+ for(const [,p] of running)if(!allowed(p.a,p.i)||!leaseValid(p.leaseId,p.a,p.i))p.child.kill('SIGKILL');
 },1000).unref();
 // Resume queued jobs when a worker slot becomes available; expire unapproved requests.
 setInterval(()=>{
@@ -76,7 +97,7 @@ async function aiReview(id) {
  const j=one("SELECT * FROM jobs WHERE id=? AND status='pending'",id);
  if(!j)return;
  const t=allowed(j.agent_id,j.identity_id);
- if(!t||!leased(j.agent_id,j.identity_id)||!aiCandidate(j.command,t.username))return;
+ if(!t||!leaseValid(j.lease_id,j.agent_id,j.identity_id)||!aiCandidate(j.command,t.username))return;
  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),4000);
  try {
   const response=await fetch(endpoint,{method:'POST',signal:controller.signal,
@@ -91,7 +112,7 @@ async function aiReview(id) {
   if(typeof output!=='string')return;
   let decision;try{decision=JSON.parse(output).decision;}catch{return;}
   if(decision!=='allow')return;
-  if(!allowed(j.agent_id,j.identity_id)||!leased(j.agent_id,j.identity_id))return;
+  if(!allowed(j.agent_id,j.identity_id)||!leaseValid(j.lease_id,j.agent_id,j.identity_id))return;
   // Compare-and-set blocks races against revocation or human decisions.
   const updated=exec("UPDATE jobs SET status='queued' WHERE id=? AND status='pending' AND expires>?",id,Date.now());
   if(updated.changes!==1)return;
@@ -102,14 +123,14 @@ async function aiReview(id) {
 
 function request(a,i,cmd){
  i=num(i);cmd=str(cmd,4096);
- const t=allowed(a,i);if(!t||!leased(a,i))err('Permission or active lease required',403);
- const cached=one('SELECT expires FROM command_grants WHERE agent_id=? AND identity_id=? AND command_hash=? AND expires>?',a,i,hash(cmd),Date.now());
+ const t=allowed(a,i),lease=activeLease(a,i);if(!t||!lease)err('Permission or active lease required',403);
+ const cached=one('SELECT g.expires FROM command_grants g JOIN leases l ON l.id=g.lease_id WHERE g.agent_id=? AND g.identity_id=? AND g.lease_id=? AND g.command_hash=? AND g.expires>? AND l.revoked=0 AND l.expires>? AND l.agent_id=? AND l.identity_id=? LIMIT 1',a,i,lease.id,hash(cmd),Date.now(),Date.now(),a,i);
  const recent=one("SELECT COUNT(*) AS n FROM audit WHERE actor=? AND action='command.request' AND ts>?",'agent:'+a,Date.now()-60000).n;
  if(recent>=60)err('Agent rate limit exceeded',429);
  const outstanding=one("SELECT COUNT(*) AS n FROM jobs WHERE agent_id=? AND status IN ('pending','queued','running')",a).n;
  if(outstanding>=50)err('Too many outstanding requests for this agent',429);
  const id=uuid(),status=(cached||classify(cmd,t.username)==='allow')?'queued':'pending';
- exec('INSERT INTO jobs(id,agent_id,identity_id,command,status,created,expires) VALUES(?,?,?,?,?,?,?)',id,a,i,cmd,status,Date.now(),Date.now()+900000);
+ exec('INSERT INTO jobs(id,agent_id,identity_id,command,status,created,expires,lease_id) VALUES(?,?,?,?,?,?,?,?)',id,a,i,cmd,status,Date.now(),Date.now()+900000,lease.id);
  audit('agent:'+a,'command.request',id);
  if(status==='queued')void execute(id);else if(aiCandidate(cmd,t.username))void aiReview(id);
  return {job_id:id,status:status==='pending'?'pending_approval':status};
@@ -118,14 +139,14 @@ async function execute(id){
  if(running.size>=4)return;
  const j=one('SELECT * FROM jobs WHERE id=?',id);if(!j||j.status!=='queued')return;
  const t=allowed(j.agent_id,j.identity_id);
- if(!t||!leased(j.agent_id,j.identity_id)){exec("UPDATE jobs SET status='denied' WHERE id=?",id);return;}
+ if(!t||!leaseValid(j.lease_id,j.agent_id,j.identity_id)){exec("UPDATE jobs SET status='denied' WHERE id=?",id);return;}
  const known=process.env.SSH_KNOWN_HOSTS||path.resolve(DIR,'known_hosts');
  if(!fs.existsSync(known)||!path.isAbsolute(t.key_path)||!fs.existsSync(t.key_path)||!(/^[a-z_][a-z0-9_-]{0,31}$/.test(t.username))||!(/^[A-Za-z0-9][A-Za-z0-9.-]*$/.test(t.address))){
   exec("UPDATE jobs SET status='failed',stderr='SSH configuration invalid or missing' WHERE id=?",id);return;
  }
  const args=['-F','/dev/null','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','UserKnownHostsFile='+known,'-o','IdentitiesOnly=yes','-o','PasswordAuthentication=no','-o','ConnectTimeout=8','-i',t.key_path,'-p',String(t.port),'--',t.username+'@'+t.address,j.command];
  const child=spawn('/usr/bin/ssh',args,{env:{PATH:'/usr/bin:/bin',HOME:path.resolve(DIR)},stdio:['ignore','pipe','pipe']});
- running.set(id,{child,a:j.agent_id,i:j.identity_id});
+ running.set(id,{child,a:j.agent_id,i:j.identity_id,leaseId:j.lease_id});
  exec("UPDATE jobs SET status='running' WHERE id=?",id);
  let out='',errors='';
  child.stdout.on('data',b=>out=(out+b.toString()).slice(0,65536));
@@ -133,9 +154,11 @@ async function execute(id){
  const timeout=setTimeout(()=>child.kill('SIGKILL'),30000);
  const result=await new Promise(resolve=>{child.once('error',e=>resolve({code:null,error:e.message}));child.once('close',(code,signal)=>resolve({code,signal}));});
  clearTimeout(timeout);running.delete(id);
- const status=!allowed(j.agent_id,j.identity_id)||!leased(j.agent_id,j.identity_id)?'revoked':result.code===0?'completed':'failed';
- exec('UPDATE jobs SET status=?,stdout=?,stderr=?,exit_code=? WHERE id=?',status,out,(errors+(result.error||'')).slice(0,65536),result.code,id);
+ const status=!allowed(j.agent_id,j.identity_id)||!leaseValid(j.lease_id,j.agent_id,j.identity_id)?'revoked':result.code===0?'completed':'failed';
+ // The terminal status is published LAST: get_job clients and test teardown
+ // may act immediately when they observe completion.
  audit('system','command.finish',id);
+ exec('UPDATE jobs SET status=?,stdout=?,stderr=?,exit_code=? WHERE id=?',status,out,(errors+(result.error||'')).slice(0,65536),result.code,id);
 }
 function adminAPI(method,route,d){
  if(method==='GET'&&route==='/api/state')return {
@@ -183,17 +206,17 @@ function adminAPI(method,route,d){
  if(route==='/api/leases/revoke'){
   const id=str(d.id,80),l=one('SELECT * FROM leases WHERE id=?',id);if(!l)err('Lease missing',404);
   exec('UPDATE leases SET revoked=1 WHERE id=?',id);
-  if(!leased(l.agent_id,l.identity_id))revoke(l.agent_id,l.identity_id);
+  revokeLease(id);
   audit('admin','lease.revoke',id);return{ok:true};
  }
  if(route==='/api/approvals'){
   const id=str(d.job_id,80),j=one("SELECT * FROM jobs WHERE id=? AND status='pending'",id);if(!j)err('Pending request not found',404);
   if(j.expires<Date.now())err('Approval expired',409);
-  if(d.approve===true&&(!allowed(j.agent_id,j.identity_id)||!leased(j.agent_id,j.identity_id)))err('Access revoked',403);
+  if(d.approve===true&&(!allowed(j.agent_id,j.identity_id)||!leaseValid(j.lease_id,j.agent_id,j.identity_id)))err('Access revoked',403);
   const status=d.approve===true?'queued':'denied';
   if(status==='queued'&&d.minutes!==undefined){
    const minutes=num(d.minutes,1,240);
-   exec('INSERT INTO command_grants(agent_id,identity_id,command_hash,expires) VALUES(?,?,?,?) ON CONFLICT(agent_id,identity_id,command_hash) DO UPDATE SET expires=excluded.expires',j.agent_id,j.identity_id,hash(j.command),Date.now()+minutes*60000);
+   exec('INSERT INTO command_grants(agent_id,identity_id,command_hash,expires,lease_id) VALUES(?,?,?,?,?) ON CONFLICT(agent_id,identity_id,command_hash) DO UPDATE SET expires=excluded.expires,lease_id=excluded.lease_id',j.agent_id,j.identity_id,hash(j.command),Math.min(Date.now()+minutes*60000,one('SELECT expires FROM leases WHERE id=?',j.lease_id).expires),j.lease_id);
   }
   exec("UPDATE jobs SET status=? WHERE id=? AND status='pending'",status,id);
   audit('admin','approval.'+status,id);if(status==='queued')void execute(id);return{status};
