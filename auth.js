@@ -1,0 +1,175 @@
+'use strict';
+const crypto=require('node:crypto');
+const N=Date.now,random=()=>crypto.randomBytes(32).toString('base64url'),digest=s=>crypto.createHash('sha256').update(s).digest('hex');
+const SCOPES=['web:read','ssh:connect','sftp:read','sftp:write','hosts:manage','users:manage','agents:manage','mcp:call'];
+const fail=(msg,status=400)=>{const e=Error(msg);e.status=status;throw e};
+function hashPassword(p){
+ if(typeof p!=='string'||p.length<12||p.length>1024)fail('Password must contain 12–1024 characters');
+ const salt=crypto.randomBytes(16),key=crypto.scryptSync(p,salt,64,{N:16384,r:8,p:1});
+ return 'scrypt$'+salt.toString('hex')+'$'+key.toString('hex');
+}
+function verifyPassword(p,encoded){
+ if(typeof p!=='string'||p.length>1024)return false;
+ const parts=(encoded||'').split('$');
+ const salt=parts.length===3&&/^[a-f0-9]{32}$/.test(parts[1])?Buffer.from(parts[1],'hex'):Buffer.alloc(16);
+ let expected=Buffer.alloc(64);
+ if(parts.length===3&&parts[0]==='scrypt'&&/^[a-f0-9]{128}$/.test(parts[2]))expected=Buffer.from(parts[2],'hex');
+ const actual=crypto.scryptSync(p,salt,64,{N:16384,r:8,p:1});
+ return crypto.timingSafeEqual(actual,expected)&&!!encoded&&parts.length===3;
+}
+function install(db,log=console.log){
+ const get=(s,...v)=>db.prepare(s).get(...v),all=(s,...v)=>db.prepare(s).all(...v),run=(s,...v)=>db.prepare(s).run(...v);
+ db.exec([
+  "CREATE TABLE IF NOT EXISTS web_users(id INTEGER PRIMARY KEY,username TEXT NOT NULL UNIQUE,password TEXT,kind TEXT NOT NULL CHECK(kind IN ('human','service')),role TEXT NOT NULL CHECK(role IN ('admin','operator','viewer')),enabled INTEGER NOT NULL DEFAULT 1,must_change INTEGER NOT NULL DEFAULT 0)",
+  "CREATE TABLE IF NOT EXISTS web_groups(id INTEGER PRIMARY KEY,name TEXT NOT NULL UNIQUE,description TEXT DEFAULT '')",
+  "CREATE TABLE IF NOT EXISTS web_members(user_id INTEGER NOT NULL REFERENCES web_users(id) ON DELETE CASCADE,group_id INTEGER NOT NULL REFERENCES web_groups(id) ON DELETE CASCADE,PRIMARY KEY(user_id,group_id))",
+  "CREATE TABLE IF NOT EXISTS web_permissions(identity_id INTEGER NOT NULL REFERENCES identities(id) ON DELETE CASCADE,subject_type TEXT NOT NULL,subject_id INTEGER NOT NULL,PRIMARY KEY(identity_id,subject_type,subject_id))",
+  "CREATE TABLE IF NOT EXISTS web_sessions(hash TEXT PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES web_users(id) ON DELETE CASCADE,csrf TEXT NOT NULL,expires INTEGER NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS web_keys(id INTEGER PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES web_users(id) ON DELETE CASCADE,name TEXT NOT NULL,hash TEXT NOT NULL UNIQUE,scopes TEXT NOT NULL,expires INTEGER NOT NULL,revoked INTEGER DEFAULT 0,last_used INTEGER)",
+  "CREATE TABLE IF NOT EXISTS web_attempts(username TEXT PRIMARY KEY,count INTEGER NOT NULL,since INTEGER NOT NULL)"
+ ].join(';')+';');
+ if(!get('SELECT id FROM web_users LIMIT 1')){
+  const p=random().slice(0,32);
+  run("INSERT INTO web_users(username,password,kind,role,enabled,must_change) VALUES('admin',?,'human','admin',1,1)",hashPassword(p));
+  log('==== SSH GATEWAY BOOTSTRAP (printed once) ====');
+  log('Username: admin');
+  log('Password: '+p);
+  log('Change this password immediately after login.');
+  log('==============================================');
+ }
+ const requireId=id=>{if(!Number.isSafeInteger(id)||id<1)fail('Invalid ID');return id};
+ const str=(v,name,max=64)=>{if(typeof v!=='string'||!v.trim()||v.length>max)fail('Invalid '+name);return v.trim()};
+ const user=id=>get('SELECT id,username,kind,role,enabled,must_change FROM web_users WHERE id=?',id);
+ const auth=req=>{
+  const bearer=req.headers.authorization?.match(/^Bearer (sgk_[A-Za-z0-9_-]{20,})$/)?.[1];
+  if(bearer){
+   const row=get('SELECT k.id key_id,k.scopes,u.* FROM web_keys k JOIN web_users u ON u.id=k.user_id WHERE k.hash=? AND k.revoked=0 AND k.expires>? AND u.enabled=1',digest(bearer),N());
+   if(!row)return null;
+   run('UPDATE web_keys SET last_used=? WHERE id=?',N(),row.key_id);
+   return {...row,source:'key',scopes:JSON.parse(row.scopes)};
+  }
+  const cookie=(req.headers.cookie||'').match(/(?:^|;\s*)sg_session=([A-Za-z0-9_-]{32,})/);
+  if(!cookie)return null;
+  const row=get('SELECT u.*,s.csrf FROM web_sessions s JOIN web_users u ON u.id=s.user_id WHERE s.hash=? AND s.expires>? AND u.enabled=1',digest(cookie[1]),N());
+  return row?{...row,source:'session',sessionHash:digest(cookie[1])}:null;
+ };
+ const scope=(actor,permission)=>{
+  if(!actor?.enabled)return false;
+  if(actor.must_change)return permission==='password:change';
+  if(actor.source==='key')return actor.scopes.includes(permission) && !(['users:manage','hosts:manage','agents:manage'].includes(permission)&&actor.role!=='admin');
+  if(actor.kind!=='human')return false;
+  if(actor.role==='admin')return true;
+  if(actor.role==='operator')return ['web:read','ssh:connect','sftp:read','sftp:write'].includes(permission);
+  return permission==='web:read';
+ };
+ const canIdentity=(actor,id)=>!!actor&&scope(actor,'ssh:connect')&&
+  (actor.role==='admin'||!!get("SELECT 1 FROM web_permissions p WHERE p.identity_id=? AND ((p.subject_type='user' AND p.subject_id=?) OR (p.subject_type='group' AND EXISTS(SELECT 1 FROM web_members m WHERE m.group_id=p.subject_id AND m.user_id=?))) LIMIT 1",id,actor.id,actor.id));
+ const csrf=(actor,req)=>actor?.source!=='session'||typeof req.headers['x-csrf-token']==='string'&&digest(req.headers['x-csrf-token'])===actor.csrf;
+ const sameOrigin=req=>{if(!req.headers.origin)return true;try{return new URL(req.headers.origin).host===req.headers.host}catch{return false}};
+ const secure=process.env.WEB_SECURE_COOKIE==='true';
+ const cookie=(res,v,clear)=>res.setHeader('Set-Cookie','sg_session='+v+'; HttpOnly; SameSite=Strict; Path=/; '+(secure?'Secure; ':'')+(clear?'Max-Age=0; ':''));
+ const login=(req,res,b)=>{
+  const name=str(b.username,'username').toLowerCase();
+  const attempts=get('SELECT * FROM web_attempts WHERE username=?',name);
+  if(attempts?.count>=8&&attempts.since>N()-900000)fail('Too many login attempts',429);
+  const row=get("SELECT * FROM web_users WHERE username=? AND kind='human' AND enabled=1",name);
+  if(!verifyPassword(b.password,row?.password)){
+   run('INSERT INTO web_attempts(username,count,since) VALUES(?,1,?) ON CONFLICT(username) DO UPDATE SET count=CASE WHEN since<? THEN 1 ELSE count+1 END,since=excluded.since',name,N(),N()-900000);
+   fail('Invalid username or password',401);
+  }
+  run('DELETE FROM web_attempts WHERE username=?',name);
+  const id=random(),c=random();
+  run('INSERT INTO web_sessions(hash,user_id,csrf,expires) VALUES(?,?,?,?)',digest(id),row.id,digest(c),N()+12*3600000);
+  cookie(res,id,false);
+  return {user:user(row.id),csrf:c,expires:N()+12*3600000};
+ };
+ const logout=(res,a)=>{if(a.source==='session')run('DELETE FROM web_sessions WHERE hash=?',a.sessionHash);cookie(res,'',true);return{ok:true}};
+ const mustAdmin=a=>{if(!scope(a,'users:manage'))fail('Admin permission required',403)};
+ const changePassword=(a,b)=>{
+  if(a.source!=='session'||a.kind!=='human')fail('Human session required',403);
+  if(!verifyPassword(b.current_password,get('SELECT password FROM web_users WHERE id=?',a.id).password))fail('Current password incorrect',403);
+  run('UPDATE web_users SET password=?,must_change=0 WHERE id=?',hashPassword(b.new_password),a.id);
+  run('DELETE FROM web_sessions WHERE user_id=? AND hash<>?',a.id,a.sessionHash);return{ok:true};
+ };
+ const api=(a,route,b)=>{
+  if(route==='/api/auth/password')return changePassword(a,b);
+  if(route==='/api/users'){
+   mustAdmin(a);
+   const name=str(b.username,'username').toLowerCase(),kind=b.kind==='service'?'service':'human',role=b.role||'viewer';
+   if(!/^[a-z][a-z0-9_.-]{2,63}$/.test(name)||!['admin','operator','viewer'].includes(role)||kind==='service'&&role==='admin')fail('Invalid user');
+   const p=kind==='human'?random().slice(0,32):null;
+   const result=run('INSERT INTO web_users(username,password,kind,role,must_change) VALUES(?,?,?,?,?)',name,p?hashPassword(p):null,kind,role,p?1:0);
+   return {user:user(Number(result.lastInsertRowid)),password:p};
+  }
+  if(route==='/api/users/update'){
+   mustAdmin(a);const id=requireId(b.id),u=user(id);if(!u)fail('User not found',404);
+   const role=b.role??u.role,enabled=b.enabled===undefined?u.enabled:b.enabled?1:0;
+   if(!['admin','operator','viewer'].includes(role)||u.kind==='service'&&role==='admin')fail('Invalid role');
+   if(id===a.id&&(!enabled||role!=='admin'))fail('Cannot disable yourself',403);
+   if(u.role==='admin'&&(!enabled||role!=='admin')&&get("SELECT COUNT(*) n FROM web_users WHERE role='admin' AND enabled=1").n<=1)fail('Last administrator',403);
+   run('UPDATE web_users SET role=?,enabled=? WHERE id=?',role,enabled,id);
+   run('DELETE FROM web_sessions WHERE user_id=?',id);
+   if(!enabled)run('UPDATE web_keys SET revoked=1 WHERE user_id=?',id);
+   return user(id);
+  }
+  if(route==='/api/users/reset'){
+   mustAdmin(a);const id=requireId(b.id),u=user(id);if(!u||u.kind!=='human')fail('Human user not found',404);
+   const password=random().slice(0,32);
+   run('UPDATE web_users SET password=?,must_change=1 WHERE id=?',hashPassword(password),id);
+   run('DELETE FROM web_sessions WHERE user_id=?',id);return {username:u.username,password};
+  }
+  if(route==='/api/groups'){
+   mustAdmin(a);const name=str(b.name,'group name'),r=run('INSERT INTO web_groups(name,description) VALUES(?,?)',name,String(b.description||'').slice(0,256));
+   return {id:Number(r.lastInsertRowid),name};
+  }
+  if(route==='/api/groups/member'){
+   mustAdmin(a);const uid=requireId(b.user_id),gid=requireId(b.group_id);
+   if(!user(uid)||!get('SELECT id FROM web_groups WHERE id=?',gid))fail('Unknown user or group',404);
+   if(b.enabled)run('INSERT OR IGNORE INTO web_members(user_id,group_id) VALUES(?,?)',uid,gid);
+   else run('DELETE FROM web_members WHERE user_id=? AND group_id=?',uid,gid);
+   return {ok:true};
+  }
+  if(route==='/api/users/grant'){
+   mustAdmin(a);const identity=requireId(b.identity_id),sid=requireId(b.subject_id),type=b.subject_type;
+   if(!['user','group'].includes(type)||!get('SELECT id FROM identities WHERE id=?',identity))fail('Invalid grant');
+   if(!get('SELECT id FROM '+(type==='user'?'web_users':'web_groups')+' WHERE id=?',sid))fail('Unknown target',404);
+   if(b.enabled)run('INSERT OR IGNORE INTO web_permissions(identity_id,subject_type,subject_id) VALUES(?,?,?)',identity,type,sid);
+   else run('DELETE FROM web_permissions WHERE identity_id=? AND subject_type=? AND subject_id=?',identity,type,sid);
+   return {ok:true};
+  }
+  if(route==='/api/keys/create'){
+   const uid=b.user_id===undefined?a.id:requireId(b.user_id);
+   if(uid!==a.id)mustAdmin(a);
+   const owner=user(uid);if(!owner?.enabled)fail('User disabled',403);
+   const scopes=b.scopes;
+   if(!Array.isArray(scopes)||!scopes.length||new Set(scopes).size!==scopes.length||scopes.some(x=>!SCOPES.includes(x)))fail('Invalid scopes');
+   const eligible=owner.role==='admin'?SCOPES:owner.role==='operator'?['web:read','ssh:connect','sftp:read','sftp:write','mcp:call']:['web:read'];
+   if(scopes.some(x=>!eligible.includes(x)))fail('Scope exceeds user role',403);
+   const days=b.expires_days??90;if(!Number.isInteger(days)||days<1||days>365)fail('Invalid expiration');
+   const name=str(b.name,'key name'),token='sgk_'+random(),expires=N()+days*86400000;
+   const result=run('INSERT INTO web_keys(user_id,name,hash,scopes,expires) VALUES(?,?,?,?,?)',uid,name,digest(token),JSON.stringify(scopes),expires);
+   return {id:Number(result.lastInsertRowid),token,expires};
+  }
+  if(route==='/api/keys/revoke'){
+   const id=requireId(b.id),k=get('SELECT user_id FROM web_keys WHERE id=?',id);if(!k)fail('Not found',404);
+   if(k.user_id!==a.id)mustAdmin(a);
+   run('UPDATE web_keys SET revoked=1 WHERE id=?',id);return{ok:true};
+  }
+  fail('Unknown identity API endpoint',404);
+ };
+ const read=(a,route)=>{
+  if(route==='/api/auth/me')return {user:user(a.id),source:a.source,scopes:a.scopes||null};
+  if(route==='/api/users'){mustAdmin(a);return all('SELECT id,username,kind,role,enabled,must_change FROM web_users ORDER BY id');}
+  if(route==='/api/groups')return all('SELECT * FROM web_groups ORDER BY name');
+  if(route==='/api/groups/members'){mustAdmin(a);return all('SELECT * FROM web_members');}
+  if(route==='/api/users/grants'){mustAdmin(a);return all('SELECT * FROM web_permissions');}
+  if(route==='/api/keys'){
+   const id=Number(new URL('http://localhost'+route).searchParams.get('user_id'))||a.id;
+   if(id!==a.id)mustAdmin(a);
+   return all('SELECT id,user_id,name,scopes,expires,revoked,last_used FROM web_keys WHERE user_id=?',id).map(k=>({...k,scopes:JSON.parse(k.scopes)}));
+  }
+  fail('Unknown identity API endpoint',404);
+ };
+ return {authenticate:auth,scope,canIdentity,csrf,sameOrigin,login,logout,api,read,user};
+}
+module.exports={install,hashPassword,verifyPassword};
