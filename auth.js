@@ -163,13 +163,19 @@ function install(db,log=console.log){
   if(route==='/api/groups')return all('SELECT * FROM web_groups ORDER BY name');
   if(route==='/api/groups/members'){mustAdmin(a);return all('SELECT * FROM web_members');}
   if(route==='/api/users/grants'){mustAdmin(a);return all('SELECT * FROM web_permissions');}
-  if(route==='/api/keys'){
+  if(route==='/api/keys'||route.startsWith('/api/keys?')){
    const id=Number(new URL('http://localhost'+route).searchParams.get('user_id'))||a.id;
    if(id!==a.id)mustAdmin(a);
    return all('SELECT id,user_id,name,scopes,expires,revoked,last_used FROM web_keys WHERE user_id=?',id).map(k=>({...k,scopes:JSON.parse(k.scopes)}));
   }
   fail('Unknown identity API endpoint',404);
  };
- return {authenticate:auth,scope,canIdentity,csrf,sameOrigin,login,logout,api,read,user};
+ const stillActive=actor=>{
+  const u=user(actor?.id);if(!u?.enabled)return false;
+  if(actor.source==='session')return !!get('SELECT hash FROM web_sessions WHERE hash=? AND expires>?',actor.sessionHash,N());
+  if(actor.source==='key')return !!get('SELECT id FROM web_keys WHERE id=? AND revoked=0 AND expires>?',actor.key_id,N());
+  return false;
+ };
+ return {authenticate:auth,scope,canIdentity,csrf,sameOrigin,login,logout,api,read,user,stillActive};
 }
 module.exports={install,hashPassword,verifyPassword};
