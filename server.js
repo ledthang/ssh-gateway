@@ -14,6 +14,7 @@ db.exec('CREATE TABLE IF NOT EXISTS grants(agent_id INTEGER REFERENCES agents(id
 db.exec('CREATE TABLE IF NOT EXISTS leases(id TEXT PRIMARY KEY,agent_id INTEGER,identity_id INTEGER,expires INTEGER,revoked INTEGER DEFAULT 0);');
 db.exec('CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY,agent_id INTEGER,identity_id INTEGER,command TEXT,status TEXT,created INTEGER,expires INTEGER,stdout TEXT,stderr TEXT,exit_code INTEGER);');
 db.exec('CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY,ts INTEGER,actor TEXT,action TEXT,target TEXT);');
+db.exec('CREATE TABLE IF NOT EXISTS command_grants(agent_id INTEGER,identity_id INTEGER,command_hash TEXT,expires INTEGER,PRIMARY KEY(agent_id,identity_id,command_hash));');
 const one=(s,...a)=>db.prepare(s).get(...a),many=(s,...a)=>db.prepare(s).all(...a),exec=(s,...a)=>db.prepare(s).run(...a);
 const uuid=()=>crypto.randomUUID(),hash=s=>crypto.createHash('sha256').update(s).digest('hex');
 const audit=(actor,action,target)=>exec('INSERT INTO audit(ts,actor,action,target) VALUES(?,?,?,?)',Date.now(),actor,action,String(target));
@@ -31,6 +32,9 @@ function revoke(a=null,i=null){
  if(i!==null)exec('UPDATE leases SET revoked=1 WHERE identity_id=?',i);
  if(a!==null)exec('UPDATE leases SET revoked=1 WHERE agent_id=?',a);
  for(const [id,p] of running)if((i===null||p.i===i)&&(a===null||p.a===a))p.child.kill('SIGKILL');
+ if(a!==null&&i!==null)exec('DELETE FROM command_grants WHERE agent_id=? AND identity_id=?',a,i);
+ else if(a!==null)exec('DELETE FROM command_grants WHERE agent_id=?',a);
+ else if(i!==null)exec('DELETE FROM command_grants WHERE identity_id=?',i);
  if(a!==null&&i!==null)exec("UPDATE jobs SET status='denied' WHERE agent_id=? AND identity_id=? AND status='pending'",a,i);
  else if(a!==null)exec("UPDATE jobs SET status='denied' WHERE agent_id=? AND status='pending'",a);
  else if(i!==null)exec("UPDATE jobs SET status='denied' WHERE identity_id=? AND status='pending'",i);
@@ -86,7 +90,8 @@ async function aiReview(id) {
 function request(a,i,cmd){
  i=num(i);cmd=str(cmd,4096);
  const t=allowed(a,i);if(!t||!leased(a,i))err('Permission or active lease required',403);
- const id=uuid(),status=classify(cmd,t.username)==='allow'?'queued':'pending';
+ const cached=one('SELECT expires FROM command_grants WHERE agent_id=? AND identity_id=? AND command_hash=? AND expires>?',a,i,hash(cmd),Date.now());
+ const id=uuid(),status=(cached||classify(cmd,t.username)==='allow')?'queued':'pending';
  exec('INSERT INTO jobs(id,agent_id,identity_id,command,status,created,expires) VALUES(?,?,?,?,?,?,?)',id,a,i,cmd,status,Date.now(),Date.now()+900000);
  audit('agent:'+a,'command.request',id);
  if(status==='queued')void execute(id);else if(aiCandidate(cmd,t.username))void aiReview(id);
@@ -168,6 +173,10 @@ function adminAPI(method,route,d){
   if(j.expires<Date.now())err('Approval expired',409);
   if(d.approve===true&&(!allowed(j.agent_id,j.identity_id)||!leased(j.agent_id,j.identity_id)))err('Access revoked',403);
   const status=d.approve===true?'queued':'denied';
+  if(status==='queued'&&d.minutes!==undefined){
+   const minutes=num(d.minutes,1,240);
+   exec('INSERT INTO command_grants(agent_id,identity_id,command_hash,expires) VALUES(?,?,?,?) ON CONFLICT(agent_id,identity_id,command_hash) DO UPDATE SET expires=excluded.expires',j.agent_id,j.identity_id,hash(j.command),Date.now()+minutes*60000);
+  }
   exec("UPDATE jobs SET status=? WHERE id=? AND status='pending'",status,id);
   audit('admin','approval.'+status,id);if(status==='queued')void execute(id);return{status};
  }
