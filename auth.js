@@ -58,7 +58,11 @@ function install(db,log=console.log){
  const scope=(actor,permission)=>{
   if(!actor?.enabled)return false;
   if(actor.must_change)return permission==='password:change';
-  if(actor.source==='key')return actor.scopes.includes(permission) && !(['users:manage','hosts:manage','agents:manage'].includes(permission)&&actor.role!=='admin');
+  if(actor.source==='key'){
+   const eligible=actor.role==='admin'?SCOPES:actor.role==='operator'?
+    ['web:read','ssh:connect','sftp:read','sftp:write','mcp:call']:['web:read'];
+   return actor.scopes.includes(permission)&&eligible.includes(permission);
+  }
   if(actor.kind!=='human')return false;
   if(actor.role==='admin')return true;
   if(actor.role==='operator')return ['web:read','ssh:connect','sftp:read','sftp:write'].includes(permission);
@@ -117,6 +121,14 @@ function install(db,log=console.log){
    if(u.role==='admin'&&(!enabled||role!=='admin')&&get("SELECT COUNT(*) n FROM web_users WHERE role='admin' AND enabled=1").n<=1)fail('Last administrator',403);
    run('UPDATE web_users SET role=?,enabled=? WHERE id=?',role,enabled,id);
    run('DELETE FROM web_sessions WHERE user_id=?',id);
+   if(role!==u.role){
+    run('UPDATE web_keys SET revoked=1 WHERE user_id=?',id);
+    for(const entry of all('SELECT agent_id FROM web_keys WHERE user_id=? AND agent_id IS NOT NULL',id)){
+     run('UPDATE agents SET enabled=0 WHERE id=?',entry.agent_id);
+     run('UPDATE leases SET revoked=1 WHERE agent_id=?',entry.agent_id);
+     run('DELETE FROM command_grants WHERE agent_id=?',entry.agent_id);
+    }
+   }
    if(!enabled){
     run('UPDATE web_keys SET revoked=1 WHERE user_id=?',id);
     for(const entry of all('SELECT agent_id FROM web_keys WHERE user_id=? AND agent_id IS NOT NULL',id)){
