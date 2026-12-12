@@ -6,6 +6,13 @@ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'ssh-access-request-'));
 process.env.DATA_DIR=dir;
 const {server,mcpServer,db,adminAPI}=require('../server');
 const {hashPassword}=require('../auth');
+function fixtureKey(name){
+ const actor={id:1,role:'admin',kind:'human',enabled:1,must_change:0,source:'session'};
+ const owner=server.auth.api(actor,'/api/users',{username:name,kind:'service',role:'operator'}).user;
+ const key=server.auth.api(actor,'/api/keys/create',{user_id:owner.id,name:'mcp',scopes:['mcp:call'],expires_days:1});
+ return {...key,keyId:key.id,id:key.agent_id,ownerId:owner.id};
+}
+
 test.after(async()=>{
  if(server.listening)await new Promise(resolve=>server.close(resolve));
  await server.shutdown();
@@ -15,8 +22,8 @@ test('access requests are bounded and isolated; only a human can resolve, and no
  db.prepare("UPDATE web_users SET password=?,must_change=0 WHERE username='admin'").run(hashPassword('synthetic-inbox-passphrase'));
  const human={id:1,role:'admin',kind:'human',enabled:1,must_change:0,source:'session'};
  const adminKey=server.auth.api(human,'/api/keys/create',{name:'synthetic-inbox-admin',scopes:['agents:manage','web:read'],expires_days:1}).token;
- const agent=adminAPI('POST','/api/agents',{name:'example-caller'});
- const other=adminAPI('POST','/api/agents',{name:'example-other'});
+ const agent=fixtureKey('example-caller');
+ const other=fixtureKey('example-other');
  const host=adminAPI('POST','/api/hosts',{name:'example-host',address:'192.0.2.10'}).id;
  const identity=adminAPI('POST','/api/identities',{host_id:host,username:'operator',key_path:'/nonexistent/example-key'}).id;
  adminAPI('POST','/api/toggle',{type:'host',id:host,enabled:true});

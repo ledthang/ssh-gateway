@@ -21,7 +21,7 @@ function verifyPassword(p,encoded){
 function install(db,log=console.log,revokeRunning=()=>{}){
  const get=(s,...v)=>db.prepare(s).get(...v),all=(s,...v)=>db.prepare(s).all(...v),run=(s,...v)=>db.prepare(s).run(...v);
  db.exec([
-  "CREATE TABLE IF NOT EXISTS web_users(id INTEGER PRIMARY KEY,username TEXT NOT NULL UNIQUE,password TEXT,kind TEXT NOT NULL CHECK(kind IN ('human','service')),role TEXT NOT NULL CHECK(role IN ('admin','operator','viewer')),enabled INTEGER NOT NULL DEFAULT 1,must_change INTEGER NOT NULL DEFAULT 0)",
+  "CREATE TABLE IF NOT EXISTS web_users(id INTEGER PRIMARY KEY,username TEXT NOT NULL UNIQUE,password TEXT,kind TEXT NOT NULL CHECK(kind IN ('human','service')),role TEXT NOT NULL CHECK(role IN ('admin','operator')),enabled INTEGER NOT NULL DEFAULT 1,must_change INTEGER NOT NULL DEFAULT 0)",
   "CREATE TABLE IF NOT EXISTS web_groups(id INTEGER PRIMARY KEY,name TEXT NOT NULL UNIQUE,description TEXT DEFAULT '')",
   "CREATE TABLE IF NOT EXISTS web_members(user_id INTEGER NOT NULL REFERENCES web_users(id) ON DELETE CASCADE,group_id INTEGER NOT NULL REFERENCES web_groups(id) ON DELETE CASCADE,PRIMARY KEY(user_id,group_id))",
   "CREATE TABLE IF NOT EXISTS web_permissions(identity_id INTEGER NOT NULL REFERENCES identities(id) ON DELETE CASCADE,subject_type TEXT NOT NULL,subject_id INTEGER NOT NULL,PRIMARY KEY(identity_id,subject_type,subject_id))",
@@ -31,6 +31,9 @@ function install(db,log=console.log,revokeRunning=()=>{}){
  ].join(';')+';');
  if(!db.prepare('PRAGMA table_info(web_keys)').all().some(c=>c.name==='agent_id'))
   db.exec('ALTER TABLE web_keys ADD COLUMN agent_id INTEGER');
+ // Old read-only accounts are disabled; an administrator may explicitly
+ // assign the User/Service account type and enable them. Never promote on boot.
+ db.exec("UPDATE web_users SET enabled=0 WHERE role='viewer'; DELETE FROM web_sessions WHERE user_id IN (SELECT id FROM web_users WHERE role='viewer'); UPDATE web_keys SET revoked=1 WHERE user_id IN (SELECT id FROM web_users WHERE role='viewer');");
  if(!get('SELECT id FROM web_users LIMIT 1')){
   const p=random().slice(0,32);
   run("INSERT INTO web_users(username,password,kind,role,enabled,must_change) VALUES('admin',?,'human','admin',1,1)",hashPassword(p));
@@ -109,8 +112,8 @@ function install(db,log=console.log,revokeRunning=()=>{}){
   if(route==='/api/auth/password')return changePassword(a,b);
   if(route==='/api/users'){
    mustAdmin(a);
-   const name=str(b.username,'username').toLowerCase(),kind=b.kind==='service'?'service':'human',role=b.role||'viewer';
-   if(!/^[a-z][a-z0-9_.-]{2,63}$/.test(name)||!['admin','operator','viewer'].includes(role)||kind==='service'&&role==='admin')fail('Invalid user');
+   const name=str(b.username,'username').toLowerCase(),kind=b.kind==='service'?'service':'human',role=b.role||'operator';
+   if(!/^[a-z][a-z0-9_.-]{2,63}$/.test(name)||!['admin','operator'].includes(role)||kind==='service'&&role==='admin')fail('Invalid user');
    const p=kind==='human'?random().slice(0,32):null;
    const result=run('INSERT INTO web_users(username,password,kind,role,must_change) VALUES(?,?,?,?,?)',name,p?hashPassword(p):null,kind,role,p?1:0);
    return {user:user(Number(result.lastInsertRowid)),password:p};
@@ -118,7 +121,7 @@ function install(db,log=console.log,revokeRunning=()=>{}){
   if(route==='/api/users/update'){
    mustAdmin(a);const id=requireId(b.id),u=user(id);if(!u)fail('User not found',404);
    const role=b.role??u.role,enabled=b.enabled===undefined?u.enabled:b.enabled?1:0;
-   if(!['admin','operator','viewer'].includes(role)||u.kind==='service'&&role==='admin')fail('Invalid role');
+   if(!['admin','operator'].includes(role)||u.kind==='service'&&role==='admin')fail('Invalid role');
    if(id===a.id&&(!enabled||role!=='admin'))fail('Cannot disable yourself',403);
    if(u.role==='admin'&&(!enabled||role!=='admin')&&get("SELECT COUNT(*) n FROM web_users WHERE role='admin' AND enabled=1").n<=1)fail('Last administrator',403);
    run('UPDATE web_users SET role=?,enabled=? WHERE id=?',role,enabled,id);

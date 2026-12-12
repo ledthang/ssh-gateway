@@ -83,11 +83,12 @@ test('login, session/csrf, human and service users, groups and scoped keys',asyn
  const escalationAttempt=await post('/api/keys/create',{name:'illicit-key',scopes:['web:read'],expires_days:1},
    {Authorization:'Bearer '+operatorKey.data.token});
  assert.equal(escalationAttempt.status,403,'scoped read key cannot mint another credential');
- const downgrade=await post('/api/users/update',{id:operator.data.user.id,role:'viewer'},header);
+ assert.equal((await post('/api/users',{username:'removed-viewer',kind:'human',role:'viewer'},header)).status,400);
+ const downgrade=await post('/api/users/update',{id:operator.data.user.id,enabled:false},header);
  assert.equal(downgrade.status,200);
  assert.equal(server.auth.canIdentity({...server.auth.user(operator.data.user.id),source:'session'},identity),false);
  const oldOperatorKey=await fetch(base()+'/api/auth/me',{headers:{Authorization:'Bearer '+operatorKey.data.token}});
- assert.equal(oldOperatorKey.status,401,'role changes revoke previously issued keys');
+ assert.equal(oldOperatorKey.status,401,'disabled accounts revoke previously issued keys');
  const serviceKey=await post('/api/keys/create',{
   user_id:service.data.user.id,name:'automation-agent',scopes:['web:read','mcp:call','ssh:connect'],expires_days:7},header);
  assert.equal(serviceKey.status,200,JSON.stringify(serviceKey.data));
@@ -104,7 +105,7 @@ test('login, session/csrf, human and service users, groups and scoped keys',asyn
  const revokedMcp=await post('/mcp',{jsonrpc:'2.0',id:2,method:'tools/list'},{
   'Authorization':'Bearer '+serviceKey.data.token});
  assert.equal(revokedMcp.status,401);
- const resetTarget=await post('/api/users',{username:'reset-user',kind:'human',role:'viewer'},header);
+ const resetTarget=await post('/api/users',{username:'reset-user',kind:'human',role:'operator'},header);
  assert.equal(resetTarget.status,200);
  const resetKey=await post('/api/keys/create',{
   user_id:resetTarget.data.user.id,name:'before-password-reset',scopes:['web:read'],expires_days:1

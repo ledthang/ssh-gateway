@@ -59,6 +59,14 @@ function transaction(work){
 const webAuth=require('./auth').install(db,console.log,id=>{clearStanding(id,null);revoke(id,null);});
 const reviewer=reviewerSettings.install(db);
 db.exec('CREATE INDEX IF NOT EXISTS web_keys_agent_id ON web_keys(agent_id)');
+ // Development breaking change: retire all standalone MCP credentials. Keep
+ // history, but disable orphan principals and invalidate their execution state.
+ transaction(()=>{
+  db.exec("UPDATE agents SET enabled=0 WHERE NOT EXISTS (SELECT 1 FROM web_keys k WHERE k.agent_id=agents.id);");
+  db.exec("UPDATE leases SET revoked=1 WHERE agent_id IN (SELECT id FROM agents WHERE enabled=0);");
+  db.exec("DELETE FROM command_grants WHERE agent_id IN (SELECT id FROM agents WHERE enabled=0);");
+  db.exec("UPDATE jobs SET status='denied' WHERE status='pending' AND agent_id IN (SELECT id FROM agents WHERE enabled=0);");
+ });
 const managedSSH=require('./managed-ssh');
 const managed=managedSSH.install({db,DIR,one,many,exec,audit,webAuth,revokeIdentity:id=>{clearStanding(null,id);revoke(null,id);revokeConsole(id);webFeatures.revokeSessions(id);}});
 function constant(a,b){return crypto.timingSafeEqual(Buffer.from(hash(a)),Buffer.from(hash(b)));}
@@ -70,15 +78,15 @@ function target(agent,identity){
 }
 // Use the same live credential check for request admission and the job lifecycle.
 function activeAgent(by,value){
- const column=by==='hash'?'a.hash':'a.id';
+ const column=by==='hash'?'k.hash':'a.id';
  return one(`SELECT a.id,a.name FROM agents a
   LEFT JOIN web_keys k ON k.agent_id=a.id
   LEFT JOIN web_users u ON u.id=k.user_id
   WHERE ${column}=? AND a.enabled=1 AND
-   (k.id IS NULL OR (k.revoked=0 AND k.expires>? AND u.enabled=1 AND u.must_change=0
+   (k.revoked=0 AND k.expires>? AND u.enabled=1 AND u.must_change=0
     AND u.role IN ('admin','operator')
     AND EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(k.scopes) THEN k.scopes ELSE '[]' END)
-     WHERE key IS NOT NULL AND typeof(key)='integer' AND value='mcp:call')))`,value,Date.now());
+     WHERE key IS NOT NULL AND typeof(key)='integer' AND value='mcp:call'))`,value,Date.now());
 }
 function allowed(a,i){
  const t=activeAgent('id',a)&&target(a,i);
@@ -363,7 +371,7 @@ function adminAPI(method,route,d,actor='admin'){
  }
  if(method==='GET'&&route==='/api/state')return {
   hosts:many('SELECT * FROM hosts'),identities:many('SELECT id,host_id,username,enabled FROM identities'),
-  agents:many('SELECT a.id,a.name,a.enabled,k.id key_id,k.user_id,k.name key_name,k.expires key_expires,k.revoked key_revoked,u.username owner_name FROM agents a LEFT JOIN web_keys k ON k.agent_id=a.id LEFT JOIN web_users u ON u.id=k.user_id'),grants:many("SELECT g.*,CASE WHEN m.agent_id IS NOT NULL THEN 'manual' ELSE 'standard' END approval_mode FROM grants g LEFT JOIN manual_command_approval m ON m.agent_id=g.agent_id AND m.identity_id=g.identity_id").map(g=>({...g,effective_mode:allowed(g.agent_id,g.identity_id)?.mode??'denied'})),
+  agents:many('SELECT a.id,a.name,a.enabled,k.id key_id,k.user_id,k.name key_name,k.expires key_expires,k.revoked key_revoked,u.username owner_name FROM agents a JOIN web_keys k ON k.agent_id=a.id JOIN web_users u ON u.id=k.user_id'),grants:many("SELECT g.*,CASE WHEN m.agent_id IS NOT NULL THEN 'manual' ELSE 'standard' END approval_mode FROM grants g LEFT JOIN manual_command_approval m ON m.agent_id=g.agent_id AND m.identity_id=g.identity_id").map(g=>({...g,effective_mode:allowed(g.agent_id,g.identity_id)?.mode??'denied'})),
   leases:many('SELECT * FROM leases WHERE revoked=0 AND expires>?',Date.now()),
   jobs:many('SELECT id,agent_id,identity_id,command,status,created,expires,exit_code,access_mode FROM jobs ORDER BY created DESC LIMIT 100'),
   audit:many('SELECT * FROM audit ORDER BY id DESC LIMIT 100'),managed_ssh:managed.metadata()};
@@ -378,22 +386,6 @@ function adminAPI(method,route,d,actor='admin'){
   const user=str(d.username,32),key=str(d.key_path,2048);managed.ensureLegacyPath(key);
   if(!/^[a-z_][a-z0-9_-]{0,31}$/.test(user)||!path.isAbsolute(key))err('Invalid SSH identity');
   const r=exec('INSERT INTO identities(host_id,username,key_path) VALUES(?,?,?)',num(d.host_id),user,key);audit('admin','identity.create',r.lastInsertRowid);return{id:Number(r.lastInsertRowid)};
- }
- if(route==='/api/agents'){
-  const token='sgm_'+crypto.randomBytes(32).toString('base64url'),r=exec('INSERT INTO agents(name,hash) VALUES(?,?)',str(d.name,64),hash(token));
-  audit('admin','agent.create',r.lastInsertRowid);return{id:Number(r.lastInsertRowid),token};
- }
- if(route==='/api/agents/rotate'){
-  const id=num(d.id);
-  if(!one('SELECT id FROM agents WHERE id=?',id))err('Agent not found',404);
-   if(one('SELECT id FROM web_keys WHERE agent_id=?',id))err('Rotate the owning API key instead',409);
-  const token='sgm_'+crypto.randomBytes(32).toString('base64url');
-  exec('UPDATE agents SET hash=? WHERE id=?',hash(token),id);
-  // Credential compromise recovery: existing leases, cached command grants,
-  // pending jobs, and running SSH processes must not survive rotation.
-  clearStanding(id,null);revoke(id,null);
-  audit('admin','agent.rotate',id);
-  return {id,token};
  }
  if(route==='/api/grants'){
   const a=num(d.agent_id),i=num(d.identity_id);
@@ -413,7 +405,8 @@ function adminAPI(method,route,d,actor='admin'){
  if(route==='/api/toggle'){
   const table={host:'hosts',identity:'identities',agent:'agents'}[d.type];if(!table)err('Invalid type');
   const id=num(d.id),on=d.enabled===true?1:0;
-  if(d.type==='identity'&&on)managed.assertEnable(id);
+  if(d.type==='agent')err('Manage the owning API key instead',404);
+   if(d.type==='identity'&&on)managed.assertEnable(id);
   if(!one('SELECT id FROM '+table+' WHERE id=?',id))err('Not found',404);
   exec('UPDATE '+table+' SET enabled=? WHERE id=?',on,id);
   if(!on&&d.type==='host')for(const i of many('SELECT id FROM identities WHERE host_id=?',id)){clearStanding(null,i.id);revoke(null,i.id);revokeConsole(i.id);}
@@ -552,14 +545,14 @@ const mcpServer=http.createServer(async(req,res)=>{
   if(pathname!=='/mcp')return send(res,404,{error:'Not found'});
   if(req.method!=='POST')return send(res,405,{error:'POST required'});
   if(!webAuth.sameOrigin(req))return send(res,403,{error:'Cross-origin request rejected'});
-  // Preserve legacy agent keys without accepting Web administrator sessions.
+  // Only account-owned scoped API keys authenticate to MCP.
   const token=(req.headers.authorization||'').match(/^Bearer (\S+)$/)?.[1];
-  if(!token)return send(res,401,{error:'MCP agent key required'});
+  if(!token||!/^sgk_[A-Za-z0-9_-]{20,}$/.test(token))return send(res,401,{error:'MCP API key required'});
   const tokenHash=hash(token);
-  if(!activeAgent('hash',tokenHash))return send(res,401,{error:'MCP agent key required'});
+  if(!activeAgent('hash',tokenHash))return send(res,401,{error:'MCP API key required'});
   const data=await readWithLimit(req,65536);
   const agent=activeAgent('hash',tokenHash);
-  if(!agent)return send(res,401,{error:'MCP agent key required'});
+  if(!agent)return send(res,401,{error:'MCP API key required'});
    if(data.method==='notifications/initialized'){res.writeHead(202);return res.end();}
    if(!['initialize','ping','tools/list','tools/call'].includes(data.method))return send(res,200,{jsonrpc:'2.0',id:data.id,error:{code:-32601,message:'Method not found'}});
    let result;

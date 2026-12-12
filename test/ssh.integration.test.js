@@ -12,13 +12,20 @@ db.prepare('UPDATE web_users SET must_change=0 WHERE username=?').run('admin');
 const adminAccount={id:1,role:'admin',kind:'human',enabled:1,must_change:0,source:'session'};
 process.env.TEST_ADMIN_API_KEY=server.auth.api(adminAccount,'/api/keys/create',{name:'synthetic-ci-admin',scopes:['web:read','ssh:connect','sftp:read','sftp:write','hosts:manage','users:manage','agents:manage'],expires_days:1}).token;
 
+function fixtureKey(name){
+ const actor={id:1,role:'admin',kind:'human',enabled:1,must_change:0,source:'session'};
+ const owner=server.auth.api(actor,'/api/users',{username:name,kind:'service',role:'operator'}).user;
+ const key=server.auth.api(actor,'/api/keys/create',{user_id:owner.id,name:'mcp',scopes:['mcp:call'],expires_days:1});
+ return {...key,keyId:key.id,id:key.agent_id,ownerId:owner.id};
+}
+
  await new Promise(r=>server.listen(0,'127.0.0.1',r));
  await new Promise(r=>mcpServer.listen(0,'127.0.0.1',r));
  const url='http://127.0.0.1:'+mcpServer.address().port+'/mcp';
  try{
   const h=adminAPI('POST','/api/hosts',{name:'ci-example',address:'127.0.0.1',port:Number(process.env.TEST_SSH_PORT)}).id;
   const i=adminAPI('POST','/api/identities',{host_id:h,username:'testoperator',key_path:process.env.TEST_SSH_KEY}).id;
-  const a=adminAPI('POST','/api/agents',{name:'ci-agent'});
+  const a=fixtureKey('ci-agent');
   adminAPI('POST','/api/toggle',{type:'host',id:h,enabled:true});
   adminAPI('POST','/api/toggle',{type:'identity',id:i,enabled:true});
   adminAPI('POST','/api/grants',{agent_id:a.id,identity_id:i,enabled:true});
