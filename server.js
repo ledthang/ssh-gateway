@@ -382,7 +382,7 @@ const server=http.createServer(async(req,res)=>{
   if(pathname==='/healthz')return send(res,200,{ok:true});
   if(req.method==='GET'&&publicAssets[pathname]){
    res.writeHead(200,{'content-type':pathname.endsWith('.css')?'text/css':'application/javascript',
-    'x-content-type-options':'nosniff','cache-control':'public,max-age=3600'});
+    'x-content-type-options':'nosniff','cache-control':pathname==='/web-login.js'?'no-store':'public,max-age=3600'});
    return fs.createReadStream(publicAssets[pathname]).pipe(res);
   }
   if(req.method==='GET'&&(pathname==='/'||pathname==='/admin')){
