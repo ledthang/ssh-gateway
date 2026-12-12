@@ -5,11 +5,9 @@
 <link rel="icon" type="image/svg+xml" href="/favicon.svg"><link rel="stylesheet" href="/ui.css?v=8"></head><body class="workspace-page"><div id="sessionLoading" role="status">Opening workspace…</div>
 <header>
  <a class="brand" href="/"><span class="brand-mark">&gt;_</span><h1>SSH Gateway</h1><span class="version">v__APP_VERSION__</span></a>
- <span class="workspace-label">Workspace</span>
- <div class="grow"></div><a id="adminLink" class="header-link" href="/admin" hidden>Administration</a>
- <button id="accountButton" class="quiet" data-view="account" aria-label="Account"><span id="signedIn">Account</span></button><button id="logout" class="quiet">Log out</button>
+ <div class="grow"></div><details class="account-menu"><summary><span id="signedIn">Account</span></summary><div class="account-menu-panel"><button id="accountButton" type="button" data-view="account">Account</button><button id="logout" type="button">Log out</button></div></details>
 </header>
-<div class="app"><aside aria-label="Connections">
+<div class="app"><aside aria-label="Workspace sidebar"><nav class="workspace-nav view-nav" aria-label="Workspace views"><button data-view="terminal" class="active">Terminal</button><button data-view="files">Files</button><a id="adminLink" href="/admin" hidden>Administration</a></nav><div class="explorer-body">
  <div class="explorer-head"><div class="explorer-title"><h2>Connections</h2><span id="connectionCount" class="muted"></span><a id="addHost" class="header-link" href="/admin#hosts" hidden>Add host</a></div>
  <input type="search" id="filter" placeholder="Search hosts or accounts" aria-label="Search connections">
  <div class="line explorer-filters"><select id="groups" class="grow" aria-label="Filter folder"><option value="">All folders</option></select><button id="reload" class="quiet" aria-label="Refresh connections">Refresh</button></div>
@@ -18,20 +16,24 @@
  <div class="connection-detail"><div class="connection-detail-label">Selected connection</div><strong id="connectionName">No account selected</strong><span id="connectionAddress" class="muted">Choose an SSH account.</span>
  <button id="newTab" class="primary" disabled>Connect</button>
  <details class="explorer-footer" id="organizePanel" hidden><summary>Move to folder</summary><div class="line"><input id="folderName" class="grow" maxlength="80" placeholder="Folder name" aria-label="Folder name"><button id="saveFolder">Save</button></div></details></div>
- </aside>
- <main><div class="workspace-toolbar"><nav class="view-nav" aria-label="Workspace views"><button data-view="terminal" class="active">Terminal</button><button data-view="files">Files</button></nav><span class="grow"></span><span id="workspaceTarget" class="selection">No connection selected</span><button id="toggleExplorer" type="button" class="quiet" aria-expanded="true" aria-label="Hide connections">Hide connections</button></div>
+ </div></aside>
+ <main><div class="workspace-toolbar"><div class="workspace-operation-title"><h2 id="operationTitle">Terminal</h2><span id="workspaceTarget" class="selection">No connection selected</span></div><span class="grow"></span><button id="toggleExplorer" type="button" class="quiet" aria-expanded="true" aria-label="Hide connections">Hide connections</button></div>
  <section class="section" data-pane="terminal"><div id="tabs" class="tabs" aria-label="Terminal sessions" hidden></div><div id="terminalArea"><div id="emptyTerminal"><div><div class="empty-terminal-mark" aria-hidden="true">&gt;_</div><h2>Open a terminal</h2><p>Select an SSH account in Connections and press Connect.</p><p class="muted shortcut-hint">Double-click or press Enter on an account to open a session.</p><a id="emptyAddHost" href="/admin#hosts" hidden>Set up a connection</a></div></div></div><div id="terminalInfo" class="pane-hint"><span id="activeSessionInfo">No active session</span><span class="grow"></span><span>Idle timeout: 15 min</span></div></section>
-<section class="section" data-pane="files" hidden><div class="file-toolbar file-pathbar"><button id="sftpParent">Up</button><input id="remoteDir" class="grow" value="." aria-label="Remote directory"><button id="sftpGo">Go</button><button id="sftpReload">Refresh</button></div><div class="file-toolbar file-operations"><span id="fileConnection" class="selection">No connection selected</span><span class="grow"></span><input id="uploadFile" type="file" aria-label="File to upload"><button id="upload">Upload</button><button id="mkdir">New folder</button><small>8 MiB max per file</small></div><div id="files"><p>Select a connection to browse files.</p></div></section>
+<section class="section" data-pane="files" hidden>
+ <div class="file-pathbar file-toolbar"><button id="sftpParent" type="button" aria-label="Parent directory">Up</button><label class="file-location"><span class="sr-only">Remote directory</span><input id="remoteDir" value="." aria-label="Remote directory"></label><button id="sftpGo" type="button">Go</button><button id="sftpReload" type="button">Refresh</button></div>
+ <div class="file-operations file-toolbar"><button id="mkdir" type="button">New folder</button><input id="uploadFile" type="file" hidden aria-label="File to upload"><button id="upload" type="button">Upload</button><span class="toolbar-rule"></span><button id="fileOpen" type="button" disabled>Open</button><button id="fileRename" type="button" disabled>Rename</button><button id="fileDelete" type="button" disabled>Delete</button><span class="grow"></span><span id="fileConnection" class="sr-only">No connection selected</span></div>
+ <div id="files"><p>Select a connection to browse files.</p></div><div class="pane-hint file-status"><span id="fileSelection">No file selected</span><span class="grow"></span><span>8 MiB max per file</span></div>
+ </section>
 <section class="section" data-pane="account" hidden><div class="page-heading"><div><h2>Account</h2><p id="accountIdentity" class="description"></p></div><button id="passwordEditorButton" type="button">Change password</button></div><div class="block"><div class="line"><h3 class="grow">API keys</h3><button id="accountReload">Refresh</button><button id="keyEditorButton" type="button" class="primary">Create API key</button></div><p class="description">Keys inherit your account permissions. Save a new key when it is created.</p><dialog id="keyEditor" class="admin-editor" aria-labelledby="keyEditorTitle"><div class="dialog-heading"><h2 id="keyEditorTitle">Create API key</h2><button type="button" data-close-editor="keyEditor" class="quiet">Close</button></div><p id="keyEditorError" role="alert" class="notice error"></p><form id="selfKeyForm"><div class="form-grid"><label class="field">Name<input name="name" required placeholder="Key name"></label><label class="field">Expires after (days)<input name="expires_days" type="number" value="30" min="1" max="365" required></label></div><fieldset class="scope-options" data-scopes></fieldset><button type="submit" class="primary">Create API key</button></form></dialog><div id="myKeys"></div></div><dialog id="passwordEditor" class="admin-editor" aria-labelledby="passwordEditorTitle"><div class="dialog-heading"><h2 id="passwordEditorTitle">Change password</h2><button type="button" data-close-editor="passwordEditor" class="quiet">Close</button></div><p id="passwordEditorError" role="alert" class="notice error"></p><form id="selfPasswordForm"><div class="form-grid"><label class="field">Current password<input type="password" name="current_password" autocomplete="current-password" required></label><label class="field">New password<input type="password" name="new_password" autocomplete="new-password" minlength="12" required></label><label class="field">Confirm password<input type="password" name="confirm_password" autocomplete="new-password" minlength="12" required></label></div><button class="primary" type="submit">Update password</button></form></dialog></section></main></div>
 <footer class="statusbar"><span id="toast" role="status" aria-live="polite">Ready</span><span id="sessionCount">0 sessions</span></footer>
-<script src="/vendor/xterm.js"></script><script src="/vendor/fit.js"></script><script src="/web-login.js?v=4"></script><script src="/ui-common.js?v=5"></script>
+<script src="/vendor/xterm.js"></script><script src="/vendor/fit.js"></script><script src="/web-login.js?v=4"></script><script src="/ui-common.js?v=6"></script>
 <script>
 'use strict';
 const $=id=>document.getElementById(id);
-const state={hosts:[],identities:[],selected:null,tabs:new Map(),current:null,view:'terminal',role:null,collapsed:new Set(),collapsedAll:false,browseSequence:0};
+const state={hosts:[],identities:[],selected:null,tabs:new Map(),current:null,view:'terminal',role:null,collapsed:new Set(),collapsedAll:false,browseSequence:0,fileSelection:null};
 function showView(view){
  state.view=view;
- document.querySelector('.app').classList.toggle('account-view',view==='account');
+ document.querySelector('.app').classList.toggle('account-view',view==='account');$('operationTitle').textContent=view==='files'?'Files':view==='account'?'Account':'Terminal';document.querySelector('.account-menu').open=false;
  for(const pane of document.querySelectorAll('[data-pane]'))pane.hidden=pane.dataset.pane!==view;
  for(const btn of document.querySelectorAll('[data-view]')){btn.classList.toggle('active',btn.dataset.view===view);btn.setAttribute('aria-pressed',String(btn.dataset.view===view));}
  if(view==='files'&&state.selected)void browse();
@@ -63,10 +65,10 @@ function updateSelection(){
  const unavailable=!host||!host.enabled||!user.enabled||state.role==='viewer';
  $('newTab').disabled=unavailable;$('folderName').value=host?.folder||'';
  $('organizePanel').hidden=!host||state.role!=='admin';
- for(const id of ['sftpReload','sftpParent','sftpGo','upload','mkdir','remoteDir','uploadFile'])$(id).disabled=unavailable;
+ for(const id of ['sftpReload','sftpParent','sftpGo','upload','mkdir','remoteDir','uploadFile'])$(id).disabled=unavailable;if(unavailable)setFileSelection(null);
 }
 function selectIdentity(id){
- if(state.selected!==id){state.selected=id;state.browseSequence++;$('remoteDir').value='.';$('files').replaceChildren(node('p','Selected connection.'));}
+ if(state.selected!==id){state.selected=id;state.browseSequence++;setFileSelection(null);$('remoteDir').value='.';$('files').replaceChildren(node('p','Selected connection.'));}
  updateSelection();for(const row of $('hostList').querySelectorAll('.host-row')){const selected=Number(row.dataset.identity)===id;row.classList.toggle('selected',selected);row.querySelector('.identity').setAttribute('aria-pressed',String(selected));}if(state.view==='files')void browse();
 }
 function renderHosts(){
@@ -113,10 +115,10 @@ $('filter').addEventListener('input',renderHosts);$('groups').addEventListener('
 $('reload').addEventListener('click',()=>void load().catch(e=>notice(e.message)));
 $('logout').addEventListener('click',()=>void GatewayAuth.logout());
 GatewayAuth.ready.then(u=>{
- state.role=u.role;$('signedIn').textContent=u.username+' · '+u.role;
+ state.role=u.role;$('signedIn').textContent=u.username;
  $('accountIdentity').textContent=u.username+' · '+u.role;
  for(const id of ['adminLink','addHost','emptyAddHost'])$(id).hidden=u.role!=='admin';UI.scopes($('selfKeyForm'),UI.scopeList(u.role));updateSelection();
- return load();
+ if(location.hash==='#account')showView('account');return load();
 }).catch(e=>notice(e.message));
 function makeTabLabel(id,label){
  const wrapper=node('div');wrapper.className='tab'+(state.current===id?' active':'');
@@ -186,30 +188,35 @@ function remoteJoin(dir,name){
 async function sftp(action,extra={}){
  return api('/api/sftp/'+action,{identity_id:identity().id,path:$('remoteDir').value,...extra});
 }
+function fileSize(n){if(n<1024)return n+' B';if(n<1024*1024)return (n/1024).toFixed(1)+' KiB';return (n/(1024*1024)).toFixed(1)+' MiB';}
+function setFileSelection(file){
+ state.fileSelection=file;const enabled=!!file;
+ for(const id of ['fileOpen','fileRename','fileDelete'])$(id).disabled=!enabled;
+ $('fileOpen').textContent=file&&!file.is_dir?'Download':'Open';
+ $('fileSelection').textContent=file?file.name+(file.is_dir?' · Folder':' · '+fileSize(file.size)):'No file selected';
+ for(const row of $('files').querySelectorAll('tr[data-file]')){const active=row.dataset.file===file?.name;row.classList.toggle('selected-file',active);row.querySelector('button')?.setAttribute('aria-pressed',String(active));}
+}
+function selectedFile(){const file=state.fileSelection;return file&&file.identity===state.selected&&file.path===$('remoteDir').value?file:null;}
+function openFile(){const file=selectedFile();if(!file)return;if(file.is_dir){$('remoteDir').value=remoteJoin(file.path,file.name);void browse();}else void download(file.name);}
+$('fileOpen').onclick=openFile;
+$('fileRename').onclick=async()=>{const file=selectedFile();if(!file)return;const name=await UI.input('Rename','Choose a new name for '+file.name,file.name);if(file!==selectedFile())return notice('Connection or directory changed; try again.',true);if(!name||name===file.name||name.includes('/')||name.includes('\0'))return;try{await sftp('rename',{path:remoteJoin(file.path,file.name),to:remoteJoin(file.path,name)});await browse();}catch(e){notice(e.message,true);}};
+$('fileDelete').onclick=async()=>{const file=selectedFile();if(!file)return;if(!await UI.confirm('Delete '+file.name+'?','This removes the remote file or empty directory. It cannot be undone.'))return;if(file!==selectedFile())return notice('Connection or directory changed; try again.',true);try{await sftp('remove',{path:remoteJoin(file.path,file.name),is_dir:file.is_dir});await browse();}catch(e){notice(e.message,true);}};
 async function browse(){
- const selected=state.selected,requested=$('remoteDir').value,sequence=++state.browseSequence;
+ const selected=state.selected,requested=$('remoteDir').value,sequence=++state.browseSequence;setFileSelection(null);
  try{
   $('files').replaceChildren(node('p','Loading files…'));
   const result=await sftp('list');if(sequence!==state.browseSequence||selected!==state.selected||requested!==$('remoteDir').value)return;
-  const root=$('files');root.replaceChildren();
+  const root=$('files');root.replaceChildren();$('remoteDir').value=result.path;
   const table=node('table'),head=node('tr');
-  for(const label of ['Name','Size','Actions'])head.append(node('th',label));table.append(head);
-  for(const file of result.entries.sort((a,b)=>Number(b.is_dir)-Number(a.is_dir)||a.name.localeCompare(b.name))){
-   const tr=node('tr'),name=node('td'),filename=node('button',(file.is_dir?'DIR  ':'FILE  ')+file.name);
-   filename.className='file-name';filename.addEventListener('click',()=>{if(file.is_dir){$('remoteDir').value=remoteJoin(result.path,file.name);void browse();}else void download(file.name);});
-   name.append(filename);
-   tr.append(name,node('td',file.is_dir?'Folder':String(file.size)+' B'));
-   const actions=node('td'),rename=node('button','Rename'),remove=node('button','Delete');
-   rename.addEventListener('click',async()=>{
-    const name=await UI.input('Rename file','Choose a new name for '+file.name,file.name);if(selected!==state.selected||result.path!==$('remoteDir').value)return notice('Connection or path changed; try again.',true);
-    if(!name||name===file.name||name.includes('/')||name.includes('\0'))return;
-    try{await sftp('rename',{path:remoteJoin(result.path,file.name),to:remoteJoin(result.path,name)});await browse();}catch(e){notice(e.message,true);}
-   });
-   remove.addEventListener('click',async()=>{
-    if(!await UI.confirm('Delete '+file.name+'?','This removes the remote file or empty directory. It cannot be undone.'))return;if(selected!==state.selected||result.path!==$('remoteDir').value)return notice('Connection or path changed; try again.',true);
-    try{await sftp('remove',{path:remoteJoin(result.path,file.name),is_dir:file.is_dir});await browse();}catch(e){notice(e.message,true);}
-   });
-   actions.append(rename,remove);tr.append(actions);table.append(tr);
+  for(const label of ['Name','Type','Size'])head.append(node('th',label));table.append(head);
+  for(const entry of result.entries.sort((a,b)=>Number(b.is_dir)-Number(a.is_dir)||a.name.localeCompare(b.name))){
+   const file={...entry,identity:selected,path:result.path};
+   const tr=node('tr'),name=node('td'),filename=node('button');tr.dataset.file=file.name;
+   filename.className='file-name';filename.type='button';filename.setAttribute('aria-pressed','false');
+   const icon=node('span');icon.className='file-symbol '+(file.is_dir?'folder-symbol':'document-symbol');icon.setAttribute('aria-hidden','true');
+   filename.append(icon,node('span',file.name));filename.title=file.name;filename.addEventListener('click',()=>setFileSelection(file));filename.addEventListener('dblclick',()=>{setFileSelection(file);openFile();});filename.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();setFileSelection(file);openFile();}});
+   tr.addEventListener('click',e=>{if(!e.target.closest('button'))setFileSelection(file);});
+   name.append(filename);tr.append(name,node('td',file.is_dir?'Folder':'File'),node('td',file.is_dir?'—':fileSize(file.size)));table.append(tr);
   }
   if(!result.entries.length)root.append(node('p','This directory is empty.'));
   root.append(table);notice('Files: '+result.path);
@@ -231,8 +238,9 @@ $('mkdir').addEventListener('click',async()=>{
  const selected=state.selected,dir=$('remoteDir').value;const name=await UI.input('New folder','Create a folder in '+dir);if(selected!==state.selected||dir!==$('remoteDir').value)return notice('Connection or path changed; try again.',true);if(!name||name.includes('/')||name.includes('\0'))return;
  try{await sftp('mkdir',{path:remoteJoin($('remoteDir').value,name)});await browse();}catch(e){notice(e.message,true);}
 });
-$('upload').addEventListener('click',async()=>{
- const file=$('uploadFile').files[0],selected=state.selected,dir=$('remoteDir').value;if(!file)return notice('Select a file.');
+$('upload').addEventListener('click',()=>{if(!$('upload').disabled)$('uploadFile').click();});
+$('uploadFile').addEventListener('change',async()=>{
+ const file=$('uploadFile').files[0],selected=state.selected,dir=$('remoteDir').value;$('uploadFile').value='';if(!file)return;
  if(file.size>8*1024*1024)return notice('File limit: 8 MiB');
  try{
   const arr=new Uint8Array(await file.arrayBuffer());let binary='';

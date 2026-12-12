@@ -25,3 +25,7 @@ const UI=(()=>{
  function scopes(form,allowed){const target=form.querySelector('[data-scopes]');const selected=new Set([...target.querySelectorAll('input:checked')].map(el=>el.value));target.replaceChildren();const legend=document.createElement('legend');legend.textContent='Permissions';target.append(legend);for(const s of allowed){const label=document.createElement('label'),el=document.createElement('input');el.type='checkbox';el.name='scope';el.value=s;el.defaultChecked=s==='web:read';el.checked=selected.size?selected.has(s):el.defaultChecked;label.append(el,document.createTextNode(s));target.append(label);}}
  return{secret,publicText,input,confirm,scopes,scopeList};
 })();
+
+// Native disclosure menus retain keyboard accessibility and close outside/Escape.
+document.addEventListener('click',e=>{for(const menu of document.querySelectorAll('.account-menu[open]'))if(!menu.contains(e.target))menu.open=false;});
+document.addEventListener('keydown',e=>{if(e.key==='Escape')for(const menu of document.querySelectorAll('.account-menu[open]')){menu.open=false;menu.querySelector('summary').focus();}});
