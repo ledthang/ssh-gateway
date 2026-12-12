@@ -4,7 +4,7 @@ const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'sgm-test-'));
 process.env.DATA_DIR=dir;
 process.env.TEST_ADMIN_API_KEY='example-only-admin-token-with-32-characters';
-const reviewerModule=require('../ai-review-settings'),originalInstall=reviewerModule.install;
+const reviewerModule=require('../src/approval/provider'),originalInstall=reviewerModule.install;
 let fixtureReviewer,fixtureProvider;
 reviewerModule.install=(db,env,_fetch,dir)=>{fixtureReviewer=originalInstall(db,env,(_url,options)=>fetch(fixtureProvider,{method:options.method,headers:options.headers,body:options.body,signal:options.signal,redirect:'error'}),dir);return fixtureReviewer;};
 const {server,mcpServer,db,classify,aiCandidate,adminAPI,tool,request,allowed,leased}=require('../server');
@@ -98,7 +98,7 @@ test('Web and MCP listeners reject cross-surface requests and use separate crede
   const payload=JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/list'});
   const agentHeaders={'content-type':'application/json',Authorization:'Bearer '+agent.token};
   assert.equal((await fetch(base+'/mcp',{method:'POST',headers:agentHeaders,body:payload})).status,404);
-  for(const route of ['/','/login','/admin','/ui.css','/api/state','/ws/terminal'])assert.equal((await fetch(mcpBase+route,{headers:{Authorization:'Bearer '+process.env.TEST_ADMIN_API_KEY},redirect:'manual'})).status,404,route);
+  for(const route of ['/','/login','/admin','/assets/styles/main.css','/api/state','/ws/terminal'])assert.equal((await fetch(mcpBase+route,{headers:{Authorization:'Bearer '+process.env.TEST_ADMIN_API_KEY},redirect:'manual'})).status,404,route);
   assert.equal((await fetch(mcpBase+'/api/auth/login',{method:'POST',headers:agentHeaders,body:'{}'})).status,404);
   assert.equal((await fetch(mcpBase+'/healthz')).status,200);
   const ok=await fetch(mcpBase+'/mcp',{method:'POST',headers:{'content-type':'application/json',Authorization:'Bearer '+agent.token},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/list'})});

@@ -1,15 +1,23 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict');
-const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
+const fs=require('node:fs'),path=require('node:path');
 const root=path.resolve(__dirname,'..');
-for(const name of ['app.html','ui.html']){
- test('browser inline JavaScript parses: '+name,()=>{
+const {publicAssets}=require('../src/http/assets');
+test('HTML has no inline JavaScript and every module entry is explicitly served',()=>{
+ for(const name of ['app.html','ui.html','login.html']){
   const html=fs.readFileSync(path.join(root,name),'utf8');
-  const matches=[...html.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/gi)];
-  const scripts=matches.map(m=>m[1]).filter(Boolean);
-  assert.ok(scripts.length,'expected browser script');
-  for(const source of scripts)assert.doesNotThrow(()=>new vm.Script(source,{filename:name}));
-  assert.match(html,/\/web-login\.js/);
+  assert.doesNotMatch(html,/<script(?:\s[^>]*)?>\s*[^<\s]/i);
+  const match=html.match(/<script type="module" src="([^"]+)"/);
+  assert.ok(match,name);assert.ok(fs.existsSync(publicAssets[match[1]]),name);
   assert.doesNotMatch(html,/Admin token \(memory only\)/);
- });
-}
+ }
+});
+test('browser module imports and stylesheet imports resolve within the explicit asset manifest',()=>{
+ for(const [url,file] of Object.entries(publicAssets)){
+  assert.ok(fs.existsSync(file),url);
+  if(!url.startsWith('/assets/'))continue;
+  const source=fs.readFileSync(file,'utf8');
+  const matches=url.endsWith('.mjs')?[...source.matchAll(/(?:from\s+|import\s+)['"]([^'"]+)['"]/g)]:[...source.matchAll(/@import url\(['"]([^'"]+)['"]\)/g)];
+  for(const match of matches){const target=new URL(match[1],'https://example.com'+url).pathname;assert.ok(publicAssets[target],url+' -> '+target);}
+ }
+});

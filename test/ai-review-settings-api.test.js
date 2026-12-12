@@ -6,7 +6,7 @@ const provider='https://review.example.com/v1/chat/completions';
 process.env.DATA_DIR=dir;
 let networkCalls=0;
 const fetchHttp=globalThis.fetch;
-const settingsModule=require('../ai-review-settings'),originalInstall=settingsModule.install;
+const settingsModule=require('../src/approval/provider'),originalInstall=settingsModule.install;
 settingsModule.install=(db,env,_fetch,dir)=>originalInstall(db,env,async (url,options)=>{
  networkCalls++;
  assert.equal(url,provider);

@@ -70,7 +70,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build container
-        run: docker build -t ssh-gateway:ci .
+        run: docker build --build-arg BUILD_REVISION="${GITHUB_SHA}" -t ssh-gateway:ci .
       - name: Verify container boots and serves health endpoint
         shell: bash
         run: |
@@ -80,10 +80,13 @@ jobs:
           for i in $(seq 1 25); do
             if curl -fsS http://127.0.0.1:3012/healthz | grep -q '"ok":true'; then
               curl -fsSL http://127.0.0.1:3012/ | grep -q 'Sign in'
+              curl -fsSL http://127.0.0.1:3012/ | grep -q "+${GITHUB_SHA:0:7}"
               curl -fsS http://127.0.0.1:3013/healthz | grep -q '"ok":true'
               test "$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:3012/mcp)" = 404
               test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3013/)" = 404
               test "$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:3013/mcp)" = 401
+              curl -fsS -o /dev/null http://127.0.0.1:3012/assets/workspace/main.mjs
+              curl -fsS -o /dev/null http://127.0.0.1:3012/assets/styles/main.css
               curl -fsS -o /dev/null http://127.0.0.1:3012/vendor/xterm.js
               curl -fsS -o /dev/null http://127.0.0.1:3012/vendor/fit.js
               curl -fsS -o /dev/null http://127.0.0.1:3012/vendor/xterm.css
@@ -123,7 +126,7 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - name: Audit frontend anti-patterns
         run: |
-          node .agents/skills/avoid-ai-design/scripts/detect.mjs login.html app.html ui.html ui.css ui-common.js web-login.js || status=$?
+          node .agents/skills/avoid-ai-design/scripts/detect.mjs login.html app.html ui.html public/assets || status=$?
           if [ "${status:-0}" = 1 ]; then exit 1; fi
       - name: Set up isolated SSH fixture
         shell: bash
@@ -172,6 +175,15 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Validate package and tag version
+        id: version
+        shell: bash
+        run: |
+          version=$(node -p "require('./package.json').version")
+          lock=$(node -p "require('./package-lock.json').version")
+          test "$version" = "$lock"
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then test "$GITHUB_REF_NAME" = "v$version"; fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Prepare QEMU for ARM64
         uses: docker/setup-qemu-action@v3
 
@@ -196,6 +208,8 @@ jobs:
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
           labels: |
+            org.opencontainers.image.version=${{ steps.version.outputs.version }}
+            org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.title=SSH Gateway
             org.opencontainers.image.description=Browser SSH manager with optional MCP integration
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
@@ -207,6 +221,7 @@ jobs:
           context: .
           push: true
           platforms: linux/amd64,linux/arm64
+          build-args: BUILD_REVISION=${{ github.sha }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha

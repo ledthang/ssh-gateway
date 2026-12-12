@@ -1,0 +1,76 @@
+'use strict';
+const http=require('node:http');
+const accessRequestModule=require('../access/requests');
+const {readWithLimit,send}=require('./response');
+function createMcp({one,many,err,str,num,hash,webAuth,activeAgent,allowed,activeLease,manualApproval,accessRequests,request,cancelJob,buildVersion}){
+const defs=[
+ ['list_hosts','List identities granted to this agent',{type:'object',properties:{}}],
+ ['get_access_status','Check access mode and current lease',{type:'object',properties:{identity_id:{type:'integer'}},required:['identity_id']}],
+ ['request_access','Ask a human to review temporary access for an already granted SSH identity. Does not create a lease.',{type:'object',additionalProperties:false,properties:{identity_id:{type:'integer',minimum:1},minutes:{type:'integer',minimum:1,maximum:240},purpose:{type:'string',enum:accessRequestModule.purposes}},required:['identity_id','minutes','purpose']}],
+ ['get_access_request','Check the status of your access request. Reviewed does not grant access.',{type:'object',additionalProperties:false,properties:{request_id:{type:'string',format:'uuid'}},required:['request_id']}],
+ ['execute','Run a command or request approval',{type:'object',properties:{identity_id:{type:'integer'},command:{type:'string'}},required:['identity_id','command']}],
+ ['execute_batch','Run up to 10 commands',{type:'object',properties:{identity_id:{type:'integer'},commands:{type:'array',items:{type:'string'}}},required:['identity_id','commands']}],
+ ['cancel_job','Cancel a queued, pending, or running command owned by this agent',{type:'object',properties:{job_id:{type:'string'}},required:['job_id']}],
+ ['get_job','Check execution results',{type:'object',properties:{job_id:{type:'string'}},required:['job_id']}],
+ ['get_approval_status','Check approval status',{type:'object',properties:{job_id:{type:'string'}},required:['job_id']}]
+].map(([name,description,inputSchema])=>({name,description,inputSchema}));
+function tool(a,name,args){
+ if(name==='list_hosts')return many('SELECT h.name host,i.username,i.id identity_id FROM identities i JOIN hosts h ON h.id=i.host_id').filter(i=>allowed(a.id,i.identity_id));
+ if(name==='get_access_status'){
+  const i=num(args.identity_id),t=allowed(a.id,i),lease=t?.mode==='temporary'?activeLease(a.id,i):null;
+  return {allowed:!!t,mode:t?.mode??'denied',active_lease:!!lease,lease_expires:lease?.expires??null,human_approval_each_time:!!t&&(t.mode==='standing'||t.username==='root'||manualApproval(a.id,i))};
+ }
+ if(name==='request_access')return accessRequests.submit(a.id,args);
+ if(name==='get_access_request')return accessRequests.lookup(a.id,args);
+ if(name==='execute')return request(a.id,args.identity_id,args.command);
+ if(name==='execute_batch'){
+  if(!Array.isArray(args.commands)||!args.commands.length||args.commands.length>10)err('Batch size must be 1-10');
+  if(allowed(a.id,num(args.identity_id))?.mode==='standing')err('Standing access accepts one command per request',403);
+  return args.commands.map(c=>request(a.id,args.identity_id,c));
+ }
+ if(name==='cancel_job')return cancelJob(str(args.job_id,80),'agent:'+a.id,a.id);
+ if(name==='get_job'||name==='get_approval_status'){
+  const j=one('SELECT id,status,stdout,stderr,exit_code,identity_id,access_mode,result_revoked FROM jobs WHERE id=? AND agent_id=?',str(args.job_id,80),a.id);
+  if(!j)err('Job not found',404);
+  const redact=!!j.result_revoked||!allowed(a.id,j.identity_id)||(j.access_mode==='standing'&&(j.status==='revoked'||allowed(a.id,j.identity_id)?.mode!=='standing'));
+  const {id,status,stdout,stderr,exit_code}=j;
+  return {id,status,stdout:redact?null:stdout,stderr:redact?null:stderr,exit_code:redact?null:exit_code};
+ }
+ err('Tool not found',404);
+}
+
+// Independent listener: never dispatch Web assets, API, cookies or PTY upgrades here.
+const mcpServer=http.createServer(async(req,res)=>{
+ try{
+  const pathname=new URL(req.url,'http://localhost').pathname;
+  if(pathname==='/healthz'&&req.method==='GET')return send(res,200,{ok:true});
+  if(pathname!=='/mcp')return send(res,404,{error:'Not found'});
+  if(req.method!=='POST')return send(res,405,{error:'POST required'});
+  if(!webAuth.sameOrigin(req))return send(res,403,{error:'Cross-origin request rejected'});
+  // Only account-owned scoped API keys authenticate to MCP.
+  const token=(req.headers.authorization||'').match(/^Bearer (\S+)$/)?.[1];
+  if(!token||!/^sgk_[A-Za-z0-9_-]{20,}$/.test(token))return send(res,401,{error:'MCP API key required'});
+  const tokenHash=hash(token);
+  if(!activeAgent('hash',tokenHash))return send(res,401,{error:'MCP API key required'});
+  const data=await readWithLimit(req,65536);
+  const agent=activeAgent('hash',tokenHash);
+  if(!agent)return send(res,401,{error:'MCP API key required'});
+   if(data.method==='notifications/initialized'){res.writeHead(202);return res.end();}
+   if(!['initialize','ping','tools/list','tools/call'].includes(data.method))return send(res,200,{jsonrpc:'2.0',id:data.id,error:{code:-32601,message:'Method not found'}});
+   let result;
+   if(data.method==='initialize')result={protocolVersion:'2025-03-26',serverInfo:{name:'ssh-gateway-mcp',version:buildVersion},capabilities:{tools:{}}};
+   else if(data.method==='tools/list')result={tools:defs};
+   else if(data.method==='ping')result={};
+   else try{result={content:[{type:'text',text:JSON.stringify(tool(agent,data.params?.name,data.params?.arguments||{}))}]};}
+   catch(e){result={content:[{type:'text',text:JSON.stringify({error:e.message})}],isError:true};}
+   return send(res,200,{jsonrpc:'2.0',id:data.id,result});
+ }catch(e){
+  if(!res.headersSent)send(res,e.status||500,{error:e.status?e.message:'Internal server error'});
+  if(!e.status)console.error('MCP request failed:',e);
+ }
+});
+mcpServer.on('upgrade',(_req,socket)=>socket.destroy());
+
+ return {mcpServer,tool};
+}
+module.exports={createMcp};

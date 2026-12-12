@@ -1,0 +1,39 @@
+# Getting started
+
+## Deployment
+
+Prerequisites: Docker Engine and Compose, a private persistent volume, and network access to the SSH hosts you intend to manage. For native development use Node.js 22.13+ and system OpenSSH client tools.
+
+```sh
+docker compose -f compose.example.yml up -d --build
+docker compose -f compose.example.yml logs ssh-gateway
+```
+
+For a published image, replace `build: .` with `image: ghcr.io/ledthang/ssh-gateway:sha-<tested-revision>` (substitute a real published tag). Keep both host port bindings on loopback; omit the MCP mapping if unused. Protect log output: the initial password is printed once. Do not attach logs to public issues.
+
+Open the WebUI on port 3000. Sign in as `admin`, immediately change the temporary password, and use the account menu to enter Administration. No runtime environment variables for users, hosts or command approval are needed.
+
+## Managed SSH account
+
+1. Create a host in Administration → Hosts. Specify a name, reachable address and SSH port. Host/account start disabled.
+2. Add SSH account, choose Generate dedicated key, and enter a dedicated least-privileged remote username.
+3. Copy the generated public-key installation command into an **existing trusted session** for that remote account. It does not send a private key to the host.
+4. Scan host keys; independently obtain the server fingerprint through an already trusted channel (for example from its host public key using ssh-keygen). Enter the matching SHA256 fingerprint and pin it. Never approve a fingerprint just because the gateway scan returned it.
+5. Test the SSH connection and activate. Activation repeats verification and enables the host; a draft cannot be enabled through the ordinary toggle.
+6. Return to Workspace, click the account and connect. Create user/group assignments if other users need access.
+
+For mounted credentials, mount the private key and pinned known_hosts read-only outside the repository, readable by the unprivileged gateway user, and register the absolute path. Browser private-key import is not supported. See [configuration](configuration.md).
+
+## Workspace
+
+Click an enabled account to connect or focus its existing tab. A multi-account host expands to show its accounts. Close the tab to close its SSH transport; disconnected tabs offer intentional reconnect. The idle timeout is 15 minutes; no persistent terminal reconnect or recording is implemented.
+
+Open Files from the active connected terminal footer. File browse, stat, upload/download (8 MiB limit), mkdir, rename and delete operate through that exact authenticated terminal session. Switching or closing the terminal resets the pane. Operations inherit the remote SSH user's filesystem permissions; there is no independent path sandbox.
+
+Linux telemetry samples CPU, RAM, network, uptime, users and disk from the active visible session using a separate bounded exec channel. Unsupported or stale metrics are unavailable, not zero. Telemetry does not extend idle timeout.
+
+## Next steps
+
+- [Access and MCP](access.md) for additional users, keys and permissions.
+- [Command approval](approval.md) for optional automation review.
+- [Operations](operations.md) for backups, SSH key rotation and recovery.

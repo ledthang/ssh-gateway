@@ -4,19 +4,10 @@
 !package.json
 !package-lock.json
 !server.js
-!access-requests.js
-!ai-review-response.js
-!ai-review-settings.js
-!managed-ssh.js
-!auth.js
-!web-login.js
 !bin/
 !bin/reset-admin.js
-!web-features.js
 !app.html
 !login.html
-!ui.css
-!ui-common.js
 !ui.html
 
 # Local secrets and runtime data are never build inputs.
@@ -35,9 +26,13 @@ known_hosts
 
 !favicon.svg
 
-!terminal-telemetry.js
 
 !COMMAND_APPROVAL.md
-!command-approval.js
 
-!discord-approval.js
+
+!src/
+!src/**/*.js
+
+!public/
+!public/**/*.mjs
+!public/**/*.css

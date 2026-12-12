@@ -45,5 +45,5 @@ async function readReviewDecision(response) {
   reader.releaseLock();
  }
 }
-const readReviewAllow=async response=>require('./command-approval').autoAllow(await readReviewDecision(response));
+const readReviewAllow=async response=>require('./policy').autoAllow(await readReviewDecision(response));
 module.exports={readReviewAllow,readReviewDecision};

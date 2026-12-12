@@ -1,5 +1,5 @@
 'use strict';
-const UI=(()=>{
+export const UI=(()=>{
  const d=document.createElement('dialog');
  d.innerHTML='<h2 id="dialogTitle"></h2><p id="dialogInfo"></p><form method="dialog"><div id="dialogBody"></div><div class="actions"><button value="cancel" id="dialogCancel" formnovalidate>Cancel</button><button value="ok" id="dialogOK" class="primary">OK</button></div></form>';
  d.setAttribute('aria-labelledby','dialogTitle');document.body.append(d);

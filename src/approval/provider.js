@@ -1,7 +1,7 @@
 'use strict';
 const {createCipheriv,createDecipheriv,randomBytes}=require('node:crypto');
-const {readReviewDecision}=require('./ai-review-response');
-const approval=require('./command-approval');
+const {readReviewDecision}=require('./response');
+const approval=require('./policy');
 const fs=require('node:fs'),path=require('node:path'),net=require('node:net'),http=require('node:http'),https=require('node:https');
 const {Resolver}=require('node:dns/promises'),{Readable}=require('node:stream');
 

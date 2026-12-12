@@ -3,7 +3,7 @@ const test=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
 const crypto=require('node:crypto');
 const { WebSocket }=require('ws');
-const { validateRemotePath, parseKnownHostKeys }=require('../web-features');
+const { validateRemotePath, parseKnownHostKeys }=require('../src/ssh/workspace');
 
 test('reject unsafe SFTP paths and accept normal remote paths',()=>{
  assert.equal(validateRemotePath('/tmp/safe.txt'),'/tmp/safe.txt');

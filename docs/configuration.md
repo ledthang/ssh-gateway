@@ -1,0 +1,27 @@
+# Configuration
+
+Routine configuration is WebUI-first. Environment variables are limited to deployment concerns and an optional external encryption root of trust. There is no environment-configured approval provider mode.
+
+| Variable | Native default | Purpose |
+| --- | --- | --- |
+| DATA_DIR | ./data | Private SQLite, managed SSH keys and approval secret key |
+| BIND | 127.0.0.1 | Web listener interface |
+| PORT | 3000 | Web listener port |
+| MCP_BIND | 127.0.0.1 | MCP listener interface |
+| MCP_PORT | 3001 | MCP listener port, distinct from Web |
+| WEB_SECURE_COOKIE | false | Set true when behind HTTPS |
+| SSH_KNOWN_HOSTS | DATA_DIR/known_hosts | Optional mounted SSH identity host-key file |
+| AI_REVIEW_SETTINGS_KEY | generated file | Optional existing external 32-byte Base64 encryption key |
+| SSH_GATEWAY_BUILD_REVISION | unset | Build metadata; populated from build arg, not operator policy |
+
+The container defaults both listeners to 0.0.0.0 *inside* the container. Publish independent host ports, restrict network access, and preserve the original Host header through a trusted TLS reverse proxy. Do not expose either listener directly to the internet. WebSocket upgrade support is needed for the Web listener. Web and MCP share one process and database; separate listeners are not process isolation. No approval or host credentials should appear in Compose files, Git, logs or public issue text.
+
+## Persistent storage
+
+`gateway.sqlite` is SQLite in WAL mode. `keys/<random-id>/` stores generated private/public key pairs and per-key pinned known_hosts. Managed private keys are currently not encrypted by the application. Protect the directory (0700) and private files (0600), and the container identity (UID 10001).
+
+`approval-settings.key` is a generated 32-byte file (0600) unless an external `AI_REVIEW_SETTINGS_KEY` is supplied. Provider and Discord credentials are AES-256-GCM encrypted in SQLite. A stolen complete data volume may contain both ciphertext and key. Protect backups and keep the external key separately if used; changing or losing it disables stored credentials until replaced.
+
+Routine settings: Administration → Settings → Command approval. See [approval](approval.md). Retired `AI_REVIEW_URL`, `AI_REVIEW_MODEL`, `AI_REVIEW_KEY` and `AI_REVIEW_ALLOWED_URLS` are not runtime policy. Existing configurations are disabled during migration and must be explicitly reviewed/re-enabled. Never transfer old secrets through public logs or chat.
+
+See [operations](operations.md) for consistent backup and restore.

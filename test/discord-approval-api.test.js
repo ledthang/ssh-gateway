@@ -5,7 +5,7 @@ process.env.DATA_DIR=dir;
 const guild='100000000000000001',channel='100000000000000002',bot='100000000000000003',person='100000000000000004';
 const secret=['synthetic','discord','integration','fixture','token'].join('.');
 let bridge;
-const integration=require('../discord-approval'),install=integration.install;
+const integration=require('../src/approval/discord'),install=integration.install;
 integration.install=options=>{bridge=options;return install({...options,autoStart:false,transport:async(_token,method,route)=>{
  assert.equal(method,'GET');
  if(route==='/users/@me')return {id:bot,bot:true};

@@ -1,10 +1,10 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sign in · SSH Gateway</title>
-<link rel="icon" type="image/svg+xml" href="/favicon.svg"><link rel="stylesheet" href="/ui.css?v=8"></head><body class="login-page"><main class="shell">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg"><link rel="stylesheet" href="/assets/styles/main.css"></head><body class="login-page"><main class="shell">
 <div class="brand"><span class="brand-mark">&gt;_</span>SSH Gateway<span class="version">v__APP_VERSION__</span></div>
 <section class="card"><h1 id="loginTitle">Sign in</h1><p id="loginSubtitle" class="muted">Connect to your remote systems.</p>
 <div id="authError" role="alert" class="error" hidden></div>
 <form id="loginForm" hidden><label>Username<input name="username" id="username" autocomplete="username" required></label><label>Password<input name="password" id="loginPassword" type="password" autocomplete="current-password" required></label><button type="submit" class="primary">Sign in</button></form>
 <form id="passwordForm" hidden><label>Current password<input id="currentPassword" type="password" autocomplete="current-password" required></label><label>New password<input id="newPassword" type="password" autocomplete="new-password" minlength="12" required></label><label>Confirm new password<input id="confirmPassword" type="password" autocomplete="new-password" minlength="12" required></label><p class="muted hint">Use at least 12 characters. Replace your temporary password before entering the workspace.</p><button type="submit" class="primary">Set new password</button><button id="cancelPassword" type="button" class="quiet">Sign out and return to login</button></form>
 <div id="authLoading" class="muted" role="status">Checking session…</div></section></main>
-<script src="/web-login.js?v=4"></script></body></html>
+<script type="module" src="/assets/shared/auth.mjs"></script></body></html>

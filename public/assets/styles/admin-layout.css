@@ -1,0 +1,53 @@
+/* Persistent navigation on the left; contextual operations on the right. */
+.workspace-page .app{grid-template-columns:280px minmax(0,1fr)}
+.workspace-page .app>aside{display:flex;min-height:0}
+.workspace-nav{display:grid;gap:3px;padding:10px 12px;border-bottom:1px solid var(--border);flex:none}
+.workspace-nav button,.workspace-nav a{padding:7px 10px;text-align:left;min-height:34px;border-radius:4px;font-size:13px}
+.workspace-nav a{color:var(--muted)}
+.workspace-nav a:hover{background:var(--control);color:var(--text);text-decoration:none}
+.explorer-body{display:flex;flex:1;flex-direction:column;min-width:0;min-height:0}
+.explorer-body #hostList{flex:1;overflow:auto}
+.workspace-page .app.explorer-hidden,.workspace-page .app.account-view{grid-template-columns:172px minmax(0,1fr)}
+.workspace-page .app.explorer-hidden>aside,.workspace-page .app.account-view>aside{display:flex}
+.app.explorer-hidden .explorer-body,.app.account-view .explorer-body{display:none}
+.workspace-operation-title{display:flex;align-items:baseline;gap:12px;min-width:0;flex-wrap:wrap}
+.workspace-operation-title h2{font-size:15px;font-weight:650}
+.workspace-toolbar{min-height:49px}
+.file-pathbar{padding:10px 14px;background:var(--bg);flex-wrap:nowrap}
+.file-location{flex:1;min-width:0}.file-location input{width:100%;min-width:0;font-family:ui-monospace,monospace}
+.file-operations{padding:7px 14px;gap:6px;background:var(--bg);border-bottom:1px solid var(--border)}
+.file-operations button{font-size:12px}
+.toolbar-rule{height:22px;width:1px;background:var(--border);margin:0 4px;flex:none}
+#files table{table-layout:fixed;min-width:300px}#files th:first-child{width:65%}#files th:nth-child(2){width:17%}#files th:last-child{text-align:right}#files td:last-child{text-align:right;font-variant-numeric:tabular-nums}
+#files td{padding:5px 14px}#files tr[data-file]{cursor:pointer}#files .selected-file td{background:var(--selected)}
+.file-name{display:flex;align-items:center;gap:10px;width:100%;min-width:0}.file-name>span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.file-symbol{display:block;width:14px;height:12px;flex:none;position:relative;border:1px solid #9daaa6;border-radius:2px}
+.folder-symbol{border-color:#d4b17d;color:#d4b17d}.folder-symbol:before{position:absolute;content:'';width:6px;height:3px;top:-4px;left:-1px;border:1px solid currentColor;border-bottom:0;border-radius:2px 2px 0 0}
+.document-symbol{width:11px;height:15px;border-radius:1px}
+.file-status{display:flex;align-items:center;gap:8px;flex-wrap:wrap}#fileSelection{min-width:0;overflow-wrap:anywhere}
+@media(max-width:760px){
+ .workspace-page .app,.workspace-page .app.explorer-hidden,.workspace-page .app.account-view{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(420px,1fr)}
+ .workspace-page .app>aside{max-height:370px}.workspace-nav{display:flex;gap:5px;flex-wrap:wrap;padding:7px 10px}
+ .workspace-page .app.account-view>aside,.workspace-page .app.explorer-hidden>aside{max-height:none}
+ .workspace-operation-title{gap:5px}.workspace-toolbar #workspaceTarget{max-width:100%;order:initial;flex-basis:auto}
+ .workspace-operation-title .selection{font-size:11px}
+ .file-pathbar,.file-operations{padding:7px 8px}
+ #files td,#files th{padding:6px 8px}#files table{min-width:300px}
+}
+
+.admin-content #identityTables section>.section-heading{border:0;border-radius:0;overflow:visible;margin:0 0 10px}.mcp-permission-context{border-top:1px solid var(--border);padding-top:16px;margin:8px 0 16px}.mcp-permission-context .field{max-width:320px}.mcp-permission-context .description{margin:8px 0 0}.admin-content #identityTables section{padding-bottom:0;border:0}.admin-content .section-heading .line{flex-wrap:wrap}
+
+/* Keep permission and lease actions visible at supported narrow widths. */
+.admin-content #keyPermissions table,.admin-content #keyLeases table{min-width:0}
+/* Let narrow viewports scroll the access inbox instead of splitting labels within words. */
+.admin-content #accessRequestTable table{min-width:610px}
+#accessRequestTable:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+/* Reviewer settings reuse admin form controls in a bounded column. */
+#reviewerForm{display:block;max-width:500px}
+#reviewerForm>.field,#reviewerForm>.line{margin-bottom:12px}
+#reviewerFields{min-width:0;border:0;border-top:1px solid var(--border);padding:8px 0 0;margin:0 0 12px}
+#reviewerFields legend{font-size:12px;color:var(--muted)}
+#reviewerFields .field{margin-bottom:8px}
+#reviewerFields select{min-width:0;max-width:100%}
+#reviewerStatus.error{color:var(--danger)}
+

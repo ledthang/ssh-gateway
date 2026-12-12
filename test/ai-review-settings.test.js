@@ -2,8 +2,8 @@
 const assert=require('node:assert/strict'),test=require('node:test');
 const {DatabaseSync}=require('node:sqlite');
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
-const {install,ipKind,destination,resolveDestination,providerRequest}=require('../ai-review-settings');
-const {readReviewDecision}=require('../ai-review-response');
+const {install,ipKind,destination,resolveDestination,providerRequest}=require('../src/approval/provider');
+const {readReviewDecision}=require('../src/approval/response');
 const http=require('node:http');
 const provider='https://review.example.com/v1/chat/completions';
 const other='https://review-alt.example.com/v1/chat/completions';
