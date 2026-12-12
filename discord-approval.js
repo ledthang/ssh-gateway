@@ -4,6 +4,7 @@ const WebSocket=require('ws');
 const {storageKey}=require('./ai-review-settings');
 const snow=v=>typeof v==='string'&&/^[0-9]{17,20}$/.test(v);
 const tokenOk=v=>typeof v==='string'&&/^[A-Za-z0-9_.-]{30,200}$/.test(v);
+const interactionTokenOk=v=>typeof v==='string'&&/^[A-Za-z0-9_.-]{20,512}$/.test(v);
 const bad=(message,status=400)=>{throw Object.assign(Error(message),{status});};
 const fixed=new Set(['uptime','free -h','df -h','hostname','id','date']);
 const allowedCommand=cmd=>typeof cmd==='string'&&!/[\r\n]/.test(cmd)&&(fixed.has(cmd)||/^systemctl (?:is-active|is-enabled|restart|start|stop) [A-Za-z0-9][A-Za-z0-9_.@-]{0,63}$/.test(cmd)||/^systemctl show [A-Za-z0-9][A-Za-z0-9_.@-]{0,63} --property=ActiveState,SubState --no-pager$/.test(cmd));
@@ -55,7 +56,8 @@ function install({db,dir,env=process.env,transaction,audit,adminId,inspect,decid
  const get=db.prepare('SELECT * FROM discord_settings WHERE id=1');
  const empty={guild_id:'',channel_id:'',web_url:'',approvers:[],disclose:[]};
  const key=()=>storageKey(env,dir);
- let socket=null,heartbeat=null,reconnectAt=0,ready=false,botId=null,busy=false,closed=false,generation=0,connectRevision=null,seq=null,ack=true,status='Disabled';
+ let socket=null,heartbeat=null,handshake=null,reconnectAt=0,ready=false,botId=null,busy=false,closed=false,generation=0,connectRevision=null,seq=null,ack=true,status='Disabled';
+ const interactions=new Set();
  const tickTimer=autoStart?setInterval(()=>void tick(),3000):null;tickTimer?.unref();
  function settings(){
   const row=get.get(),cfg=row?JSON.parse(row.config):empty;
@@ -92,12 +94,12 @@ function install({db,dir,env=process.env,transaction,audit,adminId,inspect,decid
  }
  function disconnect(delay=10000){
   generation++;ready=false;botId=null;connectRevision=null;seq=null;ack=true;
-  if(heartbeat)clearInterval(heartbeat);heartbeat=null;
+  if(heartbeat)clearInterval(heartbeat);heartbeat=null;if(handshake)clearTimeout(handshake);handshake=null;
   if(socket){const old=socket;socket=null;try{old.terminate();}catch{}}
   reconnectAt=Date.now()+delay;status='Disconnected';
  }
  function changed(){disconnect(0);}
- function current(c){const live=settings();return !closed&&live.enabled&&live.revision===c.revision&&live.token===c.token;}
+ function current(c){if(closed)return false;const live=settings();return live.enabled&&live.revision===c.revision&&live.token===c.token;}
  async function check(c){
   if(!c.enabled)throw Error('Discord is disabled or token unavailable');
   const me=await transport(c.token,'GET','/users/@me');
@@ -110,29 +112,33 @@ function install({db,dir,env=process.env,transaction,audit,adminId,inspect,decid
  const rowFor=id=>db.prepare('SELECT * FROM discord_deliveries WHERE job_id=?').get(id);
  async function interact(c,interaction){
   // Only the authenticated outbound Gateway dispatch calls this function.
-  if(!current(c)||!ready||interaction?.type!==3||!snow(interaction.id)||!tokenOk(interaction.token)||interaction.application_id!==botId)return;
+  if(!current(c)||!ready||interaction?.type!==3||!snow(interaction.id)||!interactionTokenOk(interaction.token)||interaction.application_id!==botId)return;
   const match=/^sg:([ad]):([a-f0-9-]{36})$/.exec(interaction.data?.custom_id||'');
   if(!match)return;
-  const id=match[2],uid=interaction.member?.user?.id,delivery=rowFor(id);
+  const id=match[2],uid=interaction.member?.user?.id;
   const mapped=c.approvers.find(x=>x.discord_id===uid);
-  const job=inspect(id);
-  const authorized=()=>current(c)&&ready&&interaction.guild_id===c.guild_id&&interaction.channel_id===c.channel_id&&interaction.message?.author?.id===botId&&
-   delivery?.message_id&&interaction.message.id===delivery.message_id&&delivery.channel_id===c.channel_id&&delivery.revision===c.revision&&delivery.exact===1&&!delivery.finished&&
-   mapped&&adminId(mapped.username)===mapped.user_id&&job&&job.owner_id!==mapped.user_id&&job.binding===delivery.binding&&job.status==='pending'&&job.expires>Date.now();
+  const authorized=()=>{
+   if(!current(c)||!ready||interaction.guild_id!==c.guild_id||interaction.channel_id!==c.channel_id||interaction.message?.author?.id!==botId||!mapped||interaction.member?.user?.bot||adminId(mapped.username)!==mapped.user_id)return false;
+   const delivery=rowFor(id),job=inspect(id);
+   return !!(delivery?.message_id&&interaction.message.id===delivery.message_id&&delivery.channel_id===c.channel_id&&delivery.revision===c.revision&&delivery.exact===1&&!delivery.finished&&job&&job.owner_id!==mapped.user_id&&job.binding===delivery.binding&&job.status==='pending'&&job.expires>Date.now());
+  };
   const callback='/interactions/'+interaction.id+'/'+interaction.token+'/callback';
   if(!authorized()){try{await transport(null,'POST',callback,{type:4,data:{content:'Request unavailable or not authorized. Use WebUI.',flags:64,allowed_mentions:{parse:[]}}});}catch{}return;}
   // Acknowledge within Discord's deadline before attempting a decision.
   try{await transport(null,'POST',callback,{type:6});}catch{return;}
   if(!authorized())return;
   try{
+   const channel=await transport(c.token,'GET','/channels/'+c.channel_id);
+   if(!privateChannel(channel,c)||!authorized())return;
    // Revalidate the live immutable request and principal again in the server.
-   decide({job_id:id,binding:delivery.binding,user_id:mapped.user_id,approve:match[1]==='a',discord_id:uid,channel_id:c.channel_id});
+   decide({job_id:id,binding:rowFor(id).binding,user_id:mapped.user_id,approve:match[1]==='a',discord_id:uid,channel_id:c.channel_id});
   }catch{/* A concurrent WebUI decision or revocation wins. */}
  }
- function open(c){
+ function open(c,expectedBot){
   const gen=++generation;connectRevision=c.revision;status='Connecting';let ws;
   try{ws=connect('wss://gateway.discord.gg/?v=10&encoding=json');socket=ws;}catch{disconnect();return;}
   const live=()=>!closed&&generation===gen&&socket===ws&&current(c);
+  handshake=setTimeout(()=>{if(live()&&!ready)disconnect(15000);},15000);handshake.unref();
   const send=data=>{if(live()&&ws.readyState===1)ws.send(JSON.stringify(data));};
   const pulse=()=>{if(!live())return;if(!ack){disconnect();return;}ack=false;send({op:1,d:seq});};
   ws.on('message',raw=>{
@@ -145,8 +151,8 @@ function install({db,dir,env=process.env,transaction,audit,adminId,inspect,decid
    }else if(event.op===11)ack=true;
    else if(event.op===1){send({op:1,d:seq});}
    else if(event.op===7||event.op===9)disconnect(15000);
-   else if(event.op===0&&event.t==='READY'&&snow(event.d?.user?.id)&&event.d.user.bot){botId=event.d.user.id;ready=true;status='Connected';}
-   else if(event.op===0&&event.t==='INTERACTION_CREATE'&&ready)void interact(c,event.d).catch(()=>{});
+   else if(event.op===0&&event.t==='READY'){if(event.d?.user?.id!==expectedBot||!event.d.user.bot){disconnect();return;}botId=expectedBot;ready=true;status='Connected';clearTimeout(handshake);handshake=null;}
+   else if(event.op===0&&event.t==='INTERACTION_CREATE'&&ready&&interactions.size<8){const pending=interact(c,event.d).catch(()=>{});interactions.add(pending);void pending.finally(()=>interactions.delete(pending));}
   });
   ws.on('error',()=>{if(live())disconnect();});
   ws.on('close',()=>{if(live())disconnect(15000);});
@@ -157,7 +163,7 @@ function install({db,dir,env=process.env,transaction,audit,adminId,inspect,decid
    const c=settings();
    if(!c.enabled){if(socket)disconnect(0);return;}
    if(socket&&connectRevision!==c.revision)disconnect(0);
-   if(!socket&&Date.now()>=reconnectAt){try{await check(c);if(current(c))open(c);}catch{status='Bot/channel unavailable';reconnectAt=Date.now()+30000;}}
+   if(!socket&&Date.now()>=reconnectAt){try{const expectedBot=await check(c);if(current(c))open(c,expectedBot);}catch{status='Bot/channel unavailable';reconnectAt=Date.now()+30000;}}
    if(!ready||!current(c))return;
    // Check channel privacy before disclosure; a channel can be made public after setup.
    const channel=await transport(c.token,'GET','/channels/'+c.channel_id);
@@ -180,7 +186,7 @@ function install({db,dir,env=process.env,transaction,audit,adminId,inspect,decid
    }
   }catch{status='Discord unavailable';disconnect(30000);}finally{busy=false;}
  }
- async function shutdown(){closed=true;if(tickTimer)clearInterval(tickTimer);disconnect();while(busy)await new Promise(resolve=>setTimeout(resolve,25));}
+ async function shutdown(){closed=true;if(tickTimer)clearInterval(tickTimer);disconnect();while(busy)await new Promise(resolve=>setTimeout(resolve,25));await Promise.allSettled([...interactions]);}
  return {summary,save,changed,test,tick,shutdown};
 }
 module.exports={install,notification,allowedCommand,privateChannel};
