@@ -8,7 +8,7 @@ A self-hosted SSH access gateway with **multi-host**, **multiple SSH identities 
 
 - Node.js 22 server with built-in SQLite (experimental Node API), no npm runtime dependencies.
 - Stateless Streamable HTTP JSON-RPC MCP endpoint at `/mcp` with per-agent bearer API keys.
-- Hosts, SSH identities, agent API tokens, agent-to-identity grants, temporary leases (1–240 minutes).
+- Hosts, SSH identities, agent API tokens, agent-to-identity grants, temporary leases (1–240 minutes), and per-agent API key rotation.
 - A built-in Web UI to enable/disable hosts, users and agents, manage leases and review commands; approve one command or the same exact command for a short TTL.
 - Deterministic allow-list for a few strictly bounded read-only commands. All root commands, mutations and unrecognized commands require human approval.
 - SSH via system OpenSSH client with host key verification and independently configured key file per identity.
@@ -51,6 +51,8 @@ The example binds the gateway only to `127.0.0.1:3000`, uses a named data volume
 5. Issue a time-limited lease. Even an enabled grant is insufficient without a live lease.
 6. Configure the MCP client with `Authorization: Bearer <agent-key>` and `http://127.0.0.1:3000/mcp`.
 7. Agent calls `list_hosts`, then `execute`. Requests requiring human approval appear in the UI. Agent checks results with `get_job`. Human approvals can be one-shot or grant the **exact same command** for up to 15 minutes, capped by the **original identity lease expiry**. Each command request is pinned to one specific lease; approval cannot be reused after that lease is revoked or expires, even if another lease for the same agent and SSH identity is later created. Revoking one lease does not revoke another agent or SSH user account's access.
+
+**Rotate compromised agent credentials:** Use the **Rotate key** action beside the agent in the management UI (or authenticated `POST /api/agents/rotate` with `{"id":AGENT_ID}`). The new key is shown once and replaces the old bearer token immediately. Rotation revokes the agent's leases and cached command approvals, denies its queued approval requests, and initiates cancellation of its running local SSH processes. Other agents are unaffected; the rotated agent's ACL grant configuration is preserved but requires a newly issued lease. Rotation **does not guarantee termination of detached processes on remote hosts**.
 
 The administrator's `ADMIN_TOKEN` **must never** be supplied to an agent or MCP client.
 

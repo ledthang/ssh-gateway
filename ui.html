@@ -66,6 +66,7 @@ function render(state){
     const type=name.slice(0,-1)==='identitie'?'identity':name.slice(0,-1);
     actions.append(button(item.enabled?'Disable':'Enable',()=>action('/api/toggle',{type,id:item.id,enabled:!item.enabled})));
    }
+   if(name==='agents')actions.append(button('Rotate key',()=>action('/api/agents/rotate',{id:item.id})));
    if(name==='leases')actions.append(button('Revoke',()=>action('/api/leases/revoke',{id:item.id})));
    if(name==='jobs'&&item.status==='pending'){
     actions.append(button('Approve once',()=>action('/api/approvals',{job_id:item.id,approve:true})));
