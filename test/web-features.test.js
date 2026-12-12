@@ -16,16 +16,16 @@ const enabled=!!(process.env.TEST_SSH_KEY&&process.env.TEST_KNOWN_HOSTS&&process
 test('host explorer, SFTP operations, SSH PTY and WS ticket access', {skip:!enabled},async()=>{
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'ssh-web-ci-'));
  process.env.DATA_DIR=dir;
- process.env.ADMIN_TOKEN='synthetic-web-admin-token-long-enough-for-ci';
+ process.env.TEST_ADMIN_API_KEY='synthetic-web-admin-token-long-enough-for-ci';
  process.env.SSH_KNOWN_HOSTS=process.env.TEST_KNOWN_HOSTS;
  const {server,db,adminAPI}=require('../server');
 db.prepare('UPDATE web_users SET must_change=0 WHERE username=?').run('admin');
 const adminAccount={id:1,role:'admin',kind:'human',enabled:1,must_change:0,source:'session'};
-process.env.ADMIN_TOKEN=server.auth.api(adminAccount,'/api/keys/create',{name:'synthetic-ci-admin',scopes:['web:read','ssh:connect','sftp:read','sftp:write','hosts:manage','users:manage','agents:manage'],expires_days:1}).token;
+process.env.TEST_ADMIN_API_KEY=server.auth.api(adminAccount,'/api/keys/create',{name:'synthetic-ci-admin',scopes:['web:read','ssh:connect','sftp:read','sftp:write','hosts:manage','users:manage','agents:manage'],expires_days:1}).token;
 
  await new Promise(r=>server.listen(0,'127.0.0.1',r));
  const base='http://127.0.0.1:'+server.address().port;
- const auth={'Authorization':'Bearer '+process.env.ADMIN_TOKEN,'Content-Type':'application/json'};
+ const auth={'Authorization':'Bearer '+process.env.TEST_ADMIN_API_KEY,'Content-Type':'application/json'};
  const post=async (route,body,headers=auth)=>{
   const response=await fetch(base+route,{method:'POST',headers,body:JSON.stringify(body)});
   const content=await response.json();
