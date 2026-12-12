@@ -14,6 +14,17 @@ A self-hosted **web-based SSH host manager and command console**, designed as a 
 - Legacy per-agent MCP API keys remain supported during migration. Human sessions and MCP service credentials are not interchangeable.
 - Disabling an account, changing permissions, or logging out invalidates affected Web sessions; active PTY connections are disconnected when revocation is detected. **No MFA or external identity-provider integration yet.**
 
+### Recovering a lost administrator password
+
+If the initial password was not saved or the administrator password is lost, a trusted host operator with access to the persisted SQLite volume can reset it using the local recovery command. There is **no HTTP password recovery endpoint**.
+
+```sh
+# Run locally with access to the persisted /data volume.
+docker exec -it ssh-gateway node bin/reset-admin.js
+```
+
+The command generates a new random temporary password, prints it once to the terminal, forces a password change, revokes all of the administrator's browser sessions and API keys, and invalidates their MCP agent leases. Do not paste this password into issues, CI logs, shell history or version control. Run a database backup before recovery; protect console output.
+
 ## Docker images (GitHub Container Registry)
 
 The CI workflow tests the application, its OpenSSH/PT​​Y/SFTP integration, the Docker smoke test, and scans the repository for secrets. **Only after all four pass**, it publishes multi-platform images to GHCR:
