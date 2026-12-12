@@ -64,6 +64,40 @@ process.env.TEST_ADMIN_API_KEY=server.auth.api(adminAccount,'/api/keys/create',{
     await new Promise(r=>setTimeout(r,50));
   }
   assert.equal((await call('get_job',{job_id:slow.job_id})).status,'cancelled');
+  async function terminal(jobId,maxWaitMs=8000){
+   const end=Date.now()+maxWaitMs;
+   while(Date.now()<end){
+    const job=await call('get_job',{job_id:jobId});
+    if(!['queued','running','cancelling'].includes(job.status))return job;
+    await new Promise(r=>setTimeout(r,150));
+   }
+   assert.fail('SSH fixture job did not reach a terminal state');
+  }
+  // Strict verification must reject an unpinned loopback fixture host.
+  const emptyPins=path.join(dataDir,'empty-known-hosts');
+  fs.writeFileSync(emptyPins,'',{mode:0o600});
+  const originalPins=process.env.SSH_KNOWN_HOSTS;
+  try{
+   process.env.SSH_KNOWN_HOSTS=emptyPins;
+   const unpinned=await call('execute',{identity_id:i,command:'id'});
+   const blocked=await terminal(unpinned.job_id);
+   assert.equal(blocked.status,'failed');
+   assert.equal(blocked.stdout,'');
+   assert.match(blocked.stderr,/host key verification failed/i);
+  }finally{process.env.SSH_KNOWN_HOSTS=originalPins;}
+  // Generate bounded synthetic output on the existing fixture, never a deployed host.
+  const noisy=await call('execute',{identity_id:i,command:'yes fixture | head -c 70000'});
+  assert.equal(noisy.status,'pending_approval');
+  adminAPI('POST','/api/approvals',{job_id:noisy.job_id,approve:true});
+  const capped=await terminal(noisy.job_id);
+  assert.equal(capped.status,'completed');
+  assert.equal(Buffer.byteLength(capped.stdout),65536);
+  assert.ok(capped.stdout.startsWith('fixture\n'));
+  // The local SSH deadline is shorter than this benign fixture command.
+  const deadline=await call('execute',{identity_id:i,command:'sleep 45'});
+  adminAPI('POST','/api/approvals',{job_id:deadline.job_id,approve:true});
+  const timedOut=await terminal(deadline.job_id,40000);
+  assert.equal(timedOut.status,'timed_out');
   // Human Web UI console uses administrator credentials, not an MCP agent key.
   const apiUrl='http://127.0.0.1:'+server.address().port;
   const adminAuth={'Authorization':'Bearer '+process.env.TEST_ADMIN_API_KEY,'Content-Type':'application/json'};
