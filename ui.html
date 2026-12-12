@@ -4,6 +4,7 @@
 <header><a class="brand" href="/"><span class="brand-mark">&gt;_</span><h1>SSH Gateway</h1></a><span class="muted">/ Administration</span><span class="grow"></span><div class="controls"><span id="whoami"></span><button id="signout" type="button">Log out</button><button id="refresh">Refresh</button></div></header>
 <div class="admin-layout"><nav class="admin-nav view-nav" aria-label="Administration">
  <a class="workspace-link" href="/">Open workspace <span aria-hidden="true">↗</span></a>
+ <label class="mobile-nav">Administration<select id="mobileNav" aria-label="Administration section"></select></label>
  <div class="nav-group"><span class="nav-label">Connections</span><button data-admin-view="hosts">Hosts</button><button data-admin-view="identities">SSH accounts</button></div>
  <div class="nav-group"><span class="nav-label">Access control</span><button data-admin-view="users">Users</button><button data-admin-view="groups">Groups</button><button data-admin-view="user-access">User permissions</button><button data-admin-view="keys">API keys</button></div>
  <div class="nav-group"><span class="nav-label">MCP</span><button data-admin-view="agents">Agents</button><button data-admin-view="grants">Agent permissions</button><button data-admin-view="leases">Access leases</button><button data-admin-view="jobs">Jobs & approvals <span id="pendingCount" hidden></span></button></div>
@@ -113,7 +114,19 @@ const forms={
 let adminView='hosts',latestState={hosts:[],identities:[],agents:[]},latestUsers=[],latestGroups=[],selectedKeyOwner=null;
 const editor=$('editorDialog'),setupDialog=$('setupDialog'),rowDialog=$('rowDialog');
 let editorForm=null,editorBusy=false;
-for(const id of Object.keys(forms))$('formStore').append($(id));
+const fieldNames={name:'Name',description:'Description',agent_id:'Agent',identity_id:'SSH account',enabled:'Permission',minutes:'Duration (minutes)',user_id:'User',group_id:'Group',subject_type:'Subject type',subject_id:'User or group'};
+for(const id of Object.keys(forms)){
+ const form=$(id);$('formStore').append(form);
+ for(const input of Array.from(form.querySelectorAll(':scope > input, :scope > select'))){
+  const label=document.createElement('label');label.className='field';label.textContent=input.name==='enabled'&&id==='membershipForm'?'Membership action':fieldNames[input.name]||input.name;input.replaceWith(label);label.append(input);
+ }
+}
+for(const group of document.querySelectorAll('.nav-group')){
+ const optgroup=document.createElement('optgroup');optgroup.label=group.querySelector('.nav-label').textContent;
+ for(const b of group.querySelectorAll('[data-admin-view]'))optgroup.append(new Option(views[b.dataset.adminView].title,b.dataset.adminView));
+ $('mobileNav').append(optgroup);
+}
+$('mobileNav').addEventListener('change',()=>navigate($('mobileNav').value));
 setupDialog.append($('sshSetup'));
 const identityViews={userList:'users',groupsList:'groups',userGrants:'user-access',keysList:'keys'};
 for(const [id,view] of Object.entries(identityViews)){
@@ -129,7 +142,7 @@ editor.addEventListener('close',()=>{if(!editor.open&&editorForm){$('formStore')
 $('rowClose').onclick=()=>rowDialog.close();
 function openEditor(id,initial={}){
  if(editor.open||setupDialog.open||rowDialog.open)return;
- editorForm=$(id);$('editorBody').append(editorForm);
+ editorForm=$(id);editorForm.reset();$('editorBody').append(editorForm);if(id==='identityForm')keyMethod();
  $('editorTitle').textContent=forms[id][0];$('editorDescription').textContent=forms[id][1];$('editorError').hidden=true;
  for(const [name,value] of Object.entries(initial)){const field=editorForm.elements.namedItem(name);if(field)field.value=String(value);}
  if(id==='apiKeyForm')updateOwnerScopes();
@@ -137,7 +150,7 @@ function openEditor(id,initial={}){
 }
 function showAdmin(view){
  const alias={activity:'jobs'};view=alias[view]||view;adminView=views[view]?view:'hosts';
- $('adminTitle').textContent=views[adminView].title;$('adminDescription').textContent=views[adminView].description;
+ $('mobileNav').value=adminView;$('adminTitle').textContent=views[adminView].title;$('adminDescription').textContent=views[adminView].description;
  for(const pane of document.querySelectorAll('[data-admin-pane]'))pane.hidden=pane.dataset.adminPane!==adminView;
  for(const b of document.querySelectorAll('[data-admin-view]')){b.classList.toggle('active',b.dataset.adminView===adminView);b.setAttribute('aria-current',b.dataset.adminView===adminView?'page':'false');}
  $('pageActions').replaceChildren(...views[adminView].actions.map(([id,label],index)=>{
@@ -271,7 +284,7 @@ function render(state){
      if(managed.status==='active'&&!managed.rotating)add('Rotate key','rotate');
      if(managed.rotating)add('Cancel rotation','cancel-rotation');
      if(managed.status!=='revoked')add('Revoke key','revoke');
-     else {actions.append(text('span','Revoked'));add('Generate replacement','regenerate');}
+     else add('Generate replacement','regenerate');
     }
    }
    if(name==='agents')actions.append(button('Rotate key',async()=>{if(await UI.confirm('Rotate agent key?','The previous key and related leases will be revoked.'))await action('/api/agents/rotate',{id:item.id});}));
@@ -411,7 +424,7 @@ async function refreshIdentities(){
    td.append(button('Revoke',()=>action('/api/users/grant',{identity_id:g.identity_id,subject_type:g.subject_type,subject_id:g.subject_id,enabled:false})));
   });
   if(adminView==='keys'&&selectedKeyOwner)await refreshKeys(selectedKeyOwner);
- }catch(e){notify('Identity administration: '+e.message);}
+ }catch(e){notify('Identity administration: '+e.message,true);}
 }
 async function refreshKeys(userId){
  selectedKeyOwner=userId;
@@ -445,7 +458,7 @@ $('apiKeyForm').addEventListener('submit',async e=>{
  try{
   const created=await api('/api/keys/create',data);closeEditor();
   await UI.secret(created.token,'API key created');notify('API key created.');
-  await refreshKeys(data.user_id);
+  await refresh();await refreshKeys(data.user_id);
  }catch(e){notify(e.message,true);}finally{editorBusy=false;submit.disabled=false;}
 });
 $('signout').addEventListener('click',()=>void GatewayAuth.logout());
