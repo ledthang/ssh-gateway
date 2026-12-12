@@ -31,3 +31,11 @@ test('independent SFTP revalidates permission after async SSH handshake',async()
  active=false;release({conn:{end(){closed++;},sftp(){open++;}},t:{host_id:1}});
  await assert.rejects(pending,/revoked/);assert.equal(open,0);assert.ok(closed>0);
 });
+
+test('SFTP directory EOF status ends listing normally',async()=>{
+ const actor={id:1,source:'key'};let reads=0;
+ const channel={opendir(_p,cb){cb(null,Buffer.from('handle'));},readdir(_h,cb){if(reads++)cb(Object.assign(Error('EOF'),{code:1}));else cb(null,[{filename:'fixture.txt',attrs:{size:1}}]);},close(_h,cb){cb();},end(){}};
+ const handler=createSftp({DIR:'/fixture',knownHosts:'/fixture',getTarget:()=>({id:1}),exec:()=>{},sessions:new Map(),authorized:()=>true,webAuth:{stillActive:()=>true,scope:()=>true,canIdentity:()=>true},required:id=>id,safeAudit:()=>{},connect:async()=>({conn:{sftp(cb){cb(null,channel);},end(){}},t:{host_id:1}})});
+ const result=await handler('/api/sftp/list',{identity_id:1,path:'/fixture'},actor);
+ assert.equal(result.entries.length,1);assert.equal(result.entries[0].name,'fixture.txt');
+});

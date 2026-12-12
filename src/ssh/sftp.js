@@ -79,7 +79,7 @@ function createSftp({DIR,knownHosts,getTarget,exec,sessions,authorized,webAuth,r
     }
     if (action === 'list') return runSftp(async sftp => {
       const handle=await call(sftp,'opendir',remotePath),values=[];let bytes=0;
-      try{while(true){const page=await call(sftp,'readdir',handle);if(page===false||!page?.length)break;
+      try{while(true){let page;try{page=await call(sftp,'readdir',handle);}catch(e){guard();if(e.code===1)break;throw e;}if(page===false||!page?.length)break;
        for(const entry of page){bytes+=Buffer.byteLength(entry.filename||'')+128;if(values.length>=MAX_ENTRIES||bytes>MAX_LIST_BYTES)throw fail('Directory listing limit exceeded',413);values.push(entry);}
       }}finally{await rawCall(sftp,'close',handle).catch(()=>{});}
       return { path: remotePath, entries: values.map(entry => ({
