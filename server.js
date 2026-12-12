@@ -419,5 +419,6 @@ const server=http.createServer(async(req,res)=>{
  }catch(e){send(res,e.status||500,{error:e.status?e.message:'Internal server error'});if(!e.status)console.error(e);}
 });
 webFeatures=require('./web-features').installWebFeatures(server,{db,DIR,ADMIN,one,many,exec,audit});
+server.webFeatures=webFeatures;
 if(require.main===module)server.listen(PORT,BIND,()=>console.log('Listening on '+BIND+':'+PORT));
 module.exports={server,db,classify,aiCandidate,adminAPI,tool,request,allowed,leased,hash};
