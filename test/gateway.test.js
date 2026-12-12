@@ -3,11 +3,11 @@ const test=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'sgm-test-'));
 process.env.DATA_DIR=dir;
-process.env.ADMIN_TOKEN='example-only-admin-token-with-32-characters';
+process.env.TEST_ADMIN_API_KEY='example-only-admin-token-with-32-characters';
 const {server,db,classify,aiCandidate,adminAPI,tool,request,allowed,leased}=require('../server');
 db.prepare('UPDATE web_users SET must_change=0 WHERE username=?').run('admin');
 const adminAccount={id:1,role:'admin',kind:'human',enabled:1,must_change:0,source:'session'};
-process.env.ADMIN_TOKEN=server.auth.api(adminAccount,'/api/keys/create',{name:'synthetic-ci-admin',scopes:['web:read','ssh:connect','sftp:read','sftp:write','hosts:manage','users:manage','agents:manage'],expires_days:1}).token;
+process.env.TEST_ADMIN_API_KEY=server.auth.api(adminAccount,'/api/keys/create',{name:'synthetic-ci-admin',scopes:['web:read','ssh:connect','sftp:read','sftp:write','hosts:manage','users:manage','agents:manage'],expires_days:1}).token;
 
 test.after(async()=>{await server.shutdown();db.close();fs.rmSync(dir,{recursive:true,force:true});});
 test('safe commands require deterministic exact match',()=>{
@@ -62,7 +62,7 @@ test('HTTP management requires separate admin token; MCP exposes only agent-spec
  try{
   const base='http://127.0.0.1:'+server.address().port;
   const unauthorized=await fetch(base+'/api/state');assert.equal(unauthorized.status,401);
-  const result=await fetch(base+'/api/state',{headers:{Authorization:'Bearer '+process.env.ADMIN_TOKEN}});
+  const result=await fetch(base+'/api/state',{headers:{Authorization:'Bearer '+process.env.TEST_ADMIN_API_KEY}});
   assert.equal(result.status,200);
   assert.ok(Array.isArray((await result.json()).hosts));
   const bad=await fetch(base+'/mcp',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/list'})});
