@@ -53,3 +53,25 @@ jobs:
           echo "TEST_SSH_PORT=2222" >> "$GITHUB_ENV"
       - name: Run end-to-end SSH/MCP test
         run: node --test test/ssh.integration.test.js
+
+  docker-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build container
+        run: docker build -t ssh-gateway:ci .
+      - name: Verify container boots and serves health endpoint
+        shell: bash
+        run: |
+          docker run -d --rm --name ssh-gateway-ci \
+            -e ADMIN_TOKEN=synthetic-ci-only-admin-token-value-123456789 \
+            -p 127.0.0.1:3012:3000 ssh-gateway:ci
+          trap 'docker stop ssh-gateway-ci >/dev/null 2>&1 || true' EXIT
+          for i in $(seq 1 25); do
+            if curl -fsS http://127.0.0.1:3012/healthz | grep -q '"ok":true'; then
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs ssh-gateway-ci
+          exit 1
