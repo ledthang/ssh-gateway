@@ -12,7 +12,7 @@ A self-hosted SSH access gateway with **multi-host**, **multiple SSH identities 
 - A built-in Web UI to enable/disable hosts, users and agents, manage leases and review commands; approve one command or the same exact command for a short TTL.
 - Deterministic allow-list for a few strictly bounded read-only commands. All root commands, mutations and unrecognized commands require human approval.
 - SSH via system OpenSSH client with host key verification and independently configured key file per identity.
-- Bounded prototype execution queue (4 concurrent SSH processes, up to 50 outstanding requests per agent), output truncation, 30-second command timeout, expiration of pending approvals and SQLite audit trail.
+- Bounded prototype execution queue (4 concurrent SSH processes, up to 50 outstanding requests per agent, 60 requests per rolling minute), output truncation, 30-second command timeout, expiration of pending approvals and SQLite audit trail.
 - Unit tests, security guardrail checks, and a GitHub Actions OpenSSH integration test using an ephemeral test account.
 
 ## Quick start (development only)
