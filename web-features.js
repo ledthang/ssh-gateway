@@ -92,6 +92,8 @@ function installWebFeatures(server, deps) {
     'JOIN hosts h ON h.id=i.host_id WHERE i.id=? AND i.enabled=1 AND h.enabled=1', id);
   const sessions = new Map();
   const tickets = new Map();
+  let shuttingDown=false;
+  const safeAudit=(...args)=>{if(!shuttingDown)audit(...args);};
   const wss = new WebSocketServer({
     noServer: true, maxPayload: 32768, perMessageDeflate: false,
     handleProtocols: protocols => protocols.has('ssh-gateway') ? 'ssh-gateway' : false
@@ -107,7 +109,7 @@ function installWebFeatures(server, deps) {
       try { session.ws.close(4003, 'Access revoked'); } catch {}
       try { session.conn?.end(); } catch {}
       sessions.delete(sessionId);
-      audit('admin', 'terminal.revoke', sessionId);
+      safeAudit('admin', 'terminal.revoke', sessionId);
     }
   }
 
@@ -134,7 +136,7 @@ function installWebFeatures(server, deps) {
         ws.on('close', () => {
           sessions.delete(sessionId);
           try { session.conn?.end(); } catch {}
-          audit('admin', 'terminal.close', sessionId);
+          safeAudit('admin', 'terminal.close', sessionId);
         });
         ws.on('error', () => {
           try { session.conn?.end(); } catch {}
@@ -149,7 +151,7 @@ function installWebFeatures(server, deps) {
             if (error) { emit({ type: 'error', message: error.message }); return ws.close(1011); }
             session.channel = stream;
             exec('UPDATE hosts SET last_connected=? WHERE id=?', Date.now(), t.host_id);
-            audit('admin', 'terminal.open', sessionId);
+            safeAudit('admin', 'terminal.open', sessionId);
             emit({ type: 'ready' });
             stream.on('data', data => emit({ type: 'data', data: data.toString('utf8') }));
             stream.stderr.on('data', data => emit({ type: 'data', data: data.toString('utf8') }));
@@ -228,7 +230,7 @@ function installWebFeatures(server, deps) {
         cols: Math.max(10, Math.min(500, requestNumber(body.cols || 100))),
         rows: Math.max(5, Math.min(250, requestNumber(body.rows || 30)))
       });
-      audit('admin', 'terminal.ticket', identity);
+      safeAudit('admin', 'terminal.ticket', identity);
       return { ticket: token, expires_in: 30 };
     }
     if (pathname === '/api/hosts/organize') {
@@ -239,7 +241,7 @@ function installWebFeatures(server, deps) {
         throw Object.assign(new Error('Invalid folder name'), { status: 400 });
       const favorite = body.favorite === true ? 1 : 0;
       exec('UPDATE hosts SET folder=?,favorite=? WHERE id=?', folder, favorite, id);
-      audit('admin', 'host.organize', id);
+      safeAudit('admin', 'host.organize', id);
       return { ok: true };
     }
     if (!pathname.startsWith('/api/sftp/')) return false;
@@ -254,7 +256,7 @@ function installWebFeatures(server, deps) {
       const bytes = Buffer.from(body.data, 'base64');
       if (bytes.length > MAX_FILE) throw Object.assign(new Error('File size limit exceeded'), { status: 413 });
       await sftpCall(identity, sftp => call(sftp, 'writeFile', remotePath, bytes));
-      audit('admin', 'sftp.upload', identity);
+      safeAudit('admin', 'sftp.upload', identity);
       return { ok: true, bytes: bytes.length };
     }
     if (action === 'download') {
@@ -264,7 +266,7 @@ function installWebFeatures(server, deps) {
         const data = await call(sftp, 'readFile', remotePath);
         return { filename: path.posix.basename(remotePath), data: data.toString('base64'), bytes: data.length };
       });
-      audit('admin', 'sftp.download', identity);
+      safeAudit('admin', 'sftp.download', identity);
       return result;
     }
     if (action === 'list') return sftpCall(identity, async sftp => {
@@ -291,9 +293,22 @@ function installWebFeatures(server, deps) {
       const isDir = body.is_dir === true;
       await sftpCall(identity, sftp => call(sftp, isDir ? 'rmdir' : 'unlink', remotePath));
     }
-    audit('admin', 'sftp.' + action, identity);
+    safeAudit('admin', 'sftp.' + action, identity);
     return { ok: true };
   }
-  return { handle, revokeSessions, sessions, getTarget };
+  async function shutdown() {
+    shuttingDown=true;
+    tickets.clear();
+    for(const session of sessions.values()){
+      try{session.ws.terminate();}catch{}
+      try{session.conn?.end();}catch{}
+    }
+    sessions.clear();
+    await new Promise(resolve=>{
+      const timeout=setTimeout(resolve,1000);
+      wss.close(()=>{clearTimeout(timeout);resolve();});
+    });
+  }
+  return { handle, revokeSessions, sessions, getTarget, shutdown };
 }
 module.exports = { installWebFeatures, validateRemotePath, parseKnownHostKeys };
