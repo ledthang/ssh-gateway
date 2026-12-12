@@ -71,6 +71,10 @@ jobs:
           trap 'docker stop ssh-gateway-ci >/dev/null 2>&1 || true' EXIT
           for i in $(seq 1 25); do
             if curl -fsS http://127.0.0.1:3012/healthz | grep -q '"ok":true'; then
+              curl -fsS http://127.0.0.1:3012/ | grep -q 'Interactive SSH terminal'
+              curl -fsS -o /dev/null http://127.0.0.1:3012/vendor/xterm.js
+              curl -fsS -o /dev/null http://127.0.0.1:3012/vendor/fit.js
+              curl -fsS -o /dev/null http://127.0.0.1:3012/vendor/xterm.css
               exit 0
             fi
             sleep 1
