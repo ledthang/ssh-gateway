@@ -18,7 +18,7 @@ function verifyPassword(p,encoded){
  const actual=crypto.scryptSync(p,salt,64,{N:16384,r:8,p:1});
  return crypto.timingSafeEqual(actual,expected)&&!!encoded&&parts.length===3;
 }
-function install(db,log=console.log,revokeRunning=()=>{},onAccessRemoved=()=>{}){
+function install(db,log=console.log,revokeRunning=()=>{},onAccessRemoved=()=>{},dir=process.env.DATA_DIR||'./data'){
  const get=(s,...v)=>db.prepare(s).get(...v),all=(s,...v)=>db.prepare(s).all(...v),run=(s,...v)=>db.prepare(s).run(...v);
  db.exec([
   "CREATE TABLE IF NOT EXISTS web_users(id INTEGER PRIMARY KEY,username TEXT NOT NULL UNIQUE,password TEXT,kind TEXT NOT NULL CHECK(kind IN ('human','service')),role TEXT NOT NULL CHECK(role IN ('admin','operator')),enabled INTEGER NOT NULL DEFAULT 1,must_change INTEGER NOT NULL DEFAULT 0)",
@@ -43,14 +43,16 @@ function install(db,log=console.log,revokeRunning=()=>{},onAccessRemoved=()=>{})
   log('Change this password immediately after login.');
   log('==============================================');
  }
+ const mfa=require('./mfa').install(db,dir,id=>revokeOwnerKeys(id)),requiredMfa=process.env.REQUIRE_ADMIN_MFA==='true';
+ const mfaRequired=id=>requiredMfa&&!!get("SELECT 1 FROM web_users WHERE id=? AND kind='human' AND role='admin'",id)&&!mfa.enabled(id);
  const requireId=id=>{if(!Number.isSafeInteger(id)||id<1)fail('Invalid ID');return id};
  const str=(v,name,max=64)=>{if(typeof v!=='string'||!v.trim()||v.length>max)fail('Invalid '+name);return v.trim()};
- const user=id=>get('SELECT id,username,kind,role,enabled,must_change FROM web_users WHERE id=?',id);
+ const user=id=>{const row=get('SELECT id,username,kind,role,enabled,must_change FROM web_users WHERE id=?',id);return row?{...row,mfa_enabled:mfa.enabled(id),mfa_required:mfaRequired(id)}:null;};
  const auth=req=>{
   const bearer=req.headers.authorization?.match(/^Bearer (sgk_[A-Za-z0-9_-]{20,})$/)?.[1];
   if(bearer){
    const row=get('SELECT k.id key_id,k.scopes,u.* FROM web_keys k JOIN web_users u ON u.id=k.user_id WHERE k.hash=? AND k.revoked=0 AND k.expires>? AND u.enabled=1',digest(bearer),N());
-   if(!row)return null;
+   if(!row||mfaRequired(row.id))return null;
    run('UPDATE web_keys SET last_used=? WHERE id=?',N(),row.key_id);
    return {...row,source:'key',scopes:JSON.parse(row.scopes)};
   }
@@ -62,6 +64,7 @@ function install(db,log=console.log,revokeRunning=()=>{},onAccessRemoved=()=>{})
  const scope=(actor,permission)=>{
   if(!actor?.enabled)return false;
   if(actor.must_change)return permission==='password:change';
+  if(mfaRequired(actor.id))return false;
   if(actor.source==='key'){
    const eligible=actor.role==='admin'?SCOPES:actor.role==='operator'?
     ['web:read','ssh:connect','sftp:read','sftp:write','mcp:call']:['web:read'];
@@ -78,14 +81,17 @@ function install(db,log=console.log,revokeRunning=()=>{},onAccessRemoved=()=>{})
  const sameOrigin=req=>{if(!req.headers.origin)return true;try{return new URL(req.headers.origin).host===req.headers.host}catch{return false}};
  const secure=process.env.WEB_SECURE_COOKIE==='true';
  const cookie=(res,v,clear)=>res.setHeader('Set-Cookie','sg_session='+v+'; HttpOnly; SameSite=Strict; Path=/; '+(secure?'Secure; ':'')+(clear?'Max-Age=0; ':''));
+ let windowStart=0,windowCount=0;
+ const rateLimit=()=>{if(N()-windowStart>=60000){windowStart=N();windowCount=0;}if(++windowCount>120)fail('Too many authentication attempts',429);};
  const login=(req,res,b)=>{
+  rateLimit();
   const name=str(b.username,'username').toLowerCase();
   const attempts=get('SELECT * FROM web_attempts WHERE username=?',name);
   if(attempts?.count>=8&&attempts.since>N()-900000)fail('Too many login attempts',429);
   const row=get("SELECT * FROM web_users WHERE username=? AND kind='human' AND enabled=1",name);
-  if(!verifyPassword(b.password,row?.password)){
-   run('INSERT INTO web_attempts(username,count,since) VALUES(?,1,?) ON CONFLICT(username) DO UPDATE SET count=CASE WHEN since<? THEN 1 ELSE count+1 END,since=excluded.since',name,N(),N()-900000);
-   fail('Invalid username or password',401);
+  if(!verifyPassword(b.password,row?.password)||!row||!mfa.verify(row.id,b.otp)){
+   if(row)run('INSERT INTO web_attempts(username,count,since) VALUES(?,1,?) ON CONFLICT(username) DO UPDATE SET count=CASE WHEN since<? THEN 1 ELSE count+1 END,since=excluded.since',name,N(),N()-900000);
+   fail('Invalid username, password or authenticator code',401);
   }
   run('DELETE FROM web_attempts WHERE username=?',name);
   const id=random(),c=csrfFor(id);
@@ -102,18 +108,36 @@ function install(db,log=console.log,revokeRunning=()=>{},onAccessRemoved=()=>{})
   return {user:user(a.id),csrf};
  };
  const mustAdmin=a=>{if(!scope(a,'users:manage'))fail('Admin permission required',403)};
+ const humanAdmin=a=>{if(a.source!=='session'||a.kind!=='human'||a.role!=='admin'||!scope(a,'users:manage'))fail('Human administrator session required',403);};
  const changePassword=(a,b)=>{
   if(a.source!=='session'||a.kind!=='human')fail('Human session required',403);
   if(!verifyPassword(b.current_password,get('SELECT password FROM web_users WHERE id=?',a.id).password))fail('Current password incorrect',403);
   run('UPDATE web_users SET password=?,must_change=0 WHERE id=?',hashPassword(b.new_password),a.id);
   run('DELETE FROM web_sessions WHERE user_id=? AND hash<>?',a.id,a.sessionHash);return{ok:true};
  };
- const api=(a,route,b)=>{
+ function revokeOwnerKeys(id){
+  run('UPDATE web_keys SET revoked=1 WHERE user_id=?',id);
+  for(const {agent_id} of all('SELECT agent_id FROM web_keys WHERE user_id=? AND agent_id IS NOT NULL',id)){
+   run('UPDATE agents SET enabled=0 WHERE id=?',agent_id);
+   run('UPDATE leases SET revoked=1 WHERE agent_id=?',agent_id);
+   run('DELETE FROM command_grants WHERE agent_id=?',agent_id);
+   run("UPDATE jobs SET result_revoked=1,status=CASE WHEN status IN ('queued','pending') THEN 'denied' ELSE status END WHERE agent_id=?",agent_id);
+   revokeRunning(agent_id);
+  }
+ }
+ const mutate=(a,route,b)=>{
   if(route==='/api/auth/password')return changePassword(a,b);
+  if(route==='/api/auth/mfa/start'||route==='/api/auth/mfa/confirm'){
+   if(a.source!=='session'||a.kind!=='human'||a.must_change||!stillActive(a))fail('Current human session required',403);
+   rateLimit();
+   if(route.endsWith('/start')){if(!verifyPassword(b.password,get('SELECT password FROM web_users WHERE id=?',a.id)?.password))fail('Current password incorrect',403);return mfa.start(a);}
+   return mfa.confirm(a,b.otp);
+  }
   if(route==='/api/users'){
    mustAdmin(a);
    const name=str(b.username,'username').toLowerCase(),kind=b.kind==='service'?'service':'human',role=b.role||'operator';
    if(!/^[a-z][a-z0-9_.-]{2,63}$/.test(name)||!['admin','operator'].includes(role)||kind==='service'&&role==='admin')fail('Invalid user');
+   if(role==='admin')humanAdmin(a);
    const p=kind==='human'?random().slice(0,32):null;
    const result=run('INSERT INTO web_users(username,password,kind,role,must_change) VALUES(?,?,?,?,?)',name,p?hashPassword(p):null,kind,role,p?1:0);
    return {user:user(Number(result.lastInsertRowid)),password:p};
@@ -122,6 +146,7 @@ function install(db,log=console.log,revokeRunning=()=>{},onAccessRemoved=()=>{})
    mustAdmin(a);const id=requireId(b.id),u=user(id);if(!u)fail('User not found',404);
    const role=b.role??u.role,enabled=b.enabled===undefined?u.enabled:b.enabled?1:0;
    if(!['admin','operator'].includes(role)||u.kind==='service'&&role==='admin')fail('Invalid role');
+   if(role==='admin'||u.role==='admin')humanAdmin(a);
    if(id===a.id&&(!enabled||role!=='admin'))fail('Cannot disable yourself',403);
    if(u.role==='admin'&&(!enabled||role!=='admin')&&get("SELECT COUNT(*) n FROM web_users WHERE role='admin' AND enabled=1").n<=1)fail('Last administrator',403);
    run('UPDATE web_users SET role=?,enabled=? WHERE id=?',role,enabled,id);
@@ -149,6 +174,7 @@ function install(db,log=console.log,revokeRunning=()=>{},onAccessRemoved=()=>{})
   }
   if(route==='/api/users/reset'){
    mustAdmin(a);const id=requireId(b.id),u=user(id);if(!u||u.kind!=='human')fail('Human user not found',404);
+   if(u.role==='admin')humanAdmin(a);
    const password=random().slice(0,32);
    run('UPDATE web_users SET password=?,must_change=1 WHERE id=?',hashPassword(password),id);
    run('DELETE FROM web_sessions WHERE user_id=?',id);
@@ -182,11 +208,13 @@ function install(db,log=console.log,revokeRunning=()=>{},onAccessRemoved=()=>{})
    return {ok:true};
   }
   if(route==='/api/keys/create'){
+   if(mfaRequired(a.id))fail('Administrator authenticator enrollment required',403);
    if(a.source==='key'&&!scope(a,'users:manage'))fail('User session or explicit management key required',403);
    if(a.must_change)fail('Change bootstrap password first',403);
    const uid=b.user_id===undefined?a.id:requireId(b.user_id);
    if(uid!==a.id)mustAdmin(a);
    const owner=user(uid);if(!owner?.enabled)fail('User disabled',403);
+   if(owner.role==='admin')humanAdmin(a);
    const scopes=b.scopes;
    if(!Array.isArray(scopes)||!scopes.length||new Set(scopes).size!==scopes.length||scopes.some(x=>!SCOPES.includes(x)))fail('Invalid scopes');
    const eligible=owner.role==='admin'?SCOPES:owner.role==='operator'?['web:read','ssh:connect','sftp:read','sftp:write','mcp:call']:['web:read'];
@@ -204,6 +232,7 @@ function install(db,log=console.log,revokeRunning=()=>{},onAccessRemoved=()=>{})
    return {id:keyId,token,expires,agent_id:agentId};
   }
   if(route==='/api/keys/revoke'){
+   if(a.must_change||mfaRequired(a.id))fail('Complete account setup first',403);
    if(a.source==='key'&&!scope(a,'users:manage'))fail('User session or explicit management key required',403);
    const id=requireId(b.id),k=get('SELECT user_id FROM web_keys WHERE id=?',id);if(!k)fail('Not found',404);
    if(k.user_id!==a.id)mustAdmin(a);
@@ -220,13 +249,18 @@ function install(db,log=console.log,revokeRunning=()=>{},onAccessRemoved=()=>{})
   }
   fail('Unknown identity API endpoint',404);
  };
+ const api=(a,route,b)=>{
+  if(route.startsWith('/api/auth/mfa/'))return mutate(a,route,b);
+  db.exec('BEGIN IMMEDIATE');try{const result=mutate(a,route,b);db.exec('COMMIT');return result;}catch(e){db.exec('ROLLBACK');throw e;}
+ };
  const read=(a,route)=>{
   if(route==='/api/auth/me')return {user:user(a.id),source:a.source,scopes:a.scopes||null};
   if(route==='/api/users'){mustAdmin(a);return all('SELECT id,username,kind,role,enabled,must_change FROM web_users ORDER BY id');}
-  if(route==='/api/groups')return all('SELECT * FROM web_groups ORDER BY name');
+  if(route==='/api/groups'){mustAdmin(a);return all('SELECT * FROM web_groups ORDER BY name');}
   if(route==='/api/groups/members'){mustAdmin(a);return all('SELECT * FROM web_members');}
   if(route==='/api/users/grants'){mustAdmin(a);return all('SELECT * FROM web_permissions');}
   if(route==='/api/keys'||route.startsWith('/api/keys?')){
+   if(!scope(a,'web:read'))fail('Permission denied',403);
    const id=Number(new URL('http://localhost'+route).searchParams.get('user_id'))||a.id;
    if(id!==a.id)mustAdmin(a);
    return all('SELECT id,user_id,name,scopes,expires,revoked,last_used,agent_id FROM web_keys WHERE user_id=?',id).map(k=>({...k,scopes:JSON.parse(k.scopes)}));
@@ -234,11 +268,12 @@ function install(db,log=console.log,revokeRunning=()=>{},onAccessRemoved=()=>{})
   fail('Unknown identity API endpoint',404);
  };
  const stillActive=actor=>{
-  const u=user(actor?.id);if(!u?.enabled)return false;
-  if(actor.source==='session')return !!get('SELECT hash FROM web_sessions WHERE hash=? AND expires>?',actor.sessionHash,N());
-  if(actor.source==='key')return !!get('SELECT id FROM web_keys WHERE id=? AND revoked=0 AND expires>?',actor.key_id,N());
+  if(!actor)return false;
+  const u=user(actor.id);if(!u?.enabled||u.role!==actor.role||u.kind!==actor.kind||u.must_change!==actor.must_change)return false;
+  if(actor.source==='session')return !!get('SELECT hash FROM web_sessions WHERE hash=? AND user_id=? AND expires>?',actor.sessionHash,actor.id,N());
+  if(actor.source==='key')return !mfaRequired(actor.id)&&!!get('SELECT id FROM web_keys WHERE id=? AND user_id=? AND revoked=0 AND expires>?',actor.key_id,actor.id,N());
   return false;
  };
- return {authenticate:auth,scope,canIdentity,hasIdentityPermission,csrf,sameOrigin,login,logout,api,read,user,stillActive,rotateCsrf};
+ return {authenticate:auth,scope,canIdentity,hasIdentityPermission,csrf,sameOrigin,login,logout,api,read,user,stillActive,rotateCsrf,mfaRequired};
 }
 module.exports={install,hashPassword,verifyPassword};

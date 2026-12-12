@@ -2,7 +2,7 @@
 const path=require('node:path');
 const {spawn}=require('node:child_process');
 const approval=require('../approval/policy');
-const {commandArgs}=require('../ssh/connection');
+const {prepareCommand}=require('../ssh/connection');
 function createExecution({one,many,exec,audit,transaction,uuid,hash,err,str,num,DIR,webAuth,reviewer,accessRequests,getDiscord,target,activeAgent,allowed,humanAdmin,standingReviewer,validJob,activeLease,leaseValid}){
 const running=new Map(),tasks=new Set();
 let stopping=false;
@@ -171,11 +171,12 @@ async function executeJob(id){
  if(review){const config=reviewer.settings();if(!config.enabled||review.settings_revision!==config.revision||review.policy_revision!==approval.revision||review.binding!==reviewBinding(j,t)||manualApproval(j.agent_id,j.identity_id)||!aiCandidate(j.command,t.username)){
   transaction(()=>{exec("UPDATE jobs SET status='pending' WHERE id=?",id);exec("UPDATE command_reviews SET auto_approved=0,reason='policy_changed' WHERE job_id=?",id);audit('ai-reviewer','approval.stale',id);});return;
  }}
- let args;try{args=commandArgs(DIR,t,j.command);}catch{/* Missing or invalid credentials fail closed. */}
- if(!args){
+ let prepared;try{prepared=prepareCommand(DIR,t,j.command);}catch{/* Missing or invalid credentials fail closed. */}
+ if(!prepared){
   exec("UPDATE jobs SET status='failed',stderr='SSH configuration invalid or missing' WHERE id=?",id);return;
  }
- const child=spawn('/usr/bin/ssh',args,{env:{PATH:'/usr/bin:/bin',HOME:path.resolve(DIR)},stdio:['ignore','pipe','pipe'],detached:true});
+ let child;try{child=spawn('/usr/bin/ssh',prepared.args,{env:{PATH:'/usr/bin:/bin',HOME:path.resolve(DIR)},stdio:['ignore','pipe','pipe'],detached:true});}catch{prepared.cleanup();exec("UPDATE jobs SET status='failed',stderr='SSH process could not start' WHERE id=?",id);return;}
+ child.once('close',prepared.cleanup);child.once('error',prepared.cleanup);
  running.set(id,{child,a:j.agent_id,i:j.identity_id,leaseId:j.lease_id,command:j.command,job:j,reason:null});
  exec("UPDATE jobs SET status='running' WHERE id=?",id);
  let out='',errors='';

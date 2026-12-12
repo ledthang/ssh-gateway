@@ -7,6 +7,7 @@ services:
     environment:
       DATA_DIR: /data
       WEB_SECURE_COOKIE: "${WEB_SECURE_COOKIE:-false}"
+      REQUIRE_ADMIN_MFA: "${REQUIRE_ADMIN_MFA:-true}"
     volumes:
       - gateway-data:/data
     ports:

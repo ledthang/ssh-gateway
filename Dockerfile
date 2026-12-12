@@ -11,7 +11,7 @@ COPY public/ ./public/
 COPY bin/reset-admin.js ./bin/reset-admin.js
 RUN mkdir /data && chown gateway:gateway /data
 USER gateway
-ENV DATA_DIR=/data BIND=0.0.0.0 PORT=3000 MCP_BIND=0.0.0.0 MCP_PORT=3001
+ENV DATA_DIR=/data BIND=0.0.0.0 PORT=3000 MCP_BIND=0.0.0.0 MCP_PORT=3001 REQUIRE_ADMIN_MFA=true
 EXPOSE 3000 3001
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s CMD node -e 'Promise.all([process.env.PORT||3000,process.env.MCP_PORT||3001].map(p=>fetch("http://127.0.0.1:"+p+"/healthz").then(r=>{if(!r.ok)throw Error("unhealthy");}))).catch(()=>process.exit(1))'
 CMD ["node","server.js"]

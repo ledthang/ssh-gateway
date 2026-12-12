@@ -60,6 +60,7 @@ function installWebFeatures(server, deps) {
     for(const [id,t] of tickets)if(userId===null||t.actor.id===userId)tickets.delete(id);
   }
   function revokeSessions(identityId = null) {
+    for(const [id,t] of tickets)if(identityId===null||t.identity===identityId)tickets.delete(id);
     for (const [sessionId, session] of sessions) {
       if (identityId !== null && session.identity !== identityId) continue;
       try { session.ws.close(4003, 'Access revoked'); } catch {}
@@ -88,7 +89,9 @@ function installWebFeatures(server, deps) {
         const session = { ws, conn: null, identity: entry.identity, actor: entry.actor, lastActive: Date.now() };
         sessions.set(sessionId, session);
         const emit = msg => {
-          if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
+          if(ws.readyState!==WebSocket.OPEN)return;
+          if(ws.bufferedAmount>1024*1024){ws.terminate();try{session.conn?.end();}catch{}return;}
+          ws.send(JSON.stringify(msg));
         };
         ws.on('close', () => {
           sessions.delete(sessionId);

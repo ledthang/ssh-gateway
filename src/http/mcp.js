@@ -1,7 +1,7 @@
 'use strict';
 const http=require('node:http');
 const accessRequestModule=require('../access/requests');
-const {readWithLimit,send}=require('./response');
+const {readWithLimit,send,listenerOptions,gate,configureListener}=require('./response');
 function createMcp({one,many,err,str,num,hash,webAuth,activeAgent,allowed,activeLease,manualApproval,accessRequests,request,cancelJob,buildVersion}){
 const defs=[
  ['list_hosts','List identities granted to this agent',{type:'object',properties:{}}],
@@ -40,10 +40,12 @@ function tool(a,name,args){
 }
 
 // Independent listener: never dispatch Web assets, API, cookies or PTY upgrades here.
-const mcpServer=http.createServer(async(req,res)=>{
+const admit=gate();
+const mcpServer=configureListener(http.createServer(listenerOptions,async(req,res)=>{
  try{
   const pathname=new URL(req.url,'http://localhost').pathname;
   if(pathname==='/healthz'&&req.method==='GET')return send(res,200,{ok:true});
+  if(!admit(req,res))return;
   if(pathname!=='/mcp')return send(res,404,{error:'Not found'});
   if(req.method!=='POST')return send(res,405,{error:'POST required'});
   if(!webAuth.sameOrigin(req))return send(res,403,{error:'Cross-origin request rejected'});
@@ -62,13 +64,13 @@ const mcpServer=http.createServer(async(req,res)=>{
    else if(data.method==='tools/list')result={tools:defs};
    else if(data.method==='ping')result={};
    else try{result={content:[{type:'text',text:JSON.stringify(tool(agent,data.params?.name,data.params?.arguments||{}))}]};}
-   catch(e){result={content:[{type:'text',text:JSON.stringify({error:e.message})}],isError:true};}
+   catch(e){result={content:[{type:'text',text:JSON.stringify({error:e.status?e.message:'Tool execution failed'})}],isError:true};}
    return send(res,200,{jsonrpc:'2.0',id:data.id,result});
  }catch(e){
   if(!res.headersSent)send(res,e.status||500,{error:e.status?e.message:'Internal server error'});
-  if(!e.status)console.error('MCP request failed:',e);
+  if(!e.status)console.error('MCP request failed:',e.code||e.name||'Error');
  }
-});
+}));
 mcpServer.on('upgrade',(_req,socket)=>socket.destroy());
 
  return {mcpServer,tool};

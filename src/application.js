@@ -14,7 +14,7 @@ const managedSSH=require('./ssh/managed');
 function createApplication(config=loadConfig()){
  const {DIR}=config,storage=openStorage(DIR),{db,one,many,exec,audit,hash}=storage;
  let execution,webFeatures,discord,consoleService;
- const webAuth=require('./auth/identity').install(db,console.log,id=>{execution.clearStanding(id,null);execution.revoke(id,null);},(uid,id)=>execution.revokeLostAccountAccess(uid,id));
+ const webAuth=require('./auth/identity').install(db,console.log,id=>{execution.clearStanding(id,null);execution.revoke(id,null);},(uid,id)=>execution.revokeLostAccountAccess(uid,id),DIR);
  const reviewer=require('./approval/provider').install(db,process.env,undefined,DIR);
  migrateAccountAccess(storage);
  const authorization=createAuthorization({...storage,...validation,webAuth});

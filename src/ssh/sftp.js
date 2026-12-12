@@ -2,61 +2,59 @@
 const path=require('node:path');
 const {WebSocket}=require('ws');
 const {promiseSSH}=require('./connection');
-const MAX_FILE=8*1024*1024;
+const MAX_FILE=8*1024*1024,MAX_ENTRIES=10000,MAX_LIST_BYTES=4*1024*1024;
+const fail=(message,status)=>Object.assign(Error(message),{status});
 function validateRemotePath(value) {
   if (typeof value !== 'string' || !value || value.length > 2048 ||
       /[\0\r\n]/.test(value)) throw Object.assign(new Error('Invalid remote path'), { status: 400 });
   return value;
 }
 
-function createSftp({DIR,knownHosts,getTarget,exec,sessions,authorized,webAuth,required,safeAudit}){
-  const sftpCall = async (identity, fn) => {
-    const { conn, t } = await promiseSSH(identity, getTarget, knownHosts, DIR);
-    try {
-      const sftp = await new Promise((resolve, reject) =>
-        conn.sftp((e, session) => e ? reject(e) : resolve(session)));
-      const value = await fn(sftp);
-      exec('UPDATE hosts SET last_connected=? WHERE id=?', Date.now(), t.host_id);
-      return value;
-    } finally { conn.end(); }
-  };
-  const call = (sftp, method, ...args) => new Promise((resolve, reject) =>
-    sftp[method](...args, (error, ...values) =>
-      error ? reject(error) : resolve(values.length < 2 ? values[0] : values)));
-
+function createSftp({DIR,knownHosts,getTarget,exec,sessions,authorized,webAuth,required,safeAudit,connect=promiseSSH}){
+ const independent=new Set();
+ const rawCall=(sftp,method,...args)=>new Promise((resolve,reject)=>sftp[method](...args,(error,...values)=>error?reject(error):resolve(values.length<2?values[0]:values)));
  return async function handleSftp(pathname,body,actor){
-    if (!pathname.startsWith('/api/sftp/')) return false;
-    const identity = required(body.identity_id,actor), remotePath = validateRemotePath(body.path);
-    // Browser file operations use a channel on the exact live terminal transport.
-    // Explicitly scoped API-key clients retain their independent SFTP contract.
+    if(!pathname.startsWith('/api/sftp/'))return false;
+    const action=pathname.slice('/api/sftp/'.length);
+    if(!['list','stat','download','upload','mkdir','rename','remove'].includes(action))throw fail('Unknown SFTP operation',404);
+    const permission=['list','stat','download'].includes(action)?'sftp:read':'sftp:write';
+    const identity=required(body.identity_id,actor),remotePath=validateRemotePath(body.path);
     let session=null;
-    const live=()=>session&&sessions.get(body.session_id)===session&&session.actor.source==='session'&&
-        session.actor.sessionHash===actor.sessionHash&&session.identity===identity&&session.channel&&
-        session.ws.readyState===WebSocket.OPEN&&authorized(session)&&webAuth.stillActive(actor)&&getTarget(identity);
+    const principalLive=()=>webAuth.stillActive(actor)&&webAuth.scope(actor,permission)&&webAuth.canIdentity(actor,identity)&&!!getTarget(identity);
+    const live=()=>principalLive()&&(!session||sessions.get(body.session_id)===session&&session.actor.source==='session'&&session.actor.sessionHash===actor.sessionHash&&session.identity===identity&&session.channel&&session.ws.readyState===WebSocket.OPEN&&authorized(session));
     if(actor.source==='session'){
       session=sessions.get(body.session_id);
-      if(!live())throw Object.assign(new Error('Connected terminal session required'),{status:403});
-    }
+      if(!session||!live())throw fail('Connected terminal session required',403);
+    }else if(actor.source!=='key')throw fail('SSH access denied',403);
+    if(!live())throw fail('SSH access revoked',403);
+    let ended=false;
+    const guard=()=>{if(ended||!live())throw fail('SSH access revoked or disconnected',403);};
+    const call=async(sftp,method,...args)=>{guard();const result=await rawCall(sftp,method,...args);guard();return result;};
     const runSftp=async fn=>{
-      if(!session)return sftpCall(identity,fn);
-      if(!live())throw Object.assign(new Error('Terminal session disconnected'),{status:403});
-      if(session.fileBusy)throw Object.assign(new Error('File operation already running'),{status:429});
-      session.fileBusy=true;
-      let channel,timer;
+      guard();
+      if(session&&session.fileBusy)throw fail('File operation already running',429);
+      if(!session&&independent.size>=4)throw fail('Too many simultaneous API file operations',429);
+      const slot={};if(session)session.fileBusy=true;else independent.add(slot);
+      let conn=session?.conn,channel,timer,monitor,host;
+      const close=()=>{try{channel?.end();}catch{}if(!session)try{conn?.end();}catch{}};
       try{
-        return await Promise.race([
-          (async()=>{channel=await new Promise((resolve,reject)=>session.conn.sftp((e,s)=>e?reject(e):resolve(s)));
-            if(!live()){channel.end();throw Object.assign(new Error('Terminal session disconnected'),{status:403});}
-            const result=await fn(channel);
-            if(!live())throw Object.assign(new Error('Terminal session disconnected'),{status:403});
-            return result;})(),
-          new Promise((_,reject)=>{timer=setTimeout(()=>{try{session.conn.end();}catch{}reject(Object.assign(new Error('File operation timed out'),{status:504}));},30000);})
-        ]);
-      }finally{clearTimeout(timer);try{channel?.end();}catch{}session.fileBusy=false;}
+       return await Promise.race([
+        (async()=>{
+         if(!session){const result=await connect(identity,getTarget,knownHosts,DIR);conn=result.conn;host=result.t;try{guard();}catch(e){conn.end();throw e;}}
+         guard();channel=await new Promise((resolve,reject)=>conn.sftp((e,s)=>e?reject(e):resolve(s)));
+         try{guard();}catch(e){channel.end();throw e;}
+         const result=await fn(channel);guard();
+         if(host)exec('UPDATE hosts SET last_connected=? WHERE id=?',Date.now(),host.host_id);
+         return result;
+        })(),
+        new Promise((_,reject)=>{
+         const abort=(message,status)=>{ended=true;try{conn?.end();}catch{}reject(fail(message,status));};
+         timer=setTimeout(()=>abort('File operation timed out',504),30000);
+         monitor=setInterval(()=>{if(!live())abort('SSH access revoked or disconnected',403);},250);
+        })
+       ]);
+      }finally{ended=true;clearTimeout(timer);clearInterval(monitor);close();if(session)session.fileBusy=false;else independent.delete(slot);}
     };
-    const action = pathname.slice('/api/sftp/'.length);
-    if (!['list','stat','download','upload','mkdir','rename','remove'].includes(action))
-      throw Object.assign(new Error('Unknown SFTP operation'), { status: 404 });
     if (action === 'upload') {
       if (typeof body.data !== 'string' || body.data.length > Math.ceil(MAX_FILE * 4 / 3) + 16 ||
           !/^[A-Za-z0-9+/]*={0,2}$/.test(body.data))
@@ -71,14 +69,31 @@ function createSftp({DIR,knownHosts,getTarget,exec,sessions,authorized,webAuth,r
       const result = await runSftp(async sftp => {
         const attrs = await call(sftp, 'stat', remotePath);
         if (attrs.size > MAX_FILE) throw Object.assign(new Error('File too large for browser transfer'), { status: 413 });
-        const data = await call(sftp, 'readFile', remotePath);
+        const handle=await call(sftp,'open',remotePath,'r'),chunks=[];let size=0;
+        // Use explicit handle reads and await CLOSE before ending the channel.
+        // ssh2 streams can still have a pending CLOSE callback at stream EOF.
+        try{
+         while(true){
+          const length=Math.min(65536,MAX_FILE+1-size),buffer=Buffer.alloc(length);
+          let result;try{result=await call(sftp,'read',handle,buffer,0,length,size);}catch(e){guard();if(e.code===1)break;throw e;}
+          const count=Array.isArray(result)?result[0]:result;
+          if(!Number.isInteger(count)||count<0||count>length)throw fail('Invalid SFTP read response',502);
+          if(count===0)break;
+          size+=count;if(size>MAX_FILE)throw fail('File size limit exceeded',413);
+          chunks.push(buffer.subarray(0,count));
+         }
+        }finally{await rawCall(sftp,'close',handle).catch(()=>{});}
+        const data=Buffer.concat(chunks,size);
         return { filename: path.posix.basename(remotePath), data: data.toString('base64'), bytes: data.length };
       });
       safeAudit('admin', 'sftp.download', identity);
       return result;
     }
     if (action === 'list') return runSftp(async sftp => {
-      const values = await call(sftp, 'readdir', remotePath);
+      const handle=await call(sftp,'opendir',remotePath),values=[];let bytes=0;
+      try{while(true){let page;try{page=await call(sftp,'readdir',handle);}catch(e){guard();if(e.code===1)break;throw e;}if(page===false||!page?.length)break;
+       for(const entry of page){bytes+=Buffer.byteLength(entry.filename||'')+128;if(values.length>=MAX_ENTRIES||bytes>MAX_LIST_BYTES)throw fail('Directory listing limit exceeded',413);values.push(entry);}
+      }}finally{await rawCall(sftp,'close',handle).catch(()=>{});}
       return { path: remotePath, entries: values.map(entry => ({
         name: entry.filename,
         size: entry.attrs?.size || 0,

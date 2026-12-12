@@ -1,7 +1,7 @@
 'use strict';
 const path=require('node:path');
 const {spawn}=require('node:child_process');
-const {commandArgs}=require('../ssh/connection');
+const {prepareCommand}=require('../ssh/connection');
 function createConsole({one,exec,audit,err,DIR}){
 const consoleRunning=new Map(),tasks=new Set();
 let stopping=false;
@@ -17,11 +17,12 @@ async function executeConsole(id){
  if(!j || j.status!=='queued')return;
  const t=consoleTarget(j.identity_id);
  if(!t){exec("UPDATE console_jobs SET status='denied',completed=? WHERE id=?",Date.now(),id);return;}
- let args;try{args=commandArgs(DIR,t,j.command);}catch{/* Missing or invalid credentials fail closed. */}
- if(!args){
+ let prepared;try{prepared=prepareCommand(DIR,t,j.command);}catch{/* Missing or invalid credentials fail closed. */}
+ if(!prepared){
   exec("UPDATE console_jobs SET status='failed',stderr=?,completed=? WHERE id=?",'Invalid SSH credentials or host key configuration',Date.now(),id);return;
  }
- const child=spawn('/usr/bin/ssh',args,{env:{PATH:'/usr/bin:/bin',HOME:path.resolve(DIR)},stdio:['ignore','pipe','pipe'],detached:true});
+ let child;try{child=spawn('/usr/bin/ssh',prepared.args,{env:{PATH:'/usr/bin:/bin',HOME:path.resolve(DIR)},stdio:['ignore','pipe','pipe'],detached:true});}catch{prepared.cleanup();exec("UPDATE console_jobs SET status='failed',stderr='SSH process could not start',completed=? WHERE id=?",Date.now(),id);return;}
+ child.once('close',prepared.cleanup);child.once('error',prepared.cleanup);
  consoleRunning.set(id,child);
  exec("UPDATE console_jobs SET status='running' WHERE id=?",id);
  let stdout='',stderr='',reason=null;

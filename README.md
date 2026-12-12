@@ -2,7 +2,7 @@
 
 Self-hosted, browser-first SSH host manager: a compact multi-host workspace with terminal tabs, connected-session SFTP, host telemetry and administration. MCP is an optional integration for automation agents.
 
-> **Release status: pre-production.** The implementation is tested, but independent security review, managed SSH key encryption and stronger administrator authentication remain open. Do not expose the service publicly or use it for privileged production access until the [release-readiness gate](docs/release-readiness.md) is satisfied.
+> **Release status: pre-production.** The implementation is tested, but independent security review, independent key protection/restore verification and administrator MFA enforcement/recovery rehearsal remain open. Do not expose the service publicly or use it for privileged production access until the [release-readiness gate](docs/release-readiness.md) is satisfied.
 
 ## Start
 

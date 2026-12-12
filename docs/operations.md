@@ -10,7 +10,7 @@ On SIGTERM/SIGINT, the process stops accepting new connections, stops dispatchin
 
 ## Backup and restore
 
-Take a consistent **offline backup of the complete data volume**, not only the SQLite file. Stop the container, verify no instance uses the volume, then archive it with a trusted host backup tool preserving ownership and permissions. Include the SQLite WAL/SHM files if present, managed keys/pins and the generated approval key. If using mounted SSH credentials or an external encryption key, back those up separately under equivalent protection. Encrypt backups and restrict restore access.
+Take a consistent **offline backup of the complete data volume**, not only the SQLite file. Stop the container, verify no instance uses the volume, then archive it with a trusted host backup tool preserving ownership and permissions. Include the SQLite WAL/SHM files if present, encrypted managed keys/pins and the generated approval key. Back up the SSH storage master key separately; for external mode preserve the exact key file across deployment/restore. Do not change the master key without a planned re-encryption migration. To move an existing local master key outside the volume, stop the service, copy the exact existing 32 bytes to protected external storage, configure SSH_STORAGE_KEY_FILE, test a restore/startup and then remove the local copy. The volume marker detects a wrong or missing key even if there are no managed SSH identities. Never use a newly generated key for an existing volume. Old plaintext backups/snapshots remain sensitive after migration; rotate remote keys if exposure is suspected. If using mounted SSH credentials or an external encryption key, back those up separately under equivalent protection. Encrypt backups and restrict restore access.
 
 Restore to an empty private volume with original owner (UID 10001 in the image) and restrictive permissions. Start the matching image in an isolated environment; verify login, host/account inventory, key pinning, credential decryption and disabled/active approval state before production traffic. Never start two instances against the same restored volume. A backup does not revoke remote keys that were authorized after the snapshot; reconcile remote authorized_keys and access assignments.
 
@@ -28,7 +28,7 @@ Back up first. A trusted host operator may run:
 docker compose -f compose.example.yml exec ssh-gateway node bin/reset-admin.js
 ```
 
-It generates a temporary administrator password, forces change and revokes that administrator's sessions and API keys, invalidating associated leases. Protect console output and sign in immediately. There is no HTTP password reset endpoint for lost administrator credentials. Stronger recovery/MFA remain release blockers.
+It generates a temporary administrator password, forces change and revokes that administrator's sessions and API keys, invalidating associated leases. Protect console output and sign in immediately. There is no HTTP password reset endpoint for lost administrator credentials. Exercise the MFA recovery procedure below before production deployment.
 
 ## SSH credential lifecycle
 
@@ -47,3 +47,7 @@ Rotation generates a new managed key, retains old active key and verified pin, a
 | Interrupted/cancelled job | Check remote state before retry; detached remote processes may survive |
 
 Do not attach real logs, credentials, keys, hostnames, addresses or runtime data to public issues.
+
+If an authenticator and all recovery codes are lost, a trusted local operator can run `node bin/reset-admin.js --reset-mfa` in the gateway container. This explicitly clears the built-in administrator's TOTP and recovery codes in addition to password/session/key reset. Without the flag, the authenticator remains enabled. Enroll again locally before restoring remote access. Keep a separate trusted operator recovery path. A normal WebUI password reset does not clear MFA.
+
+For production, apply reverse proxy request/rate limits and resource quotas as well as the gateway's limits. Authentication uses a bounded global request budget plus account failure throttling; a hostile client may still cause denial of service. Restrict reachability and use a private administrative network. Local recovery clears account login throttling and records an audit event.
