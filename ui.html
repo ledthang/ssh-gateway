@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SSH Gateway MCP</title><style>
+:root{font:15px system-ui,sans-serif;color-scheme:dark;background:#101827;color:#e2e8f0}
+body{max-width:1100px;margin:0 auto;padding:20px}header{display:flex;gap:12px;align-items:center;justify-content:space-between}
+h1{font-size:23px}h2{font-size:18px;margin-top:24px}p,small{color:#a6b2c3}
+button,input,select{background:#1e293b;color:#f8fafc;padding:8px;border:1px solid #475569;border-radius:7px}
+button{cursor:pointer}button:hover{background:#334155}button:disabled{opacity:.5}
+section{padding:14px;margin:12px 0;border:1px solid #334155;border-radius:10px}
+table{border-collapse:collapse;width:100%}td,th{padding:9px;text-align:left;border-bottom:1px solid #334155}
+td{overflow-wrap:anywhere}label{margin-right:9px}.controls{display:flex;gap:8px;flex-wrap:wrap}
+input{min-width:120px}input[type=number]{width:80px;min-width:40px}
+.notice{white-space:pre-wrap;color:#93c5fd}code{font-family:monospace}
+</style></head><body>
+<header><h1>SSH Gateway MCP</h1><div class="controls"><input id="token" type="password" autocomplete="off" placeholder="Admin token (memory only)"><button id="refresh">Refresh</button></div></header>
+<p>Administration access is distinct from agent API keys. Use a trusted, TLS-protected management endpoint. Credentials are not stored in localStorage.</p>
+<div id="notice" class="notice"></div>
+<section><h2>Register host</h2><form id="hostForm" class="controls"><input name="name" required placeholder="e.g. example-host"><input name="address" required placeholder="192.0.2.10"><input name="port" type="number" value="22" min="1" max="65535"><button>Add disabled host</button></form></section>
+<section><h2>Register SSH identity</h2><form id="identityForm" class="controls"><input name="host_id" type="number" required placeholder="Host ID"><input name="username" required placeholder="e.g. operator"><input name="key_path" required placeholder="/secrets/id_ed25519"><button>Add disabled identity</button></form></section>
+<section><h2>Register agent</h2><form id="agentForm" class="controls"><input name="name" required placeholder="Agent name"><button>Create API key</button></form><small>New API key displayed once. Copy it to your agent secret manager.</small></section>
+<section><h2>Permissions</h2><form id="grantForm" class="controls"><input name="agent_id" type="number" required placeholder="Agent ID"><input name="identity_id" type="number" required placeholder="Identity ID"><select name="enabled"><option value="true">Allow</option><option value="false">Deny</option></select><button>Set grant</button></form></section>
+<section><h2>Temporary access</h2><form id="leaseForm" class="controls"><input name="agent_id" type="number" required placeholder="Agent ID"><input name="identity_id" type="number" required placeholder="Identity ID"><select name="minutes"><option>5</option><option>15</option><option selected>30</option><option>60</option><option>240</option></select><button>Create lease</button></form></section>
+<div id="tables"></div>
+<script>
+'use strict';
+let token='';
+const $=id=>document.getElementById(id),text=(tag,value)=>{const e=document.createElement(tag);e.textContent=String(value??'');return e};
+function notify(v){$('notice').textContent=typeof v==='string'?v:JSON.stringify(v,null,2);}
+async function api(route,data){
+ token=$('token').value;
+ const response=await fetch(route,{method:data?'POST':'GET',headers:{'Authorization':'Bearer '+token,'Content-Type':'application/json'},body:data?JSON.stringify(data):undefined});
+ const value=await response.json();
+ if(!response.ok)throw Error(value.error||'Request failed');
+ return value;
+}
+async function action(route,data){try{const value=await api(route,data);notify(value);await refresh();}catch(e){notify(e.message);}}
+const schema={
+ hosts:['id','name','address','port','enabled'],
+ identities:['id','host_id','username','enabled'],
+ agents:['id','name','enabled'],
+ grants:['agent_id','identity_id','enabled'],
+ leases:['id','agent_id','identity_id','expires','revoked'],
+ jobs:['id','agent_id','identity_id','command','status'],
+ audit:['ts','actor','action','target']
+};
+const bool=v=>v===1?'Yes':'No';
+function button(label,onClick){
+ const b=text('button',label);b.type='button';b.addEventListener('click',onClick);return b;
+}
+function render(state){
+ const root=$('tables');root.replaceChildren();
+ for(const [name,cols] of Object.entries(schema)){
+  const section=document.createElement('section'),heading=text('h2',name[0].toUpperCase()+name.slice(1));section.append(heading);
+  const table=document.createElement('table'),head=document.createElement('tr');
+  for(const col of cols)head.append(text('th',col));head.append(text('th','Actions'));table.append(head);
+  for(const item of state[name]||[]){
+   const tr=document.createElement('tr');
+   for(const col of cols){
+    let value=item[col];
+    if(col==='enabled'||col==='revoked')value=bool(value);
+    if(col==='expires'||col==='ts')value=new Date(value).toLocaleString();
+    tr.append(text('td',value));
+   }
+   const actions=document.createElement('td');
+   if(['hosts','identities','agents'].includes(name)){
+    const type=name.slice(0,-1)==='identitie'?'identity':name.slice(0,-1);
+    actions.append(button(item.enabled?'Disable':'Enable',()=>action('/api/toggle',{type,id:item.id,enabled:!item.enabled})));
+   }
+   if(name==='leases')actions.append(button('Revoke',()=>action('/api/leases/revoke',{id:item.id})));
+   if(name==='jobs'&&item.status==='pending'){
+    actions.append(button('Approve',()=>action('/api/approvals',{job_id:item.id,approve:true})));
+    actions.append(button('Deny',()=>action('/api/approvals',{job_id:item.id,approve:false})));
+   }
+   tr.append(actions);table.append(tr);
+  }
+  section.append(table);root.append(section);
+ }
+}
+async function refresh(){try{render(await api('/api/state'));}catch(e){notify(e.message);}}
+$('refresh').addEventListener('click',refresh);
+function form(id,route,convert){
+ $(id).addEventListener('submit',e=>{
+  e.preventDefault();
+  const d=Object.fromEntries(new FormData(e.target));
+  for(const key of convert.numbers||[])d[key]=Number(d[key]);
+  for(const key of convert.booleans||[])d[key]=d[key]==='true';
+  action(route,d);
+ });
+}
+form('hostForm','/api/hosts',{numbers:['port']});
+form('identityForm','/api/identities',{numbers:['host_id']});
+form('agentForm','/api/agents',{});
+form('grantForm','/api/grants',{numbers:['agent_id','identity_id'],booleans:['enabled']});
+form('leaseForm','/api/leases',{numbers:['agent_id','identity_id','minutes']});
+</script></body></html>
