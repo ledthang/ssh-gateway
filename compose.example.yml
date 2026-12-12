@@ -1,0 +1,17 @@
+services:
+  ssh-gateway:
+    build: .
+    restart: unless-stopped
+    environment:
+      ADMIN_TOKEN: ${ADMIN_TOKEN:?Set a long random admin token}
+      DATA_DIR: /data
+      SSH_KNOWN_HOSTS: /secrets/known_hosts
+    volumes:
+      - ./data:/data
+      - ./ssh-secrets:/secrets:ro
+    ports:
+      - "127.0.0.1:3000:3000"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
