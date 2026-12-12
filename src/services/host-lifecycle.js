@@ -30,7 +30,7 @@ function createHostLifecycle({one,many,exec,audit,transaction,str,num,err,manage
   }
   if(route==='/api/identities/update'){
    const i=identity(d.id);if(i.enabled)err('Disable the SSH account first',409);
-   if(one('SELECT id FROM managed_ssh WHERE identity_id=?',i.id))err('Use managed key rotation or replacement',409);
+   if(one('SELECT identity_id FROM managed_ssh WHERE identity_id=?',i.id))err('Use managed key rotation or replacement',409);
    const key=str(d.key_path,2048);if(!path.isAbsolute(key))err('Use an absolute mounted private key path');
    managed.ensureLegacyPath(key);
    transaction(()=>{invalidate(i.id);exec('UPDATE identities SET key_path=? WHERE id=?',key,i.id);audit(actor,'identity.credential.replace',i.id);});

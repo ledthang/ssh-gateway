@@ -41,3 +41,5 @@ Use synthetic fixtures and review actual Chromium desktop/narrow screenshots, ke
 Page markup lives in `login.html`, `app.html` and `ui.html`. Shared auth, dialogs and DOM primitives live under `public/assets/shared`; workspace and administration modules own their respective workflows. `public/assets/styles/main.css` loads ordered stylesheet layers; preserve the cascade and consolidate redundant overrides when changing a component. The Web listener serves an explicit asset allowlist and disallows inline JavaScript. No framework or bundler is required.
 
 File picker, selection dialogs and transfer results are scoped to the current pane generation as well as session and directory. Editing the directory clears old rows; reopening the same session does not revive an old picker or dialog. A completed remote operation cannot be undone by switching tabs.
+
+Files keeps compact controls: path breadcrumbs, filter, sort, checkboxes and a bounded multi-selection delete action. In-flight request status is indeterminate (not fabricated byte progress). No recursive deletion; batch stops on failure or changed pane context.

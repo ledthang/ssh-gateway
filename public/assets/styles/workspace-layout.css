@@ -20,3 +20,5 @@
  .session-footer #sessionEndpoint{display:none}.session-toolbar #tabs{max-width:100%}
 }
 
+
+.file-filter{gap:5px;padding:5px 8px}.file-filter #fileCrumbs{display:flex;align-items:center;gap:2px;flex:1 0 100%;min-width:0;overflow-x:auto;white-space:nowrap;color:var(--muted)}.file-filter #fileCrumbs button{font-size:12px;padding:2px 5px;min-height:24px;flex:none}.file-filter #fileSearch{flex:1;min-width:90px}.file-filter #fileSort{max-width:132px}.file-status progress{width:50px;height:8px}.file-status #fileActivity{font-size:11px}.file-status{flex-wrap:wrap}#files td:first-child,#files th:first-child{width:26px;padding:5px}#files td:first-child input{width:14px;height:14px;min-height:0}

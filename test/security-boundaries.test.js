@@ -145,3 +145,24 @@ test('host archive preserves history and prevents reactivation; mounted replacem
   assert.equal(adminAPI('GET','/api/state',{}).identities.length,0);
  }finally{if(app)await app.close();fs.rmSync(dir,{recursive:true,force:true});}
 });
+
+test('temporary WebUI approval rejects the owner of the requesting API key',async()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'gateway-self-approval-'));let app;
+ try{
+  app=createApplication(loadConfig({DATA_DIR:dir}));const {db,server,adminAPI}=app;
+  const password='Synthetic_fixture_password_1234',hashPassword=require('../src/auth/identity').hashPassword;
+  db.prepare("UPDATE web_users SET must_change=0,password=? WHERE username='admin'").run(hashPassword(password));
+  const a={id:1,role:'admin',kind:'human',enabled:1,must_change:0,source:'session'};
+  const key=server.auth.api(a,'/api/keys/create',{name:'fixture-owner',scopes:['mcp:call']});
+  const h=adminAPI('POST','/api/hosts',{name:'fixture-host',address:'example.com'}).id;
+  const i=adminAPI('POST','/api/identities',{host_id:h,username:'operator',key_path:'/fixture/key'}).id;
+  adminAPI('POST','/api/toggle',{type:'host',id:h,enabled:true});adminAPI('POST','/api/toggle',{type:'identity',id:i,enabled:true});
+  server.auth.api(a,'/api/users/grant',{identity_id:i,subject_type:'user',subject_id:1,enabled:true});
+  adminAPI('POST','/api/leases',{agent_id:key.agent_id,identity_id:i,minutes:5});
+  const job=app.request(key.agent_id,i,'example-review-command');
+  let cookie;const login=server.auth.login({headers:{}},{setHeader(_k,v){cookie=v.split(';')[0];}},{username:'admin',password});
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  const response=await fetch('http://127.0.0.1:'+server.address().port+'/api/approvals',{method:'POST',headers:{cookie,'x-csrf-token':login.csrf,'content-type':'application/json'},body:JSON.stringify({job_id:job.job_id,approve:true})});
+  assert.equal(response.status,403);assert.equal(db.prepare('SELECT status FROM jobs WHERE id=?').get(job.job_id).status,'pending');
+ }finally{if(app)await app.close();fs.rmSync(dir,{recursive:true,force:true});}
+});
