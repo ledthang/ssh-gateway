@@ -160,3 +160,19 @@ test('expired lease cannot authorize old jobs or transfer command grants to rene
  adminAPI('POST','/api/leases',{agent_id:a,identity_id:i,minutes:5});
  assert.equal(request(a,i,'systemctl restart sshd').status,'pending_approval');
 });
+
+test('command approval cannot transfer between simultaneously active leases',()=>{
+ const h=adminAPI('POST','/api/hosts',{name:'overlap-example',address:'192.0.2.52'}).id;
+ const i=adminAPI('POST','/api/identities',{host_id:h,username:'operator',key_path:'/nonexistent/key'}).id;
+ const a=adminAPI('POST','/api/agents',{name:'overlap-agent'}).id;
+ adminAPI('POST','/api/toggle',{type:'host',id:h,enabled:true});
+ adminAPI('POST','/api/toggle',{type:'identity',id:i,enabled:true});
+ adminAPI('POST','/api/grants',{agent_id:a,identity_id:i,enabled:true});
+ adminAPI('POST','/api/leases',{agent_id:a,identity_id:i,minutes:5});
+ const original=request(a,i,'systemctl restart sshd');
+ adminAPI('POST','/api/approvals',{job_id:original.job_id,approve:true,minutes:5});
+ assert.equal(request(a,i,'systemctl restart sshd').status,'queued');
+ // New, longer-lived lease is now the selected lease for future jobs.
+ adminAPI('POST','/api/leases',{agent_id:a,identity_id:i,minutes:10});
+ assert.equal(request(a,i,'systemctl restart sshd').status,'pending_approval');
+});
