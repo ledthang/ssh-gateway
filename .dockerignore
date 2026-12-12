@@ -4,6 +4,7 @@
 !package.json
 !package-lock.json
 !server.js
+!ai-review-response.js
 !managed-ssh.js
 !auth.js
 !web-login.js
