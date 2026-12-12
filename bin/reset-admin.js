@@ -1,0 +1,35 @@
+'use strict';
+// Local operator recovery. Requires filesystem access to the application's data volume.
+// Never accepts passwords as argv, env vars, HTTP parameters, or web API arguments.
+const fs=require('node:fs');
+const path=require('node:path');
+const crypto=require('node:crypto');
+const {DatabaseSync}=require('node:sqlite');
+const {hashPassword}=require('../auth');
+const dataDir=process.env.DATA_DIR||path.resolve('./data');
+const dbPath=path.join(dataDir,'gateway.sqlite');
+if(!fs.existsSync(dbPath))throw Error('Database not found; refusing to initialize or overwrite it');
+const db=new DatabaseSync(dbPath);
+try{
+ const admin=db.prepare("SELECT id FROM web_users WHERE username='admin' AND kind='human'").get();
+ if(!admin)throw Error('Administrator account not found; no changes made');
+ const password=crypto.randomBytes(32).toString('base64url').slice(0,32);
+ const hashed=hashPassword(password);
+ db.exec('BEGIN IMMEDIATE');
+ try{
+  db.prepare('UPDATE web_users SET password=?,must_change=1,enabled=1 WHERE id=?').run(hashed,admin.id);
+  db.prepare('DELETE FROM web_sessions WHERE user_id=?').run(admin.id);
+  db.prepare('UPDATE web_keys SET revoked=1 WHERE user_id=?').run(admin.id);
+  const agents=db.prepare('SELECT agent_id FROM web_keys WHERE user_id=? AND agent_id IS NOT NULL').all(admin.id);
+  for(const a of agents){
+   db.prepare('UPDATE agents SET enabled=0 WHERE id=?').run(a.agent_id);
+   db.prepare('UPDATE leases SET revoked=1 WHERE agent_id=?').run(a.agent_id);
+   db.prepare('DELETE FROM command_grants WHERE agent_id=?').run(a.agent_id);
+  }
+  db.exec('COMMIT');
+ }catch(e){db.exec('ROLLBACK');throw e;}
+ console.log('Admin password reset successfully.');
+ console.log('Username: admin');
+ console.log('Temporary password: '+password);
+ console.log('Change this password at the next login. Do not store this output in logs.');
+}finally{db.close();}
