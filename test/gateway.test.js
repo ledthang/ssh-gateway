@@ -71,3 +71,42 @@ test('HTTP management requires separate admin token; MCP exposes only agent-spec
   assert.equal(json.result.tools.some(t=>t.name==='admin'),false);
  }finally{await new Promise(resolve=>server.close(resolve));}
 });
+
+test('AI auto-approval is scoped to exact bounded read-only commands',async()=>{
+ const http=require('node:http');
+ let decision='allow';
+ const ai=http.createServer(async(req,res)=>{
+  res.writeHead(200,{'content-type':'application/json'});
+  res.end(JSON.stringify({choices:[{message:{content:JSON.stringify({decision})}}]}));
+ });
+ await new Promise(resolve=>ai.listen(0,'127.0.0.1',resolve));
+ process.env.AI_REVIEW_URL='http://127.0.0.1:'+ai.address().port;
+ process.env.AI_REVIEW_MODEL='ci-reviewer';
+ try{
+  const h=adminAPI('POST','/api/hosts',{name:'ai-example-host',address:'192.0.2.25'}).id;
+  const i=adminAPI('POST','/api/identities',{host_id:h,username:'operator',key_path:'/nonexistent/key'}).id;
+  const a=adminAPI('POST','/api/agents',{name:'ai-agent'});
+  adminAPI('POST','/api/toggle',{type:'host',id:h,enabled:true});
+  adminAPI('POST','/api/toggle',{type:'identity',id:i,enabled:true});
+  adminAPI('POST','/api/grants',{agent_id:a.id,identity_id:i,enabled:true});
+  adminAPI('POST','/api/leases',{agent_id:a.id,identity_id:i,minutes:5});
+  const candidate=request(a.id,i,'systemctl status sshd.service --no-pager');
+  for(let n=0;n<30;n++){
+   const status=tool({id:a.id},'get_job',{job_id:candidate.job_id}).status;
+   if(status!=='pending')break;
+   await new Promise(resolve=>setTimeout(resolve,20));
+  }
+  assert.notEqual(tool({id:a.id},'get_job',{job_id:candidate.job_id}).status,'pending');
+  decision='review';
+  const conservative=request(a.id,i,'journalctl -u sshd.service -n 10 --no-pager');
+  await new Promise(resolve=>setTimeout(resolve,80));
+  assert.equal(tool({id:a.id},'get_job',{job_id:conservative.job_id}).status,'pending');
+  const harmful=request(a.id,i,'systemctl restart sshd.service');
+  await new Promise(resolve=>setTimeout(resolve,80));
+  assert.equal(tool({id:a.id},'get_job',{job_id:harmful.job_id}).status,'pending');
+ }finally{
+  delete process.env.AI_REVIEW_URL;
+  delete process.env.AI_REVIEW_MODEL;
+  await new Promise(resolve=>ai.close(resolve));
+ }
+});
