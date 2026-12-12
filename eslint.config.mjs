@@ -30,7 +30,8 @@ export default [
     rules
   },
   {
-    files: ["web-login.js", "ui-common.js"],
-    languageOptions: { sourceType: "script" }
+    files: ["public/**/*.mjs"],
+    languageOptions: { ecmaVersion: 2024, sourceType: "module" },
+    rules
   }
 ];

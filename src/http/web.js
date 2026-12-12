@@ -9,7 +9,7 @@ const server=http.createServer(async(req,res)=>{
   if(pathname==='/healthz')return send(res,200,{ok:true});
   if(req.method==='GET'&&publicAssets[pathname]){
    res.writeHead(200,{'content-type':pathname.endsWith('.svg')?'image/svg+xml':pathname.endsWith('.css')?'text/css':'application/javascript',
-    'x-content-type-options':'nosniff','cache-control':['/web-login.js','/ui.css','/ui-common.js'].includes(pathname)?'no-store':'public,max-age=3600'});
+    'x-content-type-options':'nosniff','cache-control':pathname.startsWith('/assets/')?'no-store':'public,max-age=3600'});
    return fs.createReadStream(publicAssets[pathname]).pipe(res);
   }
   if(req.method==='GET'&&['/','/admin','/login'].includes(pathname)){
@@ -25,7 +25,7 @@ const server=http.createServer(async(req,res)=>{
     res.writeHead(303,{location:'/','cache-control':'no-store'});return res.end();
    }
    res.writeHead(200,{'content-type':'text/html; charset=utf-8','cache-control':'no-store','x-frame-options':'DENY',
-    'content-security-policy':"default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self' ws: wss:; font-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"});
+    'content-security-policy':"default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' ws: wss:; font-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"});
    return res.end((pathname==='/login'?LOGIN_UI:pathname==='/'?APP_UI:ADMIN_UI).replaceAll('__APP_VERSION__',version));
   }
   if(!pathname.startsWith('/api/'))return send(res,404,{error:'Not found'});

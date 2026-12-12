@@ -1,0 +1,51 @@
+import {$,node} from '../shared/dom.mjs';
+import {state,hostFor} from './state.mjs';
+import {connectIdentity} from './explorer.mjs';
+import {renderMetrics} from './telemetry.mjs';
+import {activate} from './terminal.mjs';
+import {setFileSelection,browse} from './files.mjs';
+import {refreshMyKeys} from './account.mjs';
+
+function showView(view){
+ state.view=view==='account'?'account':'terminal';
+ document.querySelector('.app').classList.toggle('account-view',state.view==='account');
+ $('workspace').hidden=state.view==='account';document.querySelector('[data-pane=account]').hidden=state.view!=='account';document.querySelector('.account-menu').open=false;
+ if(state.view==='account'){closeFiles();void refreshMyKeys();}
+ else if(state.current)requestAnimationFrame(()=>activate(state.current));
+ updateSelection();
+}
+$('accountButton').onclick=()=>showView('account');$('backWorkspace').onclick=()=>showView('terminal');
+function connectedTab(){
+ const tab=state.tabs.get(state.current);
+ return tab?.status==='Connected'&&tab.sessionId&&tab.ws.readyState===WebSocket.OPEN?tab:null;
+}
+function closeFiles(){
+ state.filesOpen=false;state.fileSession=null;state.browseSequence++;setFileSelection(null);
+ $('remoteDir').value='.';$('files').replaceChildren(node('p','Connect to a host to browse files.'));
+ document.querySelector('[data-pane=files]').hidden=true;$('splitHandle').hidden=true;$('workSplit').classList.remove('split-open');
+ $('toggleFiles').setAttribute('aria-pressed','false');
+}
+function updateSelection(){
+ const tab=connectedTab(),available=!!tab&&state.view==='terminal';
+ if(!available||state.fileSession&&state.fileSession!==tab.sessionId){if(state.filesOpen||state.fileSession)closeFiles();}
+ $('toggleFiles').disabled=!available;
+ for(const id of ['sftpReload','sftpParent','sftpGo','upload','mkdir','remoteDir','uploadFile'])$(id).disabled=!available||!state.filesOpen;
+ $('fileConnection').textContent=tab?.label||'No connected session';
+ const active=state.tabs.get(state.current),i=state.identities.find(i=>i.id===active?.identity),h=i&&hostFor(i.host_id);
+ $('sessionEndpoint').textContent=available&&h?h.address+':'+h.port:'';
+ $('reconnect').hidden=!active||!['Failed','Disconnected'].includes(active.status);renderMetrics();
+}
+$('toggleFiles').onclick=()=>{
+ const tab=connectedTab();if(!tab)return;
+ if(state.filesOpen)closeFiles();
+ else{state.filesOpen=true;state.fileSession=tab.sessionId;document.querySelector('[data-pane=files]').hidden=false;$('splitHandle').hidden=false;$('workSplit').classList.add('split-open');$('toggleFiles').setAttribute('aria-pressed','true');void browse();}
+ updateSelection();
+};
+$('reconnect').onclick=()=>{const tab=state.tabs.get(state.current);if(tab)connectIdentity(tab.identity);};
+let fileWidth=40;
+function resizeSplit(value){fileWidth=Math.max(25,Math.min(65,Math.round(value)));$('workSplit').style.setProperty('--file-width',fileWidth+'%');$('splitHandle').setAttribute('aria-valuenow',String(fileWidth));}
+$('splitHandle').addEventListener('keydown',e=>{if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();resizeSplit(fileWidth+(e.key==='ArrowLeft'?5:-5));}});
+$('splitHandle').addEventListener('pointerdown',e=>{if(e.button!==0)return;e.preventDefault();$('splitHandle').setPointerCapture(e.pointerId);});
+$('splitHandle').addEventListener('pointermove',e=>{if(!$('splitHandle').hasPointerCapture(e.pointerId))return;const r=$('workSplit').getBoundingClientRect();if(r.width)resizeSplit(100*(r.right-e.clientX)/r.width);});
+
+export {showView,connectedTab,closeFiles,updateSelection};

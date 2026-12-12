@@ -98,7 +98,7 @@ test('Web and MCP listeners reject cross-surface requests and use separate crede
   const payload=JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/list'});
   const agentHeaders={'content-type':'application/json',Authorization:'Bearer '+agent.token};
   assert.equal((await fetch(base+'/mcp',{method:'POST',headers:agentHeaders,body:payload})).status,404);
-  for(const route of ['/','/login','/admin','/ui.css','/api/state','/ws/terminal'])assert.equal((await fetch(mcpBase+route,{headers:{Authorization:'Bearer '+process.env.TEST_ADMIN_API_KEY},redirect:'manual'})).status,404,route);
+  for(const route of ['/','/login','/admin','/assets/styles/main.css','/api/state','/ws/terminal'])assert.equal((await fetch(mcpBase+route,{headers:{Authorization:'Bearer '+process.env.TEST_ADMIN_API_KEY},redirect:'manual'})).status,404,route);
   assert.equal((await fetch(mcpBase+'/api/auth/login',{method:'POST',headers:agentHeaders,body:'{}'})).status,404);
   assert.equal((await fetch(mcpBase+'/healthz')).status,200);
   const ok=await fetch(mcpBase+'/mcp',{method:'POST',headers:{'content-type':'application/json',Authorization:'Bearer '+agent.token},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/list'})});

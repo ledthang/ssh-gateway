@@ -1,0 +1,72 @@
+import {$,text} from '../shared/dom.mjs';
+import {UI} from '../shared/dialog.mjs';
+import {adminState,notify,api} from './state.mjs';
+import {views,agentLabel,updatePage,navigate,applyFilter} from './navigation.mjs';
+import {closeEditor,openEditor} from './editors.mjs';
+import {schema,button,createTable,section} from './tables.mjs';
+import {identityLabel,refreshChoices} from './choices.mjs';
+import {managedAction} from './managed.mjs';
+import {accountName,renderAccess,refreshIdentities,refreshKeys} from './accounts.mjs';
+import {loadReviewer} from './reviewer.mjs';
+import {loadDiscord} from './discord.mjs';
+
+async function action(route,data){
+ try{
+  const value=await api(route,data);closeEditor();
+  if(value?.token||value?.password)await UI.secret(value.token||value.password,value.token?'API key created':'Temporary password');
+  await refresh();
+  if(route==='/api/hosts'&&value.id){navigate('hosts/'+value.id);openEditor('identityForm',{host_id:value.id,username:''});notify('Host created. Add its SSH account next.');}
+  else if(route==='/api/identities')notify('SSH account created. Enable the host and account in the tables below.');
+  else notify('Saved.');
+  if(route.startsWith('/api/users')||route.startsWith('/api/groups'))await refreshIdentities();
+  if(adminState.selectedUserId&&adminState.detailTab==='keys')await refreshKeys(adminState.selectedUserId);
+  return value;
+ }catch(e){notify(e.message,true);return null;}
+}
+function render(state){
+ adminState.latestState=state;refreshChoices();
+ const choices=$('consoleIdentity');const previous=choices.value;choices.replaceChildren();
+ const enabledHosts=new Map(state.hosts.filter(h=>h.enabled).map(h=>[h.id,h]));
+ for(const identity of state.identities.filter(i=>i.enabled&&enabledHosts.has(i.host_id))){
+  const h=enabledHosts.get(identity.host_id),option=document.createElement('option');
+  option.value=identity.id;option.textContent=h.name+' / '+identity.username;choices.append(option);
+ }
+ if([...choices.options].some(o=>o.value===previous))choices.value=previous;
+
+ const root=$('tables');root.replaceChildren();adminState.loaded=true;updatePage();
+ const folders=[...new Set(state.hosts.map(h=>h.folder).filter(Boolean))].sort(),filter=$('hostFolderFilter'),prior=filter.value;
+ filter.replaceChildren(new Option('All groups',''),new Option('Ungrouped','__ungrouped__'),...folders.map(f=>new Option(f,f)));filter.value=[...filter.options].some(o=>o.value===prior)?prior:'';
+ $('hostFolders').replaceChildren(...folders.map(f=>new Option(f,f)));
+ if(adminState.adminView==='hosts'){
+  if(adminState.selectedHostId){const h=state.hosts.find(h=>h.id===adminState.selectedHostId);if(h){section(root,'SSH accounts','hostAccounts',[button(h.enabled?'Disable host':'Enable host',()=>action('/api/toggle',{type:'host',id:h.id,enabled:!h.enabled}))]);createTable('hostAccounts',state.identities.filter(i=>i.host_id===h.id).map(i=>{const m=state.managed_ssh?.find(m=>m.identity_id===i.id);return {...i,account_state:m?.status==='draft'?'Setup required':m?.status==='revoked'?'Revoked':m?.rotating?'Rotating':i.enabled?'Enabled':'Disabled'};}),['username','account_state'],(item,td)=>{
+    const m=state.managed_ssh?.find(m=>m.identity_id===item.id);
+    if(!m||m.status==='active')td.append(button(item.enabled?'Disable':'Enable',()=>action('/api/toggle',{type:'identity',id:item.id,enabled:!item.enabled})));
+    if(m){const add=(label,op)=>{const b=button(label,()=>managedAction(op,item.id,b));td.append(b);};if(m.status==='draft'||m.rotating)add('Resume setup','details');if(m.status==='active'&&!m.rotating)add('Rotate key','rotate');if(m.rotating)add('Cancel rotation','cancel-rotation');if(m.status!=='revoked')add('Revoke key','revoke');else add('Generate replacement','regenerate');}
+   },item=>identityLabel(item));}}
+  else{const groups=new Map();for(const h of state.hosts){if(filter.value&&(filter.value==='__ungrouped__'?!!h.folder:h.folder!==filter.value))continue;const folder=h.folder||'Ungrouped';if(!groups.has(folder))groups.set(folder,[]);groups.get(folder).push(h);}
+   if(!groups.size)root.append(text('p','No hosts. Add a host to get started.'));
+   let n=0;for(const [folder,hosts] of [...groups].sort((a,b)=>a[0].localeCompare(b[0]))){const id='hostGroup'+n++;section(root,folder+' ('+hosts.length+')',id);createTable(id,hosts.map(h=>({...h,account_count:state.identities.filter(i=>i.host_id===h.id).length})),['name','address','port','account_count','enabled'],null,null,'name',h=>navigate('hosts/'+h.id));}
+  }
+ }else if(['jobs','audit'].includes(adminState.adminView)){
+  if(adminState.adminView==='jobs'){
+   const inbox=section(root,'Access requests','accessRequestTable');
+   inbox.tabIndex=0;inbox.setAttribute('role','region');inbox.setAttribute('aria-label','Access requests');
+   const note=text('p','Review requests here. Create any lease in the owning account’s Access tab.');
+   note.className='description';inbox.before(note);
+   const items=(state.access_requests||[]).map(r=>({...r,agent_id:agentLabel(state.agents.find(a=>a.id===r.agent_id)),identity_id:accountName(r.identity_id),requested:r.purpose+' · '+r.minutes+' min'}));
+   createTable('accessRequestTable',items,['agent_id','identity_id','requested','expires','status'],(r,td)=>{
+    if(r.status==='pending')for(const [label,decision] of [['Mark reviewed','reviewed'],['Dismiss','dismissed']])
+     td.append(button(label,()=>action('/api/access-requests',{request_id:r.request_id,decision})));
+   });
+  }
+  section(root,views[adminState.adminView].title,'activityTable');
+  const items=state[adminState.adminView].map(j=>({...j,review_summary:j.review_reason?(j.classification+' · '+(j.risk_score??'—')+'/100 · '+j.review_reason.replaceAll('_',' ')):(j.status==='pending'?'Human review':'—'),oneShot:j.access_mode==='standing'||state.identities.find(i=>i.id===j.identity_id)?.username==='root'||state.grants.some(g=>g.agent_id===j.agent_id&&g.identity_id===j.identity_id&&g.approval_mode==='manual'),agent_id:agentLabel(state.agents.find(a=>a.id===j.agent_id)),identity_id:state.identities.find(i=>i.id===j.identity_id)?identityLabel(state.identities.find(i=>i.id===j.identity_id)):j.identity_id}));
+  createTable('activityTable',items,schema[adminState.adminView],adminState.adminView==='jobs'?(j,td)=>{if(j.status==='pending'){td.append(button('Approve once',()=>action('/api/approvals',{job_id:j.id,approve:true})));if(!j.oneShot)td.append(button('Allow 15m',()=>action('/api/approvals',{job_id:j.id,approve:true,minutes:15})));td.append(button('Deny',()=>action('/api/approvals',{job_id:j.id,approve:false})));}if(['pending','queued','running'].includes(j.status))td.append(button('Cancel',()=>action('/api/jobs/cancel',{job_id:j.id})));}:null);
+ }
+ const pending=state.jobs.filter(j=>j.status==='pending').length+(state.access_requests||[]).filter(r=>r.status==='pending').length;$('pendingCount').hidden=!pending;$('pendingCount').textContent=pending;
+ applyFilter();
+}
+async function refresh(){try{render(await api('/api/state'));renderAccess();}catch(e){notify(e.message,true);}}
+$('refresh').addEventListener('click',async()=>{if(adminState.adminView==='reviewer')return Promise.all([loadReviewer(),loadDiscord()]);await refresh();await refreshIdentities();});
+
+export {action,render,refresh};

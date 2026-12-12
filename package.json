@@ -11,7 +11,7 @@
     "test": "node --test",
     "check": "node scripts/check-syntax.js",
     "reset-admin": "node bin/reset-admin.js",
-    "lint": "eslint \"*.js\" \"src/**/*.js\" \"scripts/*.js\" \"bin/*.js\" \"test/*.js\" \"e2e/*.cjs\" --max-warnings 0"
+    "lint": "eslint \"*.js\" \"src/**/*.js\" \"public/**/*.mjs\" \"scripts/*.js\" \"bin/*.js\" \"test/*.js\" \"e2e/*.cjs\" --max-warnings 0"
   },
   "dependencies": {
     "@xterm/addon-fit": "0.10.0",

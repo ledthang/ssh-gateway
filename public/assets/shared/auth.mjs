@@ -1,5 +1,5 @@
 'use strict';
-const GatewayAuth=(()=>{
+export const GatewayAuth=(()=>{
  let csrf='',current=null,resolveReady,navigating=false;
  const ready=new Promise(resolve=>{resolveReady=resolve;});
  const $=id=>document.getElementById(id);

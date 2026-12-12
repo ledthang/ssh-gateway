@@ -5,10 +5,8 @@ const LOGIN_UI=fs.readFileSync(path.join(ROOT,'login.html'),'utf8');
 const ADMIN_UI=fs.readFileSync(path.join(ROOT,'ui.html'),'utf8');
 const APP_UI=fs.readFileSync(path.join(ROOT,'app.html'),'utf8');
 const publicAssets={
- '/web-login.js':path.join(ROOT,'web-login.js'),
- '/ui.css':path.join(ROOT,'ui.css'),
+ ...Object.fromEntries(["/assets/admin/accounts.mjs","/assets/admin/choices.mjs","/assets/admin/console.mjs","/assets/admin/discord.mjs","/assets/admin/editors.mjs","/assets/admin/main.mjs","/assets/admin/managed.mjs","/assets/admin/navigation.mjs","/assets/admin/resources.mjs","/assets/admin/reviewer.mjs","/assets/admin/state.mjs","/assets/admin/tables.mjs","/assets/shared/auth.mjs","/assets/shared/dialog.mjs","/assets/shared/dom.mjs","/assets/styles/admin-base.css","/assets/styles/admin-layout.css","/assets/styles/admin-navigation.css","/assets/styles/admin-resources.css","/assets/styles/contextual.css","/assets/styles/dialogs-login.css","/assets/styles/main.css","/assets/styles/telemetry.css","/assets/styles/tokens-base.css","/assets/styles/workspace-base.css","/assets/styles/workspace-layout.css","/assets/workspace/account.mjs","/assets/workspace/explorer.mjs","/assets/workspace/files.mjs","/assets/workspace/main.mjs","/assets/workspace/shell.mjs","/assets/workspace/state.mjs","/assets/workspace/telemetry.mjs","/assets/workspace/terminal.mjs"].map(url=>[url,path.join(ROOT,'public',url)])),
  '/favicon.svg':path.join(ROOT,'favicon.svg'),
- '/ui-common.js':path.join(ROOT,'ui-common.js'),
  '/vendor/xterm.js':require.resolve('@xterm/xterm/lib/xterm.js'),
  '/vendor/xterm.css':require.resolve('@xterm/xterm/css/xterm.css'),
  '/vendor/fit.js':require.resolve('@xterm/addon-fit/lib/addon-fit.js')

@@ -84,6 +84,8 @@ jobs:
               test "$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:3012/mcp)" = 404
               test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3013/)" = 404
               test "$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:3013/mcp)" = 401
+              curl -fsS -o /dev/null http://127.0.0.1:3012/assets/workspace/main.mjs
+              curl -fsS -o /dev/null http://127.0.0.1:3012/assets/styles/main.css
               curl -fsS -o /dev/null http://127.0.0.1:3012/vendor/xterm.js
               curl -fsS -o /dev/null http://127.0.0.1:3012/vendor/fit.js
               curl -fsS -o /dev/null http://127.0.0.1:3012/vendor/xterm.css
@@ -123,7 +125,7 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - name: Audit frontend anti-patterns
         run: |
-          node .agents/skills/avoid-ai-design/scripts/detect.mjs login.html app.html ui.html ui.css ui-common.js web-login.js || status=$?
+          node .agents/skills/avoid-ai-design/scripts/detect.mjs login.html app.html ui.html public/assets || status=$?
           if [ "${status:-0}" = 1 ]; then exit 1; fi
       - name: Set up isolated SSH fixture
         shell: bash
