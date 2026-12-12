@@ -5,12 +5,12 @@ const enabled=!!(process.env.TEST_SSH_KEY&&process.env.TEST_KNOWN_HOSTS&&process
 test('real SSH: agent grant + lease + MCP command execution', {skip:!enabled}, async()=>{
  const dataDir=fs.mkdtempSync(path.join(os.tmpdir(),'sgm-ssh-'));
  process.env.DATA_DIR=dataDir;
- process.env.ADMIN_TOKEN='synthetic-admin-token-value-for-ci-only';
+ process.env.TEST_ADMIN_API_KEY='synthetic-admin-token-value-for-ci-only';
  process.env.SSH_KNOWN_HOSTS=process.env.TEST_KNOWN_HOSTS;
  const {server,db,adminAPI}=require('../server');
 db.prepare('UPDATE web_users SET must_change=0 WHERE username=?').run('admin');
 const adminAccount={id:1,role:'admin',kind:'human',enabled:1,must_change:0,source:'session'};
-process.env.ADMIN_TOKEN=server.auth.api(adminAccount,'/api/keys/create',{name:'synthetic-ci-admin',scopes:['web:read','ssh:connect','sftp:read','sftp:write','hosts:manage','users:manage','agents:manage'],expires_days:1}).token;
+process.env.TEST_ADMIN_API_KEY=server.auth.api(adminAccount,'/api/keys/create',{name:'synthetic-ci-admin',scopes:['web:read','ssh:connect','sftp:read','sftp:write','hosts:manage','users:manage','agents:manage'],expires_days:1}).token;
 
  await new Promise(r=>server.listen(0,'127.0.0.1',r));
  const url='http://127.0.0.1:'+server.address().port+'/mcp';
@@ -65,7 +65,7 @@ process.env.ADMIN_TOKEN=server.auth.api(adminAccount,'/api/keys/create',{name:'s
   assert.equal((await call('get_job',{job_id:slow.job_id})).status,'cancelled');
   // Human Web UI console uses administrator credentials, not an MCP agent key.
   const apiUrl='http://127.0.0.1:'+server.address().port;
-  const adminAuth={'Authorization':'Bearer '+process.env.ADMIN_TOKEN,'Content-Type':'application/json'};
+  const adminAuth={'Authorization':'Bearer '+process.env.TEST_ADMIN_API_KEY,'Content-Type':'application/json'};
   const run=await fetch(apiUrl+'/api/console/execute',{method:'POST',headers:adminAuth,
     body:JSON.stringify({identity_id:i,command:'id'})});
   assert.equal(run.status,200);
