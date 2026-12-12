@@ -73,6 +73,29 @@ td,th{border-bottom:1px solid #29374d;padding:8px;text-align:left}tr:hover td{ba
   </div>
   <div id="files"><span class="muted">Choose a host/user to browse SFTP.</span></div>
  </section>
+ <section class="section">
+  <div class="tools"><strong>My account · API keys</strong><span class="grow"></span><button id="accountReload">Refresh keys</button></div>
+  <p class="muted">Keys are scoped to your account and expire automatically. New key secrets are displayed once.</p>
+  <form id="selfKeyForm" class="tools" style="margin:10px 0">
+   <input name="name" placeholder="Key label" required>
+   <select name="scopes" multiple size="4" aria-label="API key scopes">
+    <option value="web:read" selected>web:read</option>
+    <option value="ssh:connect">ssh:connect</option>
+    <option value="sftp:read">sftp:read</option>
+    <option value="sftp:write">sftp:write</option>
+    <option value="mcp:call">mcp:call</option>
+   </select>
+   <input name="expires_days" type="number" value="30" min="1" max="365" aria-label="Key expiration in days">
+   <button>Create key</button>
+  </form>
+  <div id="myKeys"></div>
+  <h2>Change password</h2>
+  <form id="selfPasswordForm" class="tools">
+   <input type="password" name="current_password" autocomplete="current-password" placeholder="Current password" required>
+   <input type="password" name="new_password" autocomplete="new-password" minlength="12" placeholder="New password (12+ characters)" required>
+   <button>Update password</button>
+  </form>
+ </section>
  <div id="toast" role="status"></div>
 </main></div>
 <script src="/vendor/xterm.js"></script><script src="/vendor/fit.js"></script><script src="/web-login.js"></script>
@@ -244,4 +267,46 @@ $('upload').addEventListener('click',async()=>{
   notice('Uploaded '+file.name);await browse();
  }catch(e){notice(e.message);}
 });
+
+async function refreshMyKeys(){
+ try{
+  const keys=await api('/api/keys');const root=$('myKeys');root.replaceChildren();
+  const table=node('table'),head=node('tr');
+  for(const label of ['Label','Scopes','Expiration','Status',''])head.append(node('th',label));
+  table.append(head);
+  for(const key of keys){
+   const tr=node('tr');
+   tr.append(node('td',key.name),node('td',key.scopes.join(', ')),node('td',new Date(key.expires).toLocaleString()),
+    node('td',key.revoked?'Revoked':'Active'));
+   const actions=node('td');
+   if(!key.revoked){
+    const btn=node('button','Revoke');btn.addEventListener('click',async()=>{
+     if(!confirm('Revoke this API key permanently?'))return;
+     try{await api('/api/keys/revoke',{id:key.id});await refreshMyKeys();}catch(e){notice(e.message);}
+    });actions.append(btn);
+   }
+   tr.append(actions);table.append(tr);
+  }
+  root.append(table);
+ }catch(e){notice('API keys: '+e.message);}
+}
+$('accountReload').addEventListener('click',()=>void refreshMyKeys());
+$('selfKeyForm').addEventListener('submit',async e=>{
+ e.preventDefault();
+ const form=e.target,data=Object.fromEntries(new FormData(form));
+ data.scopes=[...form.querySelector('[name=scopes]').selectedOptions].map(x=>x.value);
+ data.expires_days=Number(data.expires_days);
+ try{
+  const created=await api('/api/keys/create',data);
+  notice('ONE-TIME API KEY (store securely): '+created.token+(created.agent_id?' · MCP agent ID: '+created.agent_id:''));
+  await refreshMyKeys();
+ }catch(err){notice(err.message);}
+});
+$('selfPasswordForm').addEventListener('submit',async e=>{
+ e.preventDefault();
+ const data=Object.fromEntries(new FormData(e.target));
+ try{await api('/api/auth/password',data);e.target.reset();notice('Password changed. Other Web sessions have been signed out.');}
+ catch(err){notice(err.message);}
+});
+GatewayAuth.ready.then(()=>refreshMyKeys()).catch(e=>notice(e.message));
 </script></body></html>
