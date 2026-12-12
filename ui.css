@@ -228,3 +228,18 @@ dialog{background:var(--panel);color:var(--text);border:1px solid #65706c;border
  .work-split [data-pane=files]{border-left:0;border-top:1px solid var(--border)}
  .session-footer #sessionEndpoint{display:none}.session-toolbar #tabs{max-width:100%}
 }
+
+/* Session telemetry is flat, compact, scrollable inside the footer. */
+.session-footer{gap:0;padding:0 5px;min-height:31px;overflow:hidden}
+.session-footer #activeSessionInfo{flex:none;max-width:34%;padding:5px 8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.session-footer #sessionEndpoint{display:none}
+.host-metrics{display:flex;align-items:stretch;overflow-x:auto;min-width:0;flex:1;scrollbar-width:thin;align-self:stretch}
+.host-metrics .metric{display:flex;gap:5px;align-items:center;white-space:nowrap;padding:4px 8px;border-left:1px solid var(--border);font-size:11px;font-variant-numeric:tabular-nums;flex:none}
+.host-metrics .metric strong{font-weight:550}
+.session-footer>.grow{min-width:0;flex:0}
+.session-footer #toggleFiles{margin-left:auto}
+.work-split.split-open{grid-template-columns:minmax(0,1fr) 5px minmax(0,var(--file-width,40%))}
+.split-handle{background:var(--panel);cursor:col-resize;touch-action:none;border-left:1px solid var(--border);border-right:1px solid var(--border)}
+.split-handle:hover,.split-handle:focus-visible{background:var(--accent)}
+.work-split [data-pane=files]{border-left:0}
+@media(max-width:760px){.work-split.split-open{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(160px,1fr) minmax(160px,1fr)}.split-handle{display:none}.session-footer #activeSessionInfo{max-width:40%}.host-metrics .metric{padding:4px 6px}}

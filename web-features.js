@@ -8,6 +8,7 @@ const crypto = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 const { Client } = require('ssh2');
 const { WebSocketServer, WebSocket } = require('ws');
+const telemetry=require('./terminal-telemetry');
 
 const MAX_FILE = 8 * 1024 * 1024;
 const MAX_SESSIONS = 8;
@@ -194,9 +195,24 @@ function installWebFeatures(server, deps) {
           ws.close(1011, 'SSH connection failed');
         });
         ws.on('message', raw => {
-          session.lastActive = Date.now();
           let value;
           try { value = JSON.parse(raw.toString()); } catch { return ws.close(1003); }
+          if(sessions.get(sessionId)!==session||!authorized(session)||!getTarget(session.identity)){ws.close(4003,'Access revoked');try{session.conn?.end();}catch{}return;}
+          if(value?.type==='telemetry'){
+            const now=Date.now();
+            if(!session.channel||session.telemetryBusy||now-(session.telemetryAt||0)<telemetry.INTERVAL_MS)return;
+            session.telemetryAt=now;
+            if((session.telemetryFailures||0)>=3){emit({type:'telemetry',unavailable:true});return;}
+            session.telemetryBusy=true;
+            const live=()=>sessions.get(sessionId)===session&&session.channel&&ws.readyState===WebSocket.OPEN&&authorized(session)&&getTarget(session.identity);
+            telemetry.collect(session.conn,live).then(sample=>{
+              if(!live())return;
+              emit({type:'telemetry',metrics:telemetry.summarize(sample,session.telemetryPrevious)});
+              session.telemetryPrevious=sample;session.telemetryFailures=0;
+            }).catch(()=>{session.telemetryFailures=(session.telemetryFailures||0)+1;if(live())emit({type:'telemetry',unavailable:true});}).finally(()=>{session.telemetryBusy=false;});
+            return;
+          }
+          session.lastActive=Date.now();
           if (value?.type === 'input' && typeof value.data === 'string' && value.data.length <= 16384)
             session.channel?.write(value.data);
           else if (value?.type === 'resize' &&

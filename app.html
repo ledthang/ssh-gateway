@@ -17,11 +17,11 @@
  <main><div id="workspace" class="workspace-surface">
  <div class="session-toolbar"><button id="toggleExplorer" type="button" class="quiet" aria-expanded="true" aria-label="Hide connections">Connections</button><div id="tabs" class="tabs" aria-label="Terminal sessions"></div><span class="grow"></span><button id="reconnect" type="button" hidden>Reconnect</button></div>
  <div id="workSplit" class="work-split"><section class="section" data-pane="terminal"><div id="terminalArea"><div id="emptyTerminal"><div><h2>Connect to a host</h2><p>Choose an SSH account in the sidebar.</p><a id="emptyAddHost" href="/admin#hosts" hidden>Add a host</a></div></div></div></section>
-<section class="section" data-pane="files" hidden>
+<div id="splitHandle" class="split-handle" role="separator" aria-label="Resize file split" aria-orientation="vertical" aria-valuemin="25" aria-valuemax="65" aria-valuenow="40" tabindex="0" hidden></div><section class="section" data-pane="files" hidden>
  <div class="file-pathbar file-toolbar"><button id="sftpParent" type="button" aria-label="Parent directory">Up</button><label class="file-location"><span class="sr-only">Remote directory</span><input id="remoteDir" value="." aria-label="Remote directory"></label><button id="sftpGo" type="button">Go</button><button id="sftpReload" type="button">Refresh</button></div>
  <div class="file-operations file-toolbar"><button id="mkdir" type="button">New folder</button><input id="uploadFile" type="file" hidden aria-label="File to upload"><button id="upload" type="button">Upload</button><span class="toolbar-rule"></span><button id="fileOpen" type="button" disabled>Open</button><button id="fileRename" type="button" disabled>Rename</button><button id="fileDelete" type="button" disabled>Delete</button><span class="grow"></span><span id="fileConnection" class="sr-only">No connection selected</span></div>
  <div id="files"><p>Select a connection to browse files.</p></div><div class="pane-hint file-status"><span id="fileSelection">No file selected</span><span class="grow"></span><span>8 MiB max per file</span></div>
- </section></div><div id="terminalInfo" class="session-footer"><span id="activeSessionInfo">Disconnected</span><span id="sessionEndpoint" class="muted"></span><span class="grow"></span><button id="toggleFiles" type="button" aria-pressed="false" disabled><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="1"/><path d="M9.5 3v10"/></svg> Files</button></div></div>
+ </section></div><div id="terminalInfo" class="session-footer"><span id="activeSessionInfo">Disconnected</span><span id="sessionEndpoint" class="muted"></span><div id="hostMetrics" class="host-metrics" aria-label="Host statistics" hidden></div><span class="grow"></span><button id="toggleFiles" type="button" aria-pressed="false" disabled><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="1"/><path d="M9.5 3v10"/></svg> Files</button></div></div>
 <section class="section" data-pane="account" hidden><div class="page-heading"><div><button id="backWorkspace" type="button" class="quiet">← Workspace</button><h2>Account</h2><p id="accountIdentity" class="description"></p></div><button id="passwordEditorButton" type="button">Change password</button></div><div class="block"><div class="line"><h3 class="grow">API keys</h3><button id="accountReload">Refresh</button><button id="keyEditorButton" type="button" class="primary">Create API key</button></div><p class="description">Keys inherit your account permissions. Save a new key when it is created.</p><dialog id="keyEditor" class="admin-editor" aria-labelledby="keyEditorTitle"><div class="dialog-heading"><h2 id="keyEditorTitle">Create API key</h2><button type="button" data-close-editor="keyEditor" class="quiet">Close</button></div><p id="keyEditorError" role="alert" class="notice error"></p><form id="selfKeyForm"><div class="form-grid"><label class="field">Name<input name="name" required placeholder="Key name"></label><label class="field">Expires after (days)<input name="expires_days" type="number" value="30" min="1" max="365" required></label></div><fieldset class="scope-options" data-scopes></fieldset><button type="submit" class="primary">Create API key</button></form></dialog><div id="myKeys"></div></div><dialog id="passwordEditor" class="admin-editor" aria-labelledby="passwordEditorTitle"><div class="dialog-heading"><h2 id="passwordEditorTitle">Change password</h2><button type="button" data-close-editor="passwordEditor" class="quiet">Close</button></div><p id="passwordEditorError" role="alert" class="notice error"></p><form id="selfPasswordForm"><div class="form-grid"><label class="field">Current password<input type="password" name="current_password" autocomplete="current-password" required></label><label class="field">New password<input type="password" name="new_password" autocomplete="new-password" minlength="12" required></label><label class="field">Confirm password<input type="password" name="confirm_password" autocomplete="new-password" minlength="12" required></label></div><button class="primary" type="submit">Update password</button></form></dialog></section></main></div>
 <footer class="statusbar"><span id="toast" role="status" aria-live="polite">Ready</span><span id="sessionCount">0 sessions</span></footer>
 <script src="/vendor/xterm.js"></script><script src="/vendor/fit.js"></script><script src="/web-login.js?v=4"></script><script src="/ui-common.js?v=6"></script>
@@ -60,7 +60,7 @@ function connectedTab(){
 function closeFiles(){
  state.filesOpen=false;state.fileSession=null;state.browseSequence++;setFileSelection(null);
  $('remoteDir').value='.';$('files').replaceChildren(node('p','Connect to a host to browse files.'));
- document.querySelector('[data-pane=files]').hidden=true;$('workSplit').classList.remove('split-open');
+ document.querySelector('[data-pane=files]').hidden=true;$('splitHandle').hidden=true;$('workSplit').classList.remove('split-open');
  $('toggleFiles').setAttribute('aria-pressed','false');
 }
 function updateSelection(){
@@ -71,7 +71,7 @@ function updateSelection(){
  $('fileConnection').textContent=tab?.label||'No connected session';
  const active=state.tabs.get(state.current),i=state.identities.find(i=>i.id===active?.identity),h=i&&hostFor(i.host_id);
  $('sessionEndpoint').textContent=available&&h?h.address+':'+h.port:'';
- $('reconnect').hidden=!active||!['Failed','Disconnected'].includes(active.status);
+ $('reconnect').hidden=!active||!['Failed','Disconnected'].includes(active.status);renderMetrics();
 }
 function selectIdentity(id){
  state.selected=id;
@@ -87,10 +87,39 @@ function connectIdentity(id){
 $('toggleFiles').onclick=()=>{
  const tab=connectedTab();if(!tab)return;
  if(state.filesOpen)closeFiles();
- else{state.filesOpen=true;state.fileSession=tab.sessionId;document.querySelector('[data-pane=files]').hidden=false;$('workSplit').classList.add('split-open');$('toggleFiles').setAttribute('aria-pressed','true');void browse();}
+ else{state.filesOpen=true;state.fileSession=tab.sessionId;document.querySelector('[data-pane=files]').hidden=false;$('splitHandle').hidden=false;$('workSplit').classList.add('split-open');$('toggleFiles').setAttribute('aria-pressed','true');void browse();}
  updateSelection();
 };
 $('reconnect').onclick=()=>{const tab=state.tabs.get(state.current);if(tab)connectIdentity(tab.identity);};
+let fileWidth=40;
+function resizeSplit(value){fileWidth=Math.max(25,Math.min(65,Math.round(value)));$('workSplit').style.setProperty('--file-width',fileWidth+'%');$('splitHandle').setAttribute('aria-valuenow',String(fileWidth));}
+$('splitHandle').addEventListener('keydown',e=>{if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();resizeSplit(fileWidth+(e.key==='ArrowLeft'?5:-5));}});
+$('splitHandle').addEventListener('pointerdown',e=>{if(e.button!==0)return;e.preventDefault();$('splitHandle').setPointerCapture(e.pointerId);});
+$('splitHandle').addEventListener('pointermove',e=>{if(!$('splitHandle').hasPointerCapture(e.pointerId))return;const r=$('workSplit').getBoundingClientRect();if(r.width)resizeSplit(100*(r.right-e.clientX)/r.width);});
+function metricBytes(value){if(!Number.isFinite(value))return '—';if(value>=1073741824)return (value/1073741824).toFixed(1)+' GiB';if(value>=1048576)return (value/1048576).toFixed(1)+' MiB';if(value>=1024)return (value/1024).toFixed(1)+' KiB';return Math.round(value)+' B';}
+function metricUptime(n){if(!Number.isFinite(n))return '—';const d=Math.floor(n/86400),h=Math.floor(n%86400/3600),m=Math.floor(n%3600/60);return d?d+'d '+h+'h':h?h+'h '+m+'m':m+'m';}
+function renderMetrics(){
+ const tab=connectedTab(),root=$('hostMetrics');root.replaceChildren();root.hidden=!tab||state.view!=='terminal';if(root.hidden)return;
+ const metrics=tab.telemetry,stale=!metrics||Date.now()-(tab.telemetryReceived||0)>24000;
+ if(stale){const message=node('span',tab.telemetryUnavailable?'Metrics unavailable':metrics?'Metrics stale':'Sampling host…');message.className='metric muted';root.append(message);return;}
+ const add=(label,value,title)=>{const item=node('span');item.className='metric';item.title=title||label;const prefix=node('span',label);prefix.className='muted';item.append(prefix,node('strong',value));root.append(item);};
+ add('OS',metrics.os||'—','Remote operating system');
+ add('CPU',Number.isFinite(metrics.cpu)?Math.round(metrics.cpu)+'%':'—','CPU usage, sampled from /proc/stat');
+ add('RAM',metrics.memory?metricBytes(metrics.memory.used)+' / '+metricBytes(metrics.memory.total):'—','Memory used / total');
+ add('↑',Number.isFinite(metrics.tx)?metricBytes(metrics.tx)+'/s':'—','Aggregate transmit rate, excluding loopback');
+ add('↓',Number.isFinite(metrics.rx)?metricBytes(metrics.rx)+'/s':'—','Aggregate receive rate, excluding loopback');
+ add('Up',metricUptime(metrics.uptime),'Remote uptime');
+ add('Users',Number.isFinite(metrics.users)?String(metrics.users):'—','Logged-in sessions reported by who');
+ for(const disk of metrics.disks||[])add(disk.mount,disk.percent+'%','Local filesystem usage: '+disk.mount);
+ if(!metrics.disks?.length)add('Disk','—','Local filesystem usage unavailable');
+}
+function requestMetrics(){
+ const tab=connectedTab();if(!tab||state.view!=='terminal'||document.hidden)return;
+ const now=Date.now();if(now-(tab.telemetryRequested||0)<8500)return;
+ tab.telemetryRequested=now;tab.ws.send(JSON.stringify({type:'telemetry'}));
+}
+setInterval(()=>{renderMetrics();requestMetrics();},3000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){renderMetrics();requestMetrics();}});
 function renderHosts(){
  const wrap=$('hostList');wrap.replaceChildren();
  const query=$('filter').value.trim().toLowerCase(),group=$('groups').value,onlyFavorites=$('favorites').checked;
@@ -152,7 +181,7 @@ function activate(id){
  if(!state.tabs.has(id))return;
  if(state.current!==id)closeFiles();state.current=id;selectIdentity(state.tabs.get(id).identity);
  for(const [key,tab] of state.tabs){tab.container.classList.toggle('active',key===id);tab.container.style.display=key===id?'block':'none';}
- renderTabs();
+ renderTabs();requestMetrics();
  const tab=state.tabs.get(id);if(state.view==='terminal'){tab.fit.fit();tab.terminal.focus();resizeTab(tab);}
 }
 function resizeTab(tab){if(state.view==='terminal'&&tab.ws.readyState===WebSocket.OPEN)tab.ws.send(JSON.stringify({type:'resize',cols:tab.terminal.cols,rows:tab.terminal.rows}));}
@@ -180,7 +209,8 @@ async function createTab(){
    if(!state.tabs.has(id))return;
    try{const data=JSON.parse(event.data);
     if(data.type==='data')terminal.write(data.data);
-    if(data.type==='ready'){tab.sessionId=data.session_id;tab.status='Connected';renderTabs();terminal.writeln('\r\n\x1b[32mConnected.\x1b[0m');}
+    if(data.type==='ready'){tab.sessionId=data.session_id;tab.status='Connected';renderTabs();requestMetrics();terminal.writeln('\r\n\x1b[32mConnected.\x1b[0m');}
+    if(data.type==='telemetry'){tab.telemetry=data.metrics||null;tab.telemetryReceived=Date.now();tab.telemetryUnavailable=!!data.unavailable;if(state.current===id)renderMetrics();}
     if(data.type==='error'){tab.status='Failed';renderTabs();terminal.writeln('\r\n\x1b[31m'+data.message+'\x1b[0m');}
    }catch{terminal.writeln('\r\nInvalid terminal event');}
   };

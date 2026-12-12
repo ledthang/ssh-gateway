@@ -34,3 +34,5 @@ ssh-secrets/
 known_hosts
 
 !favicon.svg
+
+!terminal-telemetry.js
