@@ -36,7 +36,7 @@
  <div class="line"><button id="testSSH" type="button" disabled>Test SSH connection</button><button id="activateSSH" class="primary" type="button" disabled>Activate account</button></div>
  <p id="setupStatus" role="status" aria-live="polite" class="description"></p>
 </div></section>
-<section data-admin-pane="agents" hidden><h2>Register agent</h2><form id="agentForm" class="controls"><input name="name" required placeholder="Agent name"><button>Create API key</button></form><small>New API key displayed once. Copy it to your agent secret manager.</small></section>
+
 <section data-admin-pane="agents" hidden><h2>Permissions</h2><form id="grantForm" class="controls"><input name="agent_id" type="number" required placeholder="Agent ID"><input name="identity_id" type="number" required placeholder="Identity ID"><select name="mode"><option value="temporary">Temporary lease</option><option value="standing">Standing, approve each command</option><option value="denied">Denied</option></select><button>Set grant</button></form></section>
 <section data-admin-pane="agents" hidden><h2>Temporary access</h2><form id="leaseForm" class="controls"><input name="agent_id" type="number" required placeholder="Agent ID"><input name="identity_id" type="number" required placeholder="Identity ID"><select name="minutes"><option>5</option><option>15</option><option selected>30</option><option>60</option><option>240</option></select><button>Create lease</button></form></section>
 
@@ -44,8 +44,7 @@
  <h2>Users and service accounts</h2>
  <form id="userForm" class="form-grid">
   <label class="field">Username<input name="username" placeholder="username" required></label>
-  <label class="field">Account type<select name="kind"><option value="human">User</option><option value="service">Service account</option></select></label>
-  <label class="field">Role<select name="role"><option value="viewer">Viewer</option><option value="operator">Operator</option><option value="admin">Administrator</option></select></label>
+  <label class="field">Account type<select name="account_type"><option value="user">User</option><option value="service">Service account</option><option value="admin">Administrator</option></select></label><p id="accountTypeHint" class="description">Signs in to the workspace and uses assigned SSH permissions.</p>
   <button class="primary">Create user</button>
  </form>
  <div id="userList"></div>
@@ -109,7 +108,6 @@ const views={
  groups:{title:'Groups',description:'Organize users and manage membership.',actions:[['groupForm','Create group'],['membershipForm','Manage membership']]},
  'user-access':{title:'User permissions',description:'Control which SSH accounts users and groups can access.',actions:[['userGrantForm','Set permission']]},
  keys:{title:'API keys',description:'Scoped credentials for applications and agents.',actions:[['apiKeyForm','Create API key']]},
- agents:{title:'MCP agents',description:'Manage agents and their API keys.',actions:[['agentForm','Register agent']]},
  grants:{title:'Agent permissions',description:'Choose which SSH accounts an MCP agent may access.',actions:[['grantForm','Set permission']]},
  leases:{title:'Access leases',description:'Temporary access for agents.',actions:[['leaseForm','Create lease']]},
  jobs:{title:'Jobs & approvals',description:'Review requested commands, execution status and pending approvals.',actions:[]},
@@ -120,16 +118,16 @@ const views={
 const forms={
  hostForm:['Add host','Enter a reachable SSH address and port.'],
  identityForm:['Add SSH account','Generate a dedicated key or select an existing mounted private key.'],
- userForm:['Create user','Choose an account type and role.'],
+ userForm:['Create user','Choose an account type.'],
  groupForm:['Create group','Create a group for shared permissions.'],
  membershipForm:['Manage membership','Add or remove a user from a group.'],
  userGrantForm:['Set user permission','Select a user or group and an SSH account.'],
  apiKeyForm:['Create API key','Choose the owner, expiration and minimum required scopes.'],
- agentForm:['Register agent','A new agent credential is shown once after creation.'],
  grantForm:['Set agent permission','Temporary access requires a lease. Standing access requires a separate administrator approval for each command and is unavailable for root.'],
  leaseForm:['Create access lease','Choose the agent, SSH account and duration.']
 };
-let adminView='hosts',latestState={hosts:[],identities:[],agents:[],grants:[],leases:[],jobs:[],audit:[]},latestUsers=[],latestGroups=[],latestMembers=[],latestGrants=[],selectedKeyOwner=null,selectedHostId=null,selectedUserId=null,selectedGroupId=null,selectedKeyId=null,selectedLegacyId=null,detailTab='overview',loaded=false,keysLoadedFor=null,userKeys=[];
+let currentAdminUserId=null;
+let adminView='hosts',latestState={hosts:[],identities:[],agents:[],grants:[],leases:[],jobs:[],audit:[]},latestUsers=[],latestGroups=[],latestMembers=[],latestGrants=[],selectedKeyOwner=null,selectedHostId=null,selectedUserId=null,selectedGroupId=null,selectedKeyId=null,detailTab='overview',loaded=false,keysLoadedFor=null,userKeys=[];
 const editor=$('editorDialog'),setupDialog=$('setupDialog'),rowDialog=$('rowDialog');
 let editorForm=null,editorBusy=false;
 function editorData(form){return {...Object.fromEntries(new FormData(form)),...JSON.parse(form.dataset.context||'{}')};}
@@ -161,7 +159,7 @@ function openEditor(id,initial={}){
  const context={};const lockable=new Set(['agent_id','host_id','user_id','group_id','subject_type','subject_id','identity_id']);
  for(const [name,value] of Object.entries(initial)){const field=editorForm.elements.namedItem(name);if(field){field.value=String(value);if(lockable.has(name)&&value!==null&&value!==''){field.disabled=true;field.dataset.contextLocked='true';context[name]=String(value);}}}
  editorForm.dataset.context=JSON.stringify(context);
- if(id==='apiKeyForm')updateOwnerScopes();
+ if(id==='apiKeyForm')updateOwnerScopes();if(id==='userForm')$('userForm').elements.namedItem('account_type').dispatchEvent(new Event('change'));
  if(id==='grantForm')updateGrantOptions();
  editor.showModal();
 }
@@ -171,10 +169,10 @@ function agentLabel(a){return a?.key_id?(a.owner_name+' / '+a.key_name):(a?.name
 function makeTab(label,active,fn){const b=button(label,fn);b.className=active?'active':'';b.setAttribute('aria-pressed',String(active));return b;}
 function showAdmin(view){
  const [route,id,tab,key]=String(view||'hosts').split('/');
- const aliases={activity:'jobs',identities:'hosts',agents:'legacy',grants:'legacy',leases:'legacy','user-access':'users',keys:'users'};
- adminView=aliases[route]||route;if(!['hosts','users','groups','legacy','jobs','audit','console','reviewer'].includes(adminView))adminView='hosts';
- selectedHostId=adminView==='hosts'&&id?Number(id):null;selectedUserId=adminView==='users'&&id?Number(id):null;selectedGroupId=adminView==='groups'&&id?Number(id):null;selectedLegacyId=adminView==='legacy'&&id?Number(id):null;selectedKeyId=selectedUserId&&key?Number(key):null;detailTab=tab||(selectedGroupId?'members':'overview');
- const nav=['groups','legacy'].includes(adminView)?'users':adminView;
+ const aliases={activity:'jobs',identities:'hosts',agents:'users',grants:'users',leases:'users',legacy:'users','user-access':'users',keys:'users'};
+ adminView=aliases[route]||route;if(!['hosts','users','groups','jobs','audit','console','reviewer'].includes(adminView))adminView='hosts';
+ selectedHostId=adminView==='hosts'&&id?Number(id):null;selectedUserId=adminView==='users'&&id?Number(id):null;selectedGroupId=adminView==='groups'&&id?Number(id):null;selectedKeyId=selectedUserId&&key?Number(key):null;detailTab=tab||(selectedGroupId?'members':'overview');
+ const nav=adminView==='groups'?'users':adminView;
  $('mobileNav').value=nav;
  for(const b of document.querySelectorAll('[data-admin-view]')){b.classList.toggle('active',b.dataset.adminView===nav);b.setAttribute('aria-current',b.dataset.adminView===nav?'page':'false');}
  $('resourceSearch').value='';notify('');updatePage();
@@ -182,28 +180,26 @@ function showAdmin(view){
  if(adminView==='reviewer')void loadReviewer();
 }
 function updatePage(){
- const h=latestState.hosts.find(h=>h.id===selectedHostId),u=latestUsers.find(u=>u.id===selectedUserId),g=latestGroups.find(g=>g.id===selectedGroupId),legacy=latestState.agents.find(a=>a.id===selectedLegacyId&&!a.key_id);
+ const h=latestState.hosts.find(h=>h.id===selectedHostId),u=latestUsers.find(u=>u.id===selectedUserId),g=latestGroups.find(g=>g.id===selectedGroupId);
  let title=views[adminView]?.title||'Users',desc=views[adminView]?.description||'',actions=[],tabs=[];
  const add=(label,fn,primary=false)=>{const b=button(label,fn);if(primary)b.className='primary';actions.push(b);};
  if(adminView==='hosts'){
   if(selectedHostId){title=h?.name||'Host';desc=h?(h.address+':'+h.port+' · '+(h.folder||'Ungrouped')):'';tabs.push(makeTab('All hosts',false,()=>navigate('hosts')));if(h){add('Move to group',async()=>{const folder=await UI.input('Move host','Enter a group name. Leave empty for Ungrouped.',h.folder||'');if(folder!==null)await action('/api/hosts/organize',{id:h.id,folder,favorite:!!h.favorite});});add('Add SSH account',()=>openEditor('identityForm',{host_id:h.id}),true);}}
   else add('Add host',()=>openEditor('hostForm'),true);
- }else if(['users','groups','legacy'].includes(adminView)){
+ }else if(['users','groups'].includes(adminView)){
   tabs=[makeTab('Users',adminView==='users'&&!selectedUserId,()=>navigate('users')),makeTab('Groups',adminView==='groups'&&!selectedGroupId,()=>navigate('groups'))];
-  if(latestState.agents.some(a=>!a.key_id))tabs.push(makeTab('Legacy keys',adminView==='legacy'&&!selectedLegacyId,()=>navigate('legacy')));
   if(selectedUserId){
-   title=u?.username||'User';desc=u?accountType(u.kind)+' · '+u.role:'';
-   tabs=[makeTab('All users',false,()=>navigate('users')), ...['overview','permissions','keys'].map(t=>makeTab(t==='overview'?'Overview':t==='permissions'?'Permissions':'API keys',detailTab===t,()=>userDetail(selectedUserId,t)))];
+   title=u?.username||'User';desc=u?accountType(u.kind,u.role)+(u.enabled?' · Active':' · Disabled'):'';
+   tabs=[makeTab('All users',false,()=>navigate('users')), ...['overview','permissions','keys'].map(t=>makeTab(t==='overview'?'Overview':t==='permissions'?'Access':'API keys',detailTab===t,()=>userDetail(selectedUserId,t)))];
    if(u){if(detailTab==='permissions')add('Set user permission',()=>openEditor('userGrantForm',{subject_type:'user',subject_id:u.id}),true);
     else if(detailTab==='keys')add('Create API key',()=>openEditor('apiKeyForm',{user_id:u.id}),true);
-    else add('Manage membership',()=>openEditor('membershipForm',{user_id:u.id}));}
+    else add('Add group',()=>openEditor('membershipForm',{user_id:u.id,enabled:'true'}));}
   }else if(selectedGroupId){
    title=g?.name||'Group';desc=g?.description||'User group';
    tabs=[makeTab('All groups',false,()=>navigate('groups')),makeTab('Members',detailTab!=='permissions',()=>groupDetail(selectedGroupId,'members')),makeTab('Permissions',detailTab==='permissions',()=>groupDetail(selectedGroupId,'permissions'))];
    if(g){if(detailTab==='permissions')add('Set permission',()=>openEditor('userGrantForm',{subject_type:'group',subject_id:g.id}),true);else add('Manage membership',()=>openEditor('membershipForm',{group_id:g.id}),true);}
-  }else if(adminView==='users'){title='Users';desc='Users and service accounts.';add('Create user',()=>openEditor('userForm'),true);}
-  else if(adminView==='groups'){title='Groups';desc='Shared access for users and service accounts.';add('Create group',()=>openEditor('groupForm'),true);add('Manage membership',()=>openEditor('membershipForm'));}
-  else{title=legacy?legacy.name:'Legacy API keys';desc='Existing standalone MCP keys. Create new keys under Users instead.';if(legacy)tabs=[makeTab('All legacy keys',false,()=>navigate('legacy'))];}
+  }else if(adminView==='users'){title='Users';desc='';add('Create user',()=>openEditor('userForm'),true);}
+  else if(adminView==='groups'){title='Groups';desc='';add('Create group',()=>openEditor('groupForm'),true);add('Manage membership',()=>openEditor('membershipForm'));}
  }
  $('adminTitle').textContent=title;$('adminDescription').textContent=desc;$('pageActions').replaceChildren(...actions);
  $('operationTabs').replaceChildren(...tabs);$('operationTabs').hidden=!tabs.length;
@@ -250,7 +246,7 @@ function choose(formId,name,items,label,placeholder){
  for(const item of items)select.add(new Option(label(item),String(item.id)));
  if([...select.options].some(o=>o.value===selected))select.value=selected;
 }
-const accountType=kind=>kind==='human'?'User':kind==='service'?'Service account':kind;
+const accountType=(kind,role)=>role==='viewer'?'Restricted (legacy)':kind==='service'?'Service account':role==='admin'?'Administrator':'User';
 const identityLabel=i=>(latestState.hosts.find(h=>h.id===i.host_id)?.name||'Host')+' / '+i.username;
 function refreshChoices(){
  choose('identityForm','host_id',latestState.hosts,h=>h.name+' · '+h.address,'Choose host');
@@ -261,7 +257,7 @@ function refreshChoices(){
  updateGrantOptions();
  choose('membershipForm','user_id',latestUsers,u=>u.username,'Choose user');
  choose('membershipForm','group_id',latestGroups,g=>g.name,'Choose group');
- choose('apiKeyForm','user_id',latestUsers,u=>u.username+' · '+accountType(u.kind),'Choose key owner');updateOwnerScopes();
+ choose('apiKeyForm','user_id',latestUsers,u=>u.username+' · '+accountType(u.kind,u.role),'Choose key owner');updateOwnerScopes();
  choose('userGrantForm','identity_id',latestState.identities,identityLabel,'Choose SSH account');
  const kind=$('userGrantForm').elements.namedItem('subject_type').value;
  choose('userGrantForm','subject_id',kind==='user'?latestUsers:latestGroups,u=>u.username||u.name,'Choose '+kind);
@@ -291,7 +287,7 @@ async function action(route,data){
   return value;
  }catch(e){notify(e.message,true);return null;}
 }
-const columnLabels={access_mode:'Access mode',access_state:'Effective access',account_state:'Status',group:'Group',account_count:'Accounts',key_status:'Status',account:'SSH account',subject:'User or group',id:'ID',name:'Name',address:'Address',port:'Port',enabled:'Status',host_id:'Host',username:'Username',agent_id:'API key',identity_id:'SSH account',requested:'Requested access',expires:'Expires',revoked:'Revoked',command:'Command',status:'Status',ts:'Time',actor:'Actor',action:'Action',target:'Target',kind:'Type',role:'Role',must_change:'Password change',description:'Description',members:'Members',subject_type:'Type',subject_id:'User or group',scopes:'Permissions',user_id:'Owner'};
+const columnLabels={access_mode:'Access mode',access_state:'Effective access',account_state:'Status',group:'Group',account_count:'Accounts',key_status:'Status',account:'SSH account',subject:'User or group',id:'ID',name:'Name',address:'Address',port:'Port',enabled:'Status',host_id:'Host',username:'Username',agent_id:'API key',identity_id:'SSH account',requested:'Requested access',expires:'Expires',revoked:'Revoked',command:'Command',status:'Status',ts:'Time',actor:'Actor',action:'Action',target:'Target',kind:'Type',role:'Role',must_change:'Password change',description:'Description',members:'Members',subject_type:'Type',subject_id:'User or group',scopes:'Scopes',groups:'Groups',user_id:'Owner'};
 const schema={
  hosts:['name','address','port','enabled'],
  identities:['host_id','username','enabled'],
@@ -434,7 +430,6 @@ async function managedAction(action,id,button){await task(button,async()=>{
  await refresh();
 });}
 
-form('agentForm','/api/agents',{});
 form('grantForm','/api/grants',{numbers:['agent_id','identity_id']});
 form('leaseForm','/api/leases',{numbers:['agent_id','identity_id','minutes']});
 
@@ -444,8 +439,8 @@ function createTable(target,items,columns,actions,actionLabel=null,linkColumn=nu
  for(const col of columns)head.append(text('th',columnLabels[col]||col));if(actions)head.append(text('th','Actions'));table.append(head);
  for(const item of items){
   const tr=document.createElement('tr');
-  for(const col of columns){let v=item[col];if(col==='enabled')v=v?'Enabled':'Disabled';if(col==='kind')v=accountType(v);if(col==='must_change'||col==='revoked')v=v?'Yes':'No';if(col==='expires'||col==='ts')v=new Date(v).toLocaleString();const cell=text('td',Array.isArray(v)?v.join(', '):v);if(col===linkColumn&&open){const link=button(String(v),()=>open(item));link.className='resource-link';cell.replaceChildren(link);}tr.append(cell);}
-  if(actions){const td=document.createElement('td');actions(item,td);tr.append(td);addActions(td,actionLabel?actionLabel(item):item.username||item.name||item.account||'permission');}indexRow(tr);if(!actions)tr.dataset.search=tr.textContent.toLowerCase();table.append(tr);
+  for(const col of columns){let v=item[col];if(col==='enabled')v=v?'Enabled':'Disabled';if(col==='kind')v=accountType(v,item.role);if(col==='must_change'||col==='revoked')v=v?'Yes':'No';if(col==='expires'||col==='ts')v=new Date(v).toLocaleString();const cell=text('td',Array.isArray(v)?v.join(', '):v);if(col===linkColumn&&open){const link=button(String(v),()=>open(item));link.className='resource-link';cell.replaceChildren(link);}tr.append(cell);}
+  if(actions){const td=document.createElement('td');actions(item,td);tr.append(td);addActions(td,actionLabel?actionLabel(item):item.username||item.name||item.account||'permission');}indexRow(tr);if(!actions)tr.dataset.search=tr.textContent.toLowerCase();if(open){tr.classList.add('resource-row');tr.addEventListener('click',e=>{if(!e.target.closest('button,select,a,input'))open(item);});}table.append(tr);
  }
  if(!items.length){const tr=document.createElement('tr'),td=text('td','No entries');td.colSpan=columns.length+(actions?1:0);td.className='empty-row';tr.append(td);table.append(tr);}root.append(table);applyFilter();
 }
@@ -520,14 +515,9 @@ function renderUserMcpAccess(root,user){
  const note=text('p','MCP access is scoped to the API key. Standing access does not auto-approve commands. User and group grants do not imply MCP access.');note.className='description';holder.append(field,note);root.append(holder);renderKeyAccess(root,selected);
 }
 function renderAccess(){
- const root=$('identityTables');root.replaceChildren();if(!['users','groups','legacy'].includes(adminView))return;
- if(adminView==='legacy'){
-  const items=latestState.agents.filter(a=>!a.key_id);
-  if(selectedLegacyId){const a=items.find(a=>a.id===selectedLegacyId);if(a){section(root,'Legacy key','legacyDetails');createTable('legacyDetails',[a],['name','enabled'],(item,td)=>{td.append(button(item.enabled?'Disable':'Enable',()=>action('/api/toggle',{type:'agent',id:item.id,enabled:!item.enabled})),button('Rotate key',async()=>{if(await UI.confirm('Rotate legacy key?','The old token, active leases and standing access will be revoked.'))await action('/api/agents/rotate',{id:item.id});}));});renderKeyAccess(root,a);}}
-  else{section(root,'Legacy API keys','legacyList');createTable('legacyList',items,['name','enabled'],(a,td)=>td.append(button('Open',()=>navigate('legacy/'+a.id))),null,'name',a=>navigate('legacy/'+a.id));}return;
- }
- if(adminView==='users'&&!selectedUserId){section(root,'Users','userList');createTable('userList',latestUsers,['username','kind','role','enabled'],(item,td)=>td.append(button('Open',()=>userDetail(item.id))),null,'username',item=>userDetail(item.id));return;}
- if(adminView==='groups'&&!selectedGroupId){section(root,'Groups','groupsList');createTable('groupsList',latestGroups.map(g=>({...g,members:latestMembers.filter(m=>m.group_id===g.id).length})),['name','description','members'],(g,td)=>td.append(button('Open',()=>groupDetail(g.id))),null,'name',g=>groupDetail(g.id));return;}
+ const root=$('identityTables');root.replaceChildren();if(!['users','groups'].includes(adminView))return;
+ if(adminView==='users'&&!selectedUserId){section(root,'Users','userList');createTable('userList',latestUsers.map(item=>({...item,groups:latestMembers.filter(m=>m.user_id===item.id).map(m=>latestGroups.find(g=>g.id===m.group_id)?.name||'').filter(Boolean)})),['username','kind','groups','enabled'],null,null,'username',item=>userDetail(item.id));return;}
+ if(adminView==='groups'&&!selectedGroupId){section(root,'Groups','groupsList');createTable('groupsList',latestGroups.map(g=>({...g,members:latestMembers.filter(m=>m.group_id===g.id).length})),['name','description','members'],null,null,'name',g=>groupDetail(g.id));return;}
  if(selectedGroupId){const g=latestGroups.find(g=>g.id===selectedGroupId);if(!g)return;if(detailTab==='permissions'){renderPermissions(root,'group',g.id);return;}
   section(root,'Members','memberRows');createTable('memberRows',latestMembers.filter(m=>m.group_id===g.id).map(m=>({...m,username:latestUsers.find(u=>u.id===m.user_id)?.username||'Unknown user'})),['username'],(m,td)=>td.append(button('Remove',()=>action('/api/groups/member',{user_id:m.user_id,group_id:g.id,enabled:false}))));return;}
  const u=latestUsers.find(u=>u.id===selectedUserId);if(!u)return;
@@ -541,7 +531,16 @@ function renderAccess(){
   });
   return;
  }
- section(root,'Account','userOverview');createTable('userOverview',[u],['username','kind','role','enabled','must_change'],userActions);
+ const overview=section(root,'Account','userOverview');overview.className='account-properties';
+ const property=(label,value,control)=>{const row=document.createElement('div');row.className='account-property';row.append(text('span',label),text('strong',value));if(control)row.append(control);overview.append(row);};
+ property('Type',accountType(u.kind,u.role));
+ const status=button(u.enabled?'Disable':'Enable',async()=>{if(await UI.confirm((u.enabled?'Disable ':'Enable ')+u.username+'?',u.enabled?'Sessions and API keys will be revoked.':'Revoked keys stay revoked.'))await action('/api/users/update',{id:u.id,enabled:!u.enabled});});status.disabled=u.id===currentAdminUserId;
+ property('Status',u.enabled?'Active':'Disabled',status);
+ if(u.kind==='human'){
+ const reset=button('Reset password',async()=>{if(await UI.confirm('Reset password for '+u.username+'?','Existing sessions and API keys will be revoked.'))await action('/api/users/reset',{id:u.id});});property('Password',u.must_change?'Change required':'Configured',reset);
+ }
+ const change=button(u.role==='admin'?'Remove administrator':u.role==='viewer'?'Enable assigned access':'Make administrator',async()=>{const role=u.role==='admin'||u.role==='viewer'?'operator':'admin';if(await UI.confirm('Change privileges?',role==='admin'?'Grant administrator privileges and revoke existing keys and sessions.':'Change privileges and revoke existing keys and sessions. Review SSH grants before proceeding.'))await action('/api/users/update',{id:u.id,role});});change.disabled=u.id===currentAdminUserId;
+ if(u.kind==='human'||u.role==='viewer')property('Privileges',u.role==='viewer'?'Restricted':u.role==='admin'?'Full administration':'Assigned permissions',change);
  section(root,'Groups','userMemberships');createTable('userMemberships',latestMembers.filter(m=>m.user_id===u.id).map(m=>({...m,name:latestGroups.find(g=>g.id===m.group_id)?.name||'Unknown group'})),['name'],(m,td)=>td.append(button('Remove',()=>action('/api/groups/member',{user_id:u.id,group_id:m.group_id,enabled:false}))));
 }
 async function refreshIdentities(){
@@ -555,6 +554,7 @@ async function refreshKeys(userId){
  selectedKeyOwner=userId;
  try{const keys=await api('/api/keys?user_id='+encodeURIComponent(userId));if(selectedKeyOwner!==userId||selectedUserId!==userId)return;keysLoadedFor=userId;userKeys=keys;renderAccess();}catch(e){notify(e.message,true);}
 }
+$('userForm').elements.namedItem('account_type').addEventListener('change',e=>{$('accountTypeHint').textContent=({user:'Signs in to the workspace and uses assigned SSH permissions.',service:'Uses scoped API keys; cannot sign in to the WebUI.',admin:'Full administration and SSH access.'})[e.target.value];});
 for(const [id,route,numbers] of [
  ['userForm','/api/users',[]],['groupForm','/api/groups',[]],
  ['membershipForm','/api/groups/member',['user_id','group_id']],
@@ -563,6 +563,7 @@ for(const [id,route,numbers] of [
  $(id).addEventListener('submit',async e=>{
   e.preventDefault();
   const data=editorData(e.target);
+  if(id==='userForm'){const type=data.account_type;delete data.account_type;data.kind=type==='service'?'service':'human';data.role=type==='admin'?'admin':'operator';}
   for(const k of numbers)data[k]=Number(data[k]);
   if(data.enabled!==undefined)data.enabled=data.enabled==='true';
   if(editorBusy)return;editorBusy=true;const submit=e.target.querySelector('button:not([type]),button[type=submit]');submit.disabled=true;try{await action(route,data);}finally{editorBusy=false;submit.disabled=false;}
@@ -639,7 +640,7 @@ $('reviewerTest').addEventListener('click',()=>void reviewerTask(async()=>{
 updateReviewerForm();
 
 $('signout').addEventListener('click',()=>void GatewayAuth.logout());
-GatewayAuth.ready.then(u=>{
+GatewayAuth.ready.then(u=>{currentAdminUserId=u.id;
  $('whoami').textContent=u.username;
  showAdmin(location.hash.slice(1)||'hosts');return Promise.all([refresh(),refreshIdentities()]);
 }).catch(e=>notify(e.message));

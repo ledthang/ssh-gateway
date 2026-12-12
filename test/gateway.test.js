@@ -270,6 +270,7 @@ test('agent key rotation invalidates previous credentials and in-flight leases w
 test('linked MCP credentials must remain active even while a lease is valid',()=>{
  const owner=server.auth.api(adminAccount,'/api/users',{username:'example-automation',kind:'service',role:'operator'}).user;
  const key=server.auth.api(adminAccount,'/api/keys/create',{name:'example-mcp',user_id:owner.id,scopes:['mcp:call'],expires_days:1});
+ assert.throws(()=>adminAPI('POST','/api/agents/rotate',{id:key.agent_id}),/Rotate the owning API key instead/);
  const h=adminAPI('POST','/api/hosts',{name:'credential-example',address:'192.0.2.70'}).id;
  const i=adminAPI('POST','/api/identities',{host_id:h,username:'operator',key_path:'/nonexistent/key'}).id;
  adminAPI('POST','/api/toggle',{type:'host',id:h,enabled:true});

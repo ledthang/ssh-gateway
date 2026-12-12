@@ -386,6 +386,7 @@ function adminAPI(method,route,d,actor='admin'){
  if(route==='/api/agents/rotate'){
   const id=num(d.id);
   if(!one('SELECT id FROM agents WHERE id=?',id))err('Agent not found',404);
+   if(one('SELECT id FROM web_keys WHERE agent_id=?',id))err('Rotate the owning API key instead',409);
   const token='sgm_'+crypto.randomBytes(32).toString('base64url');
   exec('UPDATE agents SET hash=? WHERE id=?',hash(token),id);
   // Credential compromise recovery: existing leases, cached command grants,
@@ -609,11 +610,17 @@ const server=http.createServer(async(req,res)=>{
    audit('user:'+outcome.user.id,'web.login',outcome.user.username);
    return send(res,200,outcome);
   }
-  const actor=webAuth.authenticate(req);
+  let actor=webAuth.authenticate(req);
 
   if(!actor)return send(res,401,{error:'Login required'});
   if(req.method==='POST'&&pathname!=='/api/auth/login'&&!webAuth.csrf(actor,req))return send(res,403,{error:'Invalid CSRF token'});
   const data=req.method==='POST'?await readWithLimit(req,pathname==='/api/sftp/upload'?12*1024*1024:65536):{};
+  if(req.method==='POST'){
+   const current=webAuth.authenticate(req);
+   if(!current||!webAuth.stillActive(current))return send(res,401,{error:'Session or API key expired'});
+   if(!webAuth.csrf(current,req))return send(res,403,{error:'Invalid CSRF token'});
+   actor=current;
+  }
   if(pathname==='/api/auth/logout'){webFeatures.revokeUserSessions(actor.id);audit('user:'+actor.id,'web.logout',actor.id);return send(res,200,webAuth.logout(res,actor));}
   if(pathname==='/api/auth/me')return send(res,200,webAuth.read(actor,pathname));
   if(pathname==='/api/auth/session'&&req.method==='GET')return send(res,200,webAuth.rotateCsrf(actor));
