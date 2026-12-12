@@ -84,7 +84,7 @@ function promiseSSH(identity, getTarget, knownHosts) {
 }
 
 function installWebFeatures(server, deps) {
-  const { db, DIR, ADMIN, one, many, exec, audit } = deps;
+  const { db, DIR, one, many, exec, audit, webAuth } = deps;
   ensureSchema(db);
   const knownHosts = process.env.SSH_KNOWN_HOSTS || path.resolve(DIR, 'known_hosts');
   const getTarget = id => one(
@@ -103,6 +103,19 @@ function installWebFeatures(server, deps) {
     for (const [k, t] of tickets) if (t.expires < Date.now()) tickets.delete(k);
   };
 
+  function authorized(entry){
+    const actor=entry?.actor;
+    return actor&&webAuth.stillActive(actor)&&webAuth.canIdentity(actor,entry.identity);
+  }
+  function revokeUserSessions(userId=null){
+    for(const [sid,session] of sessions){
+      if(userId!==null&&session.actor.id!==userId)continue;
+      try{session.ws.close(4003,'User permissions changed');}catch{}
+      try{session.conn?.end();}catch{}
+      sessions.delete(sid);
+    }
+    for(const [id,t] of tickets)if(userId===null||t.actor.id===userId)tickets.delete(id);
+  }
   function revokeSessions(identityId = null) {
     for (const [sessionId, session] of sessions) {
       if (identityId !== null && session.identity !== identityId) continue;
@@ -124,11 +137,11 @@ function installWebFeatures(server, deps) {
       const token = bearer.slice(4);
       const entry = tickets.get(keyHash(token));
       tickets.delete(keyHash(token)); // single-use, consumed even when the attempt fails
-      if (!entry || entry.expires < Date.now() || !getTarget(entry.identity) ||
+      if (!entry || entry.expires < Date.now() || !getTarget(entry.identity) || !authorized(entry) ||
           sessions.size >= MAX_SESSIONS) return socket.destroy();
       wss.handleUpgrade(req, socket, head, ws => {
         const sessionId = crypto.randomUUID();
-        const session = { ws, conn: null, identity: entry.identity, lastActive: Date.now() };
+        const session = { ws, conn: null, identity: entry.identity, actor: entry.actor, lastActive: Date.now() };
         sessions.set(sessionId, session);
         const emit = msg => {
           if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
@@ -142,7 +155,7 @@ function installWebFeatures(server, deps) {
           try { session.conn?.end(); } catch {}
         });
         promiseSSH(entry.identity, getTarget, knownHosts).then(({ conn, t }) => {
-          if (!sessions.has(sessionId) || !getTarget(entry.identity)) return conn.end();
+          if (!sessions.has(sessionId) || !getTarget(entry.identity) || !authorized(entry)) return conn.end();
           session.conn = conn;
           const shellOptions = {
             term: 'xterm-256color', cols: entry.cols, rows: entry.rows
@@ -181,7 +194,7 @@ function installWebFeatures(server, deps) {
   setInterval(() => {
     expiredTickets();
     for (const [id, session] of sessions) {
-      if (Date.now() - session.lastActive > IDLE_TIMEOUT_MS || !getTarget(session.identity)) {
+      if (Date.now() - session.lastActive > IDLE_TIMEOUT_MS || !getTarget(session.identity) || !authorized(session)) {
         try { session.ws.close(4000, 'Session expired or revoked'); } catch {}
         try { session.conn?.end(); } catch {}
         sessions.delete(id);
@@ -193,9 +206,10 @@ function installWebFeatures(server, deps) {
     res.writeHead(error.status || 500, { 'content-type': 'application/json', 'cache-control': 'no-store' });
     res.end(JSON.stringify({ error: error.status ? error.message : 'SSH operation failed' }));
   };
-  const required = (id) => {
+  const required = (id,actor) => {
     const identity = validateIdentity(id);
-    if (!getTarget(identity)) throw Object.assign(new Error('SSH identity or host disabled'), { status: 403 });
+    if (!getTarget(identity) || !webAuth.canIdentity(actor,identity))
+      throw Object.assign(new Error('SSH identity not granted'), { status: 403 });
     return identity;
   };
   const requestNumber = value => {
@@ -217,16 +231,16 @@ function installWebFeatures(server, deps) {
     sftp[method](...args, (error, ...values) =>
       error ? reject(error) : resolve(values.length < 2 ? values[0] : values)));
 
-  async function handle(req, res, pathname, body) {
+  async function handle(req, res, pathname, body, actor) {
     if (req.method !== 'POST') return false;
     if (pathname === '/api/terminal/ticket') {
-      const identity = required(body.identity_id);
+      const identity = required(body.identity_id,actor);
       expiredTickets();
       if (tickets.size >= 100 || sessions.size >= MAX_SESSIONS)
         throw Object.assign(new Error('Terminal session limit exceeded'), { status: 429 });
       const token = crypto.randomBytes(32).toString('base64url');
       tickets.set(keyHash(token), {
-        identity, expires: Date.now() + TICKET_TTL_MS,
+        identity, actor: {...actor}, expires: Date.now() + TICKET_TTL_MS,
         cols: Math.max(10, Math.min(500, requestNumber(body.cols || 100))),
         rows: Math.max(5, Math.min(250, requestNumber(body.rows || 30)))
       });
@@ -245,7 +259,7 @@ function installWebFeatures(server, deps) {
       return { ok: true };
     }
     if (!pathname.startsWith('/api/sftp/')) return false;
-    const identity = required(body.identity_id), remotePath = validateRemotePath(body.path);
+    const identity = required(body.identity_id,actor), remotePath = validateRemotePath(body.path);
     const action = pathname.slice('/api/sftp/'.length);
     if (!['list','stat','download','upload','mkdir','rename','remove'].includes(action))
       throw Object.assign(new Error('Unknown SFTP operation'), { status: 404 });
@@ -309,6 +323,6 @@ function installWebFeatures(server, deps) {
       wss.close(()=>{clearTimeout(timeout);resolve();});
     });
   }
-  return { handle, revokeSessions, sessions, getTarget, shutdown };
+  return { handle, revokeSessions, revokeUserSessions, sessions, getTarget, shutdown };
 }
 module.exports = { installWebFeatures, validateRemotePath, parseKnownHostKeys };
