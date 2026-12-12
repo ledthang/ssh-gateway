@@ -155,8 +155,10 @@ async function execute(id){
  const result=await new Promise(resolve=>{child.once('error',e=>resolve({code:null,error:e.message}));child.once('close',(code,signal)=>resolve({code,signal}));});
  clearTimeout(timeout);running.delete(id);
  const status=!allowed(j.agent_id,j.identity_id)||!leaseValid(j.lease_id,j.agent_id,j.identity_id)?'revoked':result.code===0?'completed':'failed';
- exec('UPDATE jobs SET status=?,stdout=?,stderr=?,exit_code=? WHERE id=?',status,out,(errors+(result.error||'')).slice(0,65536),result.code,id);
+ // The terminal status is published LAST: get_job clients and test teardown
+ // may act immediately when they observe completion.
  audit('system','command.finish',id);
+ exec('UPDATE jobs SET status=?,stdout=?,stderr=?,exit_code=? WHERE id=?',status,out,(errors+(result.error||'')).slice(0,65536),result.code,id);
 }
 function adminAPI(method,route,d){
  if(method==='GET'&&route==='/api/state')return {
