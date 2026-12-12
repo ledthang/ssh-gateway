@@ -62,9 +62,13 @@ npm test
 npm run check
 ```
 
+### Optional AI reviewer (experimental)
+
+Set `AI_REVIEW_URL` to an OpenAI-compatible chat completions URL, `AI_REVIEW_MODEL` to the model ID, and optionally `AI_REVIEW_KEY` as an environment secret. The gateway never allows the model to expand permissions, grant SSH leases, or approve root commands. Only exact pre-approved read-only command **shapes** are eligible for model-assisted auto-approval; all other commands go to human approval. Missing endpoint, invalid JSON, errors, or timeout fail closed into the human-review queue. The model receives the candidate command and SSH username, not secrets or host address. Do not connect an endpoint you do not trust with command metadata.
+
 ## Security limitations — must resolve before production
 
-- Current implementation uses a human-review queue, **not yet an AI reviewer**. Model-based review is intentionally disabled until the deterministic authorization, prompt-injection and structured-response tests are implemented.
+- Optional bounded AI reviewer supports only a narrow, deterministic non-root read-only command subset. It is **not** a general-purpose shell safety checker. AI is disabled unless configured, and any model uncertainty falls back to human review. Root commands always require human approval. Independent adversarial testing is still required.
 - SSH commands execute remotely through the user's shell. Human-approved commands can have arbitrary side effects. Never treat shell command text as a sandbox.
 - Active SSH process cancellation is best effort; descendants already detached on the remote host may survive. Closing local SSH does not guarantee remote process termination.
 - Single administrator bearer token has no separate admin accounts, CSRF-aware cookie login, recovery workflow, or built-in MFA.
