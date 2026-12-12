@@ -9,7 +9,7 @@ A dense remote-access client for operators, not a landing page. Preserve termina
 - Native system UI typography, 14px UI / 12px secondary; monospace for terminal and credentials. Radius 4px; 8–12px working gaps.
 
 ## Structure
-Workspace: one header, collapsible folder tree with named SSH identities, full-height terminal, tab strip, status line; separate files and account views. Administration: persistent navigation, flat labeled forms and resource tables; keep creation and permissions explicit. Login: a standalone form without workspace DOM, decoration or unrelated content.
+Workspace: one header, collapsible folder tree with named SSH identities, full-height terminal, tab strip, status line; separate files and account views. Administration: grouped persistent sidebar, one resource list per route, compact page title/description, search, and resource-specific actions. Keep create forms in native modal editors; use a dedicated setup dialog and a Manage dialog for multi-action rows. Login: a standalone form without workspace DOM, decoration or unrelated content.
 
 ## Interaction
 Selection and connection are separate actions. Enter or double-click connects; the explicit Connect button is always available for selected enabled accounts. Show disabled controls rather than invite requests that will fail. No automatic SSH connections on host selection. Use named resources, visible input labels, and permissions checkboxes. Credentials use a one-time modal, never a general notification. Destructive actions require confirmation; no background credential copying or saving.
@@ -17,4 +17,6 @@ Selection and connection are separate actions. Enter or double-click connects; t
 ## Refused defaults
 No decorative gradients, card dashboard, editorial hero, emoji illustrations, giant whitespace, all-caps microheadings or remote assets. Neutral technical chrome is intentional. Scanner findings are heuristics, not authority. Preserve existing auth, host-key verification, backend deny-by-default and permissions. Screenshots/test fixtures must be synthetic.
 
-Managed SSH setup is an inline task sequence under the account form: generate, copy public setup command, independently verify host identity, test, activate. Resume incomplete setups from the account table. Keep errors next to the relevant task and never render private key material.
+Managed SSH setup is a dedicated modal task sequence: generate, copy public setup command, independently verify host identity, test, activate. Resume incomplete setups from the account table. Keep errors next to the relevant task and never render private key material.
+
+Resource-first administration is inspired by MCPHub's separated management routes and server editor dialogs, without copying code or branding. Hosts, SSH accounts, users, groups, user permissions, API keys, MCP agents, agent permissions, leases, jobs, audit and console have distinct navigation entries. Preserve the terminal-first workspace and existing permission semantics; no new dependencies.
