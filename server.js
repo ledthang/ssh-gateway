@@ -205,6 +205,17 @@ function adminAPI(method,route,d){
   const token='sgm_'+crypto.randomBytes(32).toString('base64url'),r=exec('INSERT INTO agents(name,hash) VALUES(?,?)',str(d.name,64),hash(token));
   audit('admin','agent.create',r.lastInsertRowid);return{id:Number(r.lastInsertRowid),token};
  }
+ if(route==='/api/agents/rotate'){
+  const id=num(d.id);
+  if(!one('SELECT id FROM agents WHERE id=?',id))err('Agent not found',404);
+  const token='sgm_'+crypto.randomBytes(32).toString('base64url');
+  exec('UPDATE agents SET hash=? WHERE id=?',hash(token),id);
+  // Credential compromise recovery: existing leases, cached command grants,
+  // pending jobs, and running SSH processes must not survive rotation.
+  revoke(id,null);
+  audit('admin','agent.rotate',id);
+  return {id,token};
+ }
  if(route==='/api/grants'){
   const a=num(d.agent_id),i=num(d.identity_id),on=d.enabled===true?1:0;
   exec('INSERT INTO grants(agent_id,identity_id,enabled) VALUES(?,?,?) ON CONFLICT(agent_id,identity_id) DO UPDATE SET enabled=excluded.enabled',a,i,on);
