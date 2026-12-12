@@ -16,7 +16,7 @@ input{min-width:120px}input[type=number]{width:80px;min-width:40px}
 @media(max-width:760px){.sidebar{grid-template-columns:1fr}}
 .terminal-input{width:75%;flex:1}.console-options{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 code{font-family:monospace}
-</style></head><body>
+</style><style>html:not(.gateway-authenticated) body > :not(#gateway-login){display:none!important}</style></head><body>
 <header><h1>SSH Gateway</h1><div class="controls"><span id="whoami"></span><button id="signout" type="button">Log out</button><button id="refresh">Refresh</button></div></header>
 <p>Web-based SSH host manager and command console. MCP is an optional agent integration.</p>
 <section>
