@@ -47,6 +47,7 @@ try{
 }catch(e){db.exec('ROLLBACK');throw e;}
 db.exec('CREATE INDEX IF NOT EXISTS jobs_lease_id ON jobs(lease_id);');
 db.exec('CREATE TABLE IF NOT EXISTS command_reviews(job_id TEXT PRIMARY KEY REFERENCES jobs(id),policy_revision TEXT NOT NULL,settings_revision INTEGER NOT NULL,binding TEXT NOT NULL,classification TEXT NOT NULL,risk_score INTEGER,reason TEXT NOT NULL,auto_approved INTEGER NOT NULL DEFAULT 0)');
+db.exec('CREATE TABLE IF NOT EXISTS discord_decisions(job_id TEXT PRIMARY KEY REFERENCES jobs(id),revision INTEGER NOT NULL,user_id INTEGER NOT NULL,discord_id TEXT NOT NULL,channel_id TEXT NOT NULL,binding TEXT NOT NULL)');
 db.exec("CREATE TABLE IF NOT EXISTS console_jobs(id TEXT PRIMARY KEY,identity_id INTEGER,command TEXT,status TEXT,created INTEGER,stdout TEXT,stderr TEXT,exit_code INTEGER,completed INTEGER)");
 // Replaying an uncertain execution on restart is unsafe: require explicit resubmission.
 db.exec("UPDATE jobs SET status='interrupted' WHERE status IN ('queued','running','cancelling');");
@@ -287,6 +288,10 @@ async function execute(id){
  if(!validJob(j,t)){exec("UPDATE jobs SET status='denied' WHERE id=?",id);return;}
  if(hardDenied(j.agent_id,j.identity_id,j.command)){exec("UPDATE jobs SET status='denied' WHERE id=?",id);return;}
  if(j.expires<=Date.now()){exec("UPDATE jobs SET status='expired' WHERE id=?",id);return;}
+ const external=one('SELECT * FROM discord_decisions WHERE job_id=?',id);
+ if(external&&(!discord.authorizedDecision(external)||!standingReviewer(j.agent_id,external.user_id)||external.binding!==reviewBinding(j,t))){
+  transaction(()=>{exec("UPDATE jobs SET status='pending',standing_approver=NULL WHERE id=?",id);exec('DELETE FROM discord_decisions WHERE job_id=?',id);audit('system','approval.discord.stale',id);});return;
+ }
  const review=one('SELECT * FROM command_reviews WHERE job_id=? AND auto_approved=1',id);
  if(review){const config=reviewer.settings();if(!config.enabled||review.settings_revision!==config.revision||review.policy_revision!==approval.revision||review.binding!==reviewBinding(j,t)||manualApproval(j.agent_id,j.identity_id)||!aiCandidate(j.command,t.username)){
   transaction(()=>{exec("UPDATE jobs SET status='pending' WHERE id=?",id);exec("UPDATE command_reviews SET auto_approved=0,reason='policy_changed' WHERE job_id=?",id);audit('ai-reviewer','approval.stale',id);});return;
@@ -518,7 +523,10 @@ function adminAPI(method,route,d,actor='admin',source=null){
     exec('INSERT INTO command_grants(agent_id,identity_id,command_hash,expires,lease_id) VALUES(?,?,?,?,?) ON CONFLICT(agent_id,identity_id,command_hash) DO UPDATE SET expires=excluded.expires,lease_id=excluded.lease_id',j.agent_id,j.identity_id,hash(j.command),Math.min(Date.now()+minutes*60000,one('SELECT expires FROM leases WHERE id=?',j.lease_id).expires),j.lease_id);
    }
    audit(actor,'approval.'+status,id);
-   if(source)audit(actor,'approval.discord',JSON.stringify({job:id,decision:status,discord_id:source.discord_id,channel_id:source.channel_id}));
+   if(source){
+    if(status==='queued')exec('INSERT INTO discord_decisions(job_id,revision,user_id,discord_id,channel_id,binding) VALUES(?,?,?,?,?,?)',id,source.revision,source.user_id,source.discord_id,source.channel_id,source.binding);
+    audit(actor,'approval.discord',JSON.stringify({job:id,decision:status,discord_id:source.discord_id,channel_id:source.channel_id}));
+   }
   });
   if(status==='queued')void execute(id);return{status};
  }
@@ -760,10 +768,12 @@ server.auth=webAuth;
 const discord=discordApproval.install({db,dir:DIR,transaction,audit,
  adminId:name=>one("SELECT id FROM web_users WHERE username=? AND kind='human' AND role='admin' AND enabled=1 AND must_change=0",name)?.id,
  inspect:id=>{const j=one('SELECT * FROM jobs WHERE id=?',id);if(!j)return null;const t=allowed(j.agent_id,j.identity_id),principal=activeAgent('id',j.agent_id);return {...j,binding:validJob(j,t,false)&&!hardDenied(j.agent_id,j.identity_id,j.command)?reviewBinding(j,t):null,owner_id:principal?.user_id,target:t?t.username+'@'+t.address+':'+t.port:'Unavailable',requester:principal?.name,reason:one('SELECT reason FROM command_reviews WHERE job_id=?',id)?.reason};},
- decide:({job_id,binding,user_id,approve,discord_id,channel_id})=>{
+ decide:({job_id,binding,user_id,approve,discord_id,channel_id,revision})=>{
   const j=one("SELECT * FROM jobs WHERE id=? AND status='pending'",job_id),t=j&&allowed(j.agent_id,j.identity_id);
   if(!j||j.expires<=Date.now()||!standingReviewer(j.agent_id,user_id)||!validJob(j,t,false)||hardDenied(j.agent_id,j.identity_id,j.command)||reviewBinding(j,t)!==binding)err('Request unavailable',403);
-  return adminAPI('POST','/api/approvals',{job_id,approve},'user:'+user_id,{discord_id,channel_id});
+  const source={discord_id,channel_id,revision,user_id,binding};
+  if(!discord.authorizedDecision(source))err('Discord authorization changed',403);
+  return adminAPI('POST','/api/approvals',{job_id,approve},'user:'+user_id,source);
  }});
 // Explicit shutdown is required before closing SQLite (in tests and service
 // lifecycle), because unref'd maintenance timers still fire while sockets live.

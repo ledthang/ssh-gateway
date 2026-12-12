@@ -51,7 +51,7 @@ function notification(job,c){
  if(c.web_url)buttons.push({type:2,style:5,label:'Open WebUI',url:c.web_url+'/admin#jobs'});
  return {exact,payload:{content,allowed_mentions:{parse:[]},components:buttons.length?[{type:1,components:buttons}]:[]}};
 }
-function install({db,dir,env=process.env,transaction,audit,adminId,inspect,decide,transport=rest,connect=url=>new WebSocket(url,{maxPayload:1024*1024,followRedirects:false,handshakeTimeout:5000}),autoStart=true}){
+function install({db,dir,env=process.env,adminId,inspect,decide,transport=rest,connect=url=>new WebSocket(url,{maxPayload:1024*1024,followRedirects:false,handshakeTimeout:5000}),autoStart=true}){
  db.exec("CREATE TABLE IF NOT EXISTS discord_settings(id INTEGER PRIMARY KEY CHECK(id=1),revision INTEGER NOT NULL,enabled INTEGER NOT NULL,config TEXT NOT NULL,secret_box TEXT); CREATE TABLE IF NOT EXISTS discord_deliveries(job_id TEXT PRIMARY KEY,revision INTEGER NOT NULL,binding TEXT NOT NULL,exact INTEGER NOT NULL,channel_id TEXT NOT NULL,message_id TEXT,finished INTEGER NOT NULL DEFAULT 0)");
  const get=db.prepare('SELECT * FROM discord_settings WHERE id=1');
  const empty={guild_id:'',channel_id:'',web_url:'',approvers:[],disclose:[]};
@@ -65,6 +65,7 @@ function install({db,dir,env=process.env,transaction,audit,adminId,inspect,decid
   return {...cfg,revision:row?.revision??0,enabled:!!row?.enabled&&!!token,configured:!!row?.enabled,has_token:!!row?.secret_box,token};
  }
  function summary(){const {token,...cfg}=settings();return {...cfg,connected:ready&&connectRevision===cfg.revision,status:cfg.enabled?status:'Disabled',can_store_secret:!!key()};}
+ function authorizedDecision(record){if(closed)return false;const c=settings();return c.enabled&&record.revision===c.revision&&record.channel_id===c.channel_id&&c.approvers.some(a=>a.discord_id===record.discord_id&&a.user_id===record.user_id&&adminId(a.username)===a.user_id);}
  function save(data){
   const old=settings();
   if(!Number.isInteger(data.revision)||data.revision!==old.revision)bad('Discord settings changed. Refresh before saving.',409);
@@ -131,7 +132,7 @@ function install({db,dir,env=process.env,transaction,audit,adminId,inspect,decid
    const channel=await transport(c.token,'GET','/channels/'+c.channel_id);
    if(!privateChannel(channel,c)||!authorized())return;
    // Revalidate the live immutable request and principal again in the server.
-   decide({job_id:id,binding:rowFor(id).binding,user_id:mapped.user_id,approve:match[1]==='a',discord_id:uid,channel_id:c.channel_id});
+   decide({job_id:id,binding:rowFor(id).binding,user_id:mapped.user_id,approve:match[1]==='a',discord_id:uid,channel_id:c.channel_id,revision:c.revision});
   }catch{/* A concurrent WebUI decision or revocation wins. */}
  }
  function open(c,expectedBot){
@@ -187,6 +188,6 @@ function install({db,dir,env=process.env,transaction,audit,adminId,inspect,decid
   }catch{status='Discord unavailable';disconnect(30000);}finally{busy=false;}
  }
  async function shutdown(){closed=true;if(tickTimer)clearInterval(tickTimer);disconnect();while(busy)await new Promise(resolve=>setTimeout(resolve,25));await Promise.allSettled([...interactions]);}
- return {summary,save,changed,test,tick,shutdown};
+ return {summary,save,changed,test,tick,shutdown,authorizedDecision};
 }
 module.exports={install,notification,allowedCommand,privateChannel};

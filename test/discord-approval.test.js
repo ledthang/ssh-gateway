@@ -51,10 +51,11 @@ test('explicit disclosure only; arbitrary and compound commands are never sent o
 test('settings encrypt token, reject stale revisions and revoke old buttons on disable',async t=>{
  const f=fixture(t);await f.start();
  assert.equal(f.service.summary().connected,true);assert.equal(Object.hasOwn(f.service.summary(),'token'),false);
+ const decision={revision:1,channel_id:channel,discord_id:person,user_id:1};assert.equal(f.service.authorizedDecision(decision),true);f.active(false);assert.equal(f.service.authorizedDecision(decision),false);f.active(true);
  assert.ok(!JSON.stringify(f.db.prepare('SELECT * FROM discord_settings').get()).includes(credential));
  assert.throws(()=>f.service.save(f.cfg),/changed/);
  f.service.save({revision:1,enabled:false});f.service.changed();
- assert.equal(f.service.summary().enabled,false);assert.equal(f.service.summary().has_token,true);
+ assert.equal(f.service.summary().enabled,false);assert.equal(f.service.summary().has_token,true);assert.equal(f.service.authorizedDecision(decision),false);
  f.service.save({revision:2,enabled:false,token:null});assert.equal(f.service.summary().has_token,false);
 });
 test('authenticated Gateway click is message-bound and consumed once, with resolved message update',async t=>{
