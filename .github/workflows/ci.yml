@@ -18,6 +18,8 @@ jobs:
       - run: npm install --ignore-scripts --no-audit --no-fund
       - run: npm test
       - run: npm run check
+      - name: Audit production dependencies
+        run: npm audit --omit=dev --audit-level=high
   secret-scan:
     runs-on: ubuntu-latest
     steps:
@@ -28,6 +30,9 @@ jobs:
         uses: gitleaks/gitleaks-action@v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_ENABLE_COMMENTS: 'false'
+          GITLEAKS_ENABLE_UPLOAD_ARTIFACT: 'false'
+          GITLEAKS_ENABLE_SUMMARY: 'false'
 
   ssh-integration:
     runs-on: ubuntu-latest
@@ -99,7 +104,8 @@ jobs:
             fi
             sleep 1
           done
-          docker logs ssh-gateway-ci
+          echo 'Container did not become healthy; bootstrap logs are intentionally withheld.' >&2
+          docker inspect --format='status={{.State.Status}} exit={{.State.ExitCode}}' ssh-gateway-ci || true
           exit 1
 
   browser:

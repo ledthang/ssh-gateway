@@ -23,3 +23,14 @@ This service brokers potentially privileged remote shell access. Assume that age
 Do not commit live homelab information (names, addresses, inventories, private domain names, usernames, topology), credentials, SSH keys, certificates, personal data, or logs. All docs and fixtures must be generic and publishable. Use `example.com` and RFC 5737 documentation-only IPv4 ranges for examples.
 
 No released code should be assumed safe for production until these controls are implemented and verified.
+
+## Public-safe release checklist
+
+Before publishing a PR, updating public issues, tagging a release, or publishing an image:
+
+- [ ] Review the commit diff, docs and examples, issue/PR text, workflow changes and output, release notes, and downloadable artifacts for deployment details and credentials. Automated scanning does not cover issues or detect every private hostname, IP address, username, topology, or identifier.
+- [ ] Use only synthetic hosts, users and SSH keys in fixtures and screenshots. Never publish runtime state, key material, certificates, tokens, inventories, bootstrap output, real logs or configuration from private deployments.
+- [ ] Verify CI for the candidate revision: secret scanning, Node unit and syntax checks, the production dependency audit, isolated SSH integration, browser tests, and container smoke. The dependency gate fails on high or critical production advisories; review lower-severity findings too. Artifact or CI output that may carry private data must not be attached publicly.
+- [ ] If any check fails or exposure is unclear, stop publication until reviewed. If a real credential leaked, revoke or rotate it before investigating history and artifacts; use a private channel.
+
+A passing CI run and a clean manual review do not certify production security.

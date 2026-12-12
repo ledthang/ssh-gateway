@@ -89,7 +89,7 @@ test('AI auto-approval is scoped to exact bounded read-only commands',async()=>{
  let decision='allow';
  const ai=http.createServer(async(req,res)=>{
   res.writeHead(200,{'content-type':'application/json'});
-  res.end(JSON.stringify({choices:[{message:{content:JSON.stringify({decision})}}]}));
+  res.end(JSON.stringify({choices:[{finish_reason:'stop',message:{role:'assistant',content:JSON.stringify({decision})}}]}));
  });
  await new Promise(resolve=>ai.listen(0,'127.0.0.1',resolve));
  process.env.AI_REVIEW_URL='http://127.0.0.1:'+ai.address().port;
@@ -250,4 +250,41 @@ test('agent key rotation invalidates previous credentials and in-flight leases w
   assert.equal((await send(replacement.token)).status,200);
   assert.equal((await send(b.token)).status,200);
  }finally{if(mcpServer.listening)await new Promise(resolve=>mcpServer.close(resolve));if(server.listening)await new Promise(resolve=>server.close(resolve));}
+});
+
+test('linked MCP credentials must remain active even while a lease is valid',()=>{
+ const owner=server.auth.api(adminAccount,'/api/users',{username:'example-automation',kind:'service',role:'operator'}).user;
+ const key=server.auth.api(adminAccount,'/api/keys/create',{name:'example-mcp',user_id:owner.id,scopes:['mcp:call'],expires_days:1});
+ const h=adminAPI('POST','/api/hosts',{name:'credential-example',address:'192.0.2.70'}).id;
+ const i=adminAPI('POST','/api/identities',{host_id:h,username:'operator',key_path:'/nonexistent/key'}).id;
+ adminAPI('POST','/api/toggle',{type:'host',id:h,enabled:true});
+ adminAPI('POST','/api/toggle',{type:'identity',id:i,enabled:true});
+ adminAPI('POST','/api/grants',{agent_id:key.agent_id,identity_id:i,enabled:true});
+ adminAPI('POST','/api/leases',{agent_id:key.agent_id,identity_id:i,minutes:5});
+ assert.ok(allowed(key.agent_id,i));
+ db.prepare('UPDATE web_keys SET expires=? WHERE id=?').run(Date.now()-1,key.id);
+ assert.equal(leased(key.agent_id,i),true,'the lease itself is still valid');
+ assert.equal(allowed(key.agent_id,i),null,'an expired credential cannot authorize work');
+});
+
+test('command decisions require a current human session and identify the approver in the audit',async()=>{
+ const crypto=require('node:crypto');
+ const hash=s=>crypto.createHash('sha256').update(s).digest('hex');
+ const cookie=crypto.randomBytes(32).toString('base64url'),csrf=hash('ssh-gateway/csrf/v2:'+cookie);
+ db.prepare('INSERT INTO web_sessions(hash,user_id,csrf,expires) VALUES(?,?,?,?)').run(hash(cookie),adminAccount.id,hash(csrf),Date.now()+60000);
+ const j=crypto.randomUUID();
+ db.prepare('INSERT INTO jobs(id,agent_id,identity_id,command,status,created,expires) VALUES(?,?,?,?,?,?,?)').run(j,0,0,'example command','pending',Date.now(),Date.now()+60000);
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ try{
+  const url='http://127.0.0.1:'+server.address().port+'/api/approvals';
+  const post=headers=>fetch(url,{method:'POST',headers:{'content-type':'application/json',...headers},body:JSON.stringify({job_id:j,approve:false})});
+  const rejected=await post({Authorization:'Bearer '+process.env.TEST_ADMIN_API_KEY});
+  assert.equal(rejected.status,403);
+  assert.equal(db.prepare('SELECT status FROM jobs WHERE id=?').get(j).status,'pending');
+  assert.equal((await post({Cookie:'sg_session='+cookie})).status,403);
+  const accepted=await post({Cookie:'sg_session='+cookie,'X-Csrf-Token':csrf});
+  assert.equal(accepted.status,200);
+  assert.equal((await accepted.json()).status,'denied');
+  assert.equal(db.prepare("SELECT actor FROM audit WHERE action='approval.denied' AND target=?").get(j).actor,'user:'+adminAccount.id);
+ }finally{await new Promise(resolve=>server.close(resolve));}
 });
