@@ -4,7 +4,13 @@ const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'sgm-test-'));
 process.env.DATA_DIR=dir;
 process.env.TEST_ADMIN_API_KEY='example-only-admin-token-with-32-characters';
+const reviewerModule=require('../ai-review-settings'),originalInstall=reviewerModule.install;
+let fixtureReviewer,fixtureProvider;
+reviewerModule.install=(db,env,_fetch,dir)=>{fixtureReviewer=originalInstall(db,env,(_url,options)=>fetch(fixtureProvider,{method:options.method,headers:options.headers,body:options.body,signal:options.signal,redirect:'error'}),dir);return fixtureReviewer;};
 const {server,mcpServer,db,classify,aiCandidate,adminAPI,tool,request,allowed,leased}=require('../server');
+reviewerModule.install=originalInstall;
+const configureReviewer=(url,model)=>{fixtureProvider=url;fixtureReviewer.save({revision:fixtureReviewer.summary().revision,mode:'custom',endpoint:'https://review.example.com/v1/chat/completions',model,timeout_ms:4000});};
+const disableReviewer=()=>fixtureReviewer.save({revision:fixtureReviewer.summary().revision,mode:'disabled'});
 db.prepare('UPDATE web_users SET must_change=0 WHERE username=?').run('admin');
 const adminAccount={id:1,role:'admin',kind:'human',enabled:1,must_change:0,source:'session'};
 process.env.TEST_ADMIN_API_KEY=server.auth.api(adminAccount,'/api/keys/create',{name:'synthetic-ci-admin',scopes:['web:read','ssh:connect','sftp:read','sftp:write','hosts:manage','users:manage','agents:manage'],expires_days:1}).token;
@@ -110,8 +116,7 @@ test('AI auto-approval is scoped to exact bounded read-only commands',async()=>{
   res.end(JSON.stringify({choices:[{finish_reason:'stop',message:{role:'assistant',content:JSON.stringify({decision})}}]}));
  });
  await new Promise(resolve=>ai.listen(0,'127.0.0.1',resolve));
- process.env.AI_REVIEW_URL='http://127.0.0.1:'+ai.address().port;
- process.env.AI_REVIEW_MODEL='ci-reviewer';
+ configureReviewer('http://127.0.0.1:'+ai.address().port,'ci-reviewer');
  try{
   const h=adminAPI('POST','/api/hosts',{name:'ai-example-host',address:'192.0.2.25'}).id;
   const i=adminAPI('POST','/api/identities',{host_id:h,username:'operator',key_path:'/nonexistent/key'}).id;
@@ -145,8 +150,7 @@ test('AI auto-approval is scoped to exact bounded read-only commands',async()=>{
   assert.equal(providerCalls,callsBeforeStanding,'standing command must never reach the reviewer');
   assert.equal(tool({id:a.id},'get_job',{job_id:standing.job_id}).status,'pending');
  }finally{
-  delete process.env.AI_REVIEW_URL;
-  delete process.env.AI_REVIEW_MODEL;
+  disableReviewer();
   await new Promise(resolve=>ai.close(resolve));
  }
 });
@@ -372,8 +376,7 @@ test('hard deny wins even while an AI verdict is pending',async()=>{
  const contacted=new Promise(resolve=>{hit=resolve;});
  const reviewer=http.createServer((req,res)=>{respond=res;hit();});
  await new Promise(resolve=>reviewer.listen(0,'127.0.0.1',resolve));
- process.env.AI_REVIEW_URL='http://127.0.0.1:'+reviewer.address().port;
- process.env.AI_REVIEW_MODEL='policy-test';
+ configureReviewer('http://127.0.0.1:'+reviewer.address().port,'policy-test');
  try{
   const host=adminAPI('POST','/api/hosts',{name:'policy-race-example',address:'192.0.2.81'}).id;
   const identity=adminAPI('POST','/api/identities',{host_id:host,username:'operator',key_path:'/nonexistent/key'}).id;
@@ -397,7 +400,7 @@ test('hard deny wins even while an AI verdict is pending',async()=>{
   }
   assert.equal(db.prepare("SELECT 1 FROM audit WHERE action='approval.allow' AND target=?").get(job.job_id),undefined);
  }finally{
-  delete process.env.AI_REVIEW_URL;delete process.env.AI_REVIEW_MODEL;
+  disableReviewer();
   reviewer.closeAllConnections();
   await new Promise(resolve=>reviewer.close(resolve));
  }

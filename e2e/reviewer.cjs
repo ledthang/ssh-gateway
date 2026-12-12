@@ -5,18 +5,16 @@ const {chromium}=require('playwright');
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'ssh-reviewer-browser-'));
  const endpoint='https://review.example.com/v1/chat/completions';
  process.env.DATA_DIR=dir;
- process.env.AI_REVIEW_ALLOWED_URLS=endpoint;
- process.env.AI_REVIEW_SETTINGS_KEY=Buffer.alloc(32,10).toString('base64');
- let bootstrap='',simulateFailure=false;
- const fetchHttp=globalThis.fetch,log=console.log;
- globalThis.fetch=async url=>{
+  let bootstrap='',simulateFailure=false;
+ const log=console.log,settingsModule=require('../ai-review-settings'),originalInstall=settingsModule.install;
+ settingsModule.install=(db,env,_fetch,dir)=>originalInstall(db,env,async url=>{
   assert.equal(url,endpoint);
   if(simulateFailure)return new Response(null,{status:503});
   return Response.json({choices:[{finish_reason:'stop',message:{role:'assistant',content:'{"decision":"review"}'}}]});
- };
+ },dir);
  console.log=(...args)=>{const line=args.join(' ');if(line.startsWith('Password: '))bootstrap=line.slice(10);};
  const {server,db}=require('../server');
- console.log=log;globalThis.fetch=fetchHttp;
+ console.log=log;settingsModule.install=originalInstall;
  let browser;
  try{
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
@@ -35,6 +33,8 @@ const {chromium}=require('playwright');
   await page.getByText('Reviewer inactive.',{exact:false}).waitFor();await page.getByRole('heading',{name:'Approval policy',exact:true}).waitFor();
   assert.equal(await page.getByRole('button',{name:'Test saved connection'}).isDisabled(),true);
   await page.locator('#reviewerMode').selectOption('custom');
+  assert.deepEqual(await page.locator('#reviewerMode option').allTextContents(),['Disabled (human review only)','Enabled']);
+  await page.locator('#reviewerEndpoint').fill(endpoint);
   await page.locator('#reviewerModel').fill('synthetic-model');
   await page.locator('#reviewerKeyAction').selectOption('replace');
   await page.locator('#reviewerKey').fill('synthetic-browser-key');
@@ -64,6 +64,8 @@ const {chromium}=require('playwright');
   await page.getByRole('button',{name:'Save settings'}).click();
   await page.getByText('Settings saved.',{exact:true}).waitFor();
   assert.equal(await page.getByRole('button',{name:'Test saved connection'}).isDisabled(),true);
+  assert.equal(db.prepare('SELECT mode FROM ai_review_settings').get().mode,'disabled');
+  assert.ok(db.prepare('SELECT secret_box FROM ai_review_settings').get().secret_box,'disabling retains encrypted credential');
   assert.deepEqual(errors,[]);
  }finally{
   if(browser)await browser.close();
