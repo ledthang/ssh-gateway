@@ -207,8 +207,8 @@ async function runConsoleCommand(id){
  exec("UPDATE console_jobs SET status='running' WHERE id=?",id);
  let stdout='',stderr='',reason=null;
  const append=(old,b)=>(old+b.toString()).slice(0,65536);
- child.stdout.on('data',b=>{stdout=append(stdout,b)});
- child.stderr.on('data',b=>{stderr=append(stderr,b)});
+ child.stdout.on('data',b=>{stdout=append(stdout,b);exec('UPDATE console_jobs SET stdout=? WHERE id=?',stdout,id);});
+ child.stderr.on('data',b=>{stderr=append(stderr,b);exec('UPDATE console_jobs SET stderr=? WHERE id=?',stderr,id);});
  const timeout=setTimeout(()=>{reason='timed_out';try{process.kill(-child.pid,'SIGKILL')}catch{}},30000);
  const result=await new Promise(resolve=>{
   child.once('error',e=>resolve({code:null,error:e.message}));
