@@ -4,6 +4,16 @@ A self-hosted **web-based SSH host manager and command console**, designed as a 
 
 > **Status: experimental.** The Web UI includes interactive SSH PTY tabs, SFTP and host/identity management; security review is still pending. Do not expose to the public internet or use for privileged production access before independent security review.
 
+## Web authentication and authorization (v0.3 experimental)
+
+- On the **first start with an empty SQLite database**, SSH Gateway generates a random password for the human `admin` account and prints it **once** to the process/container logs. Save it securely, then change it at first login. Restarts never regenerate it while the data volume is intact.
+- Browser clients authenticate through a **username/password form** and an HttpOnly, SameSite=Strict session cookie. Mutating endpoints require an in-memory CSRF token and same-origin checks. Set `WEB_SECURE_COOKIE=true` when serving the Web UI over HTTPS (recommended outside localhost).
+- Administrators can manage **human users**, **service users** (no browser login), roles `admin` / `operator` / `viewer`, groups and membership, and explicit user/group → SSH identity grants.
+- **Operators** can use SSH PTY and SFTP only for SSH identities permitted directly or through their groups. Viewers can inspect their allowed Web state but cannot open SSH sessions. Administrators may manage hosts and identities.
+- Per-user API keys have individually selected scopes, expiration (1–365 days) and revocation. Keys are shown **once** on creation. An API key carrying `mcp:call` gets an independent MCP agent identity; grant that agent the specific SSH identities and a temporary lease in the MCP management section.
+- Legacy per-agent MCP API keys remain supported during migration. Human sessions and MCP service credentials are not interchangeable.
+- Disabling an account, changing permissions, or logging out invalidates affected Web sessions; active PTY connections are disconnected when revocation is detected. **No MFA or external identity-provider integration yet.**
+
 ## Docker images (GitHub Container Registry)
 
 The CI workflow tests the application, its OpenSSH/PT​​Y/SFTP integration, the Docker smoke test, and scans the repository for secrets. **Only after all four pass**, it publishes multi-platform images to GHCR:
@@ -16,12 +26,10 @@ Supported architectures: `linux/amd64` and `linux/arm64`. Publishing uses GitHub
 
 ```sh
 docker pull ghcr.io/ledthang/ssh-gateway:latest
-export ADMIN_TOKEN="$(openssl rand -hex 32)"
 export SSH_SECRETS_DIR="/absolute/private/path/to/ssh-secrets"
 docker run -d --name ssh-gateway \
   --restart unless-stopped \
   -p 127.0.0.1:3000:3000 \
-  -e ADMIN_TOKEN="$ADMIN_TOKEN" \
   -e SSH_KNOWN_HOSTS=/secrets/known_hosts \
   -v ssh-gateway-data:/data \
   -v "$SSH_SECRETS_DIR":/secrets:ro \
@@ -32,7 +40,7 @@ docker run -d --name ssh-gateway \
 
 The container image's package visibility is controlled in GitHub Packages settings and may need to be set to **Public** for anonymous pulls. Check the actual published manifest in [GitHub Actions](https://github.com/ledthang/ssh-gateway/actions).
 
-## Web SSH Manager (v0.2 experimental)
+## Web SSH Manager (v0.3 experimental)
 
 SSH Gateway is primarily a browser-based, multi-host SSH workspace. MCP remains an optional integration for automation agents.
 
@@ -50,13 +58,14 @@ SSH Gateway is primarily a browser-based, multi-host SSH workspace. MCP remains 
 | Optional MCP agents, leased access and command approvals | Implemented |
 | Persistent terminal reconnect / terminal session recording | Not implemented |
 | SSH jump hosts, local and remote port forwarding | Not implemented |
-| Human users with fine-grained Web RBAC, MFA and credential vault | Not implemented |
+| Human users, service users, groups, scoped API keys and SSH grants | Initial implementation |
+| Passkeys, MFA, SSO, encrypted SSH key vault | Not implemented |
 
 ### Browser terminal access
 
-Authenticate with the administrator token in the Web UI. Select an enabled host and SSH identity, then open a tab. The browser obtains a **single-use, short-lived ticket** over the authenticated API and exchanges it for an SSH PTY WebSocket session. The privileged admin token is not embedded in the terminal WebSocket URL. Terminal tabs close their corresponding SSH connections, and inactive tabs are disconnected after 15 minutes.
+Sign in with a human username and password. The initial administrator password is generated once at first boot and printed to server logs. Select an enabled host and SSH identity, then open a tab. The browser obtains a **single-use, short-lived ticket** over the authenticated API and exchanges it for an SSH PTY WebSocket session. Browser session cookies and passwords are never embedded in terminal WebSocket URLs. Terminal tabs close their corresponding SSH connections, and inactive tabs are disconnected after 15 minutes.
 
-**Security limitation:** The Web administrator token currently authorizes **all** enabled SSH identities, including any privileged accounts. For deployments with multiple human operators, this is not a sufficiently granular authorization model. Do not expose the app publicly or grant access to privileged production identities without dedicated human RBAC, MFA and independent security review.
+**Security limitation:** Administrators have access to all enabled SSH identities; operator access requires explicit user/group grants. MFA and independent security review are still missing. Do not expose this experimental service to the public internet.
 
 ### SFTP browser
 
@@ -82,14 +91,13 @@ The browser terminal and SFTP use the same pinned `SSH_KNOWN_HOSTS` configuratio
 Requires **Node.js 22.13+**, system OpenSSH clients and a trusted `known_hosts` file. The package installs SSH2, ws and xterm.js dependencies. The SQLite binding in Node 22 may print an experimental warning.
 
 ```sh
-export ADMIN_TOKEN="$(openssl rand -hex 32)"
 export DATA_DIR="./data"
 export SSH_KNOWN_HOSTS="/absolute/path/to/known_hosts"
 npm install --ignore-scripts
 npm start
 ```
 
-Open `http://127.0.0.1:3000`, enter the administrator token, select an enabled host and SSH identity, and click **New tab** for a persistent PTY session. Use `/admin` to add hosts, users, agents and permissions. The application binds to loopback by default. **Do not expose this bare HTTP listener to the internet.** For a multi-user deployment, add a TLS reverse proxy with appropriate access controls.
+Open `http://127.0.0.1:3000`, use the one-time first-run password shown in the server logs, change it immediately, select an enabled host and SSH identity, and click **New tab** for a persistent PTY session. Use `/admin` to add hosts, users, agents and permissions. The application binds to loopback by default. **Do not expose this bare HTTP listener to the internet.** For a multi-user deployment, add a TLS reverse proxy with appropriate access controls.
 
 When registering an identity, specify the absolute path to an OpenSSH private key that is already securely mounted **outside the repository**. Host key pinning is mandatory. Creation does not automatically enable the host or identity.
 
@@ -117,7 +125,7 @@ The example binds the gateway only to `127.0.0.1:3000`, uses a named data volume
 
 **Rotate compromised agent credentials:** Use the **Rotate key** action beside the agent in the management UI (or authenticated `POST /api/agents/rotate` with `{"id":AGENT_ID}`). The new key is shown once and replaces the old bearer token immediately. Rotation revokes the agent's leases and cached command approvals, denies its queued approval requests, and initiates cancellation of its running local SSH processes. Other agents are unaffected; the rotated agent's ACL grant configuration is preserved but requires a newly issued lease. Rotation **does not guarantee termination of detached processes on remote hosts**.
 
-The administrator's `ADMIN_TOKEN` **must never** be supplied to an agent or MCP client.
+Never reuse a human password or browser session for MCP. Create a scoped API key for a service user, then grant its agent identity the needed SSH access.
 
 ### Optional MCP methods and tools
 
@@ -149,7 +157,7 @@ Set `AI_REVIEW_URL` to an OpenAI-compatible chat completions URL, `AI_REVIEW_MOD
 - SSH commands execute remotely through the user's shell. Human-approved commands can have arbitrary side effects. Never treat shell command text as a sandbox.
 - Local SSH process cancellation sends SIGKILL to a dedicated local process group; cancellation of remote command descendants is still **best effort**. A detached or daemonized process on a remote host may survive. On process restart, all previously queued/running/cancelling jobs are marked `interrupted`, never replayed automatically. `interrupted` means the remote side effect is **unknown**, not that the remote command was safely stopped. Agents must reconcile remote state before resubmitting potentially mutating commands.
 - During cancellation, an active job enters `cancelling` and becomes `cancelled` only when the local SSH process finishes. API `/api/jobs/cancel` allows an administrator to cancel; MCP `cancel_job` is only permitted for the submitting agent. Timeouts become `timed_out` after local SSH termination. None of these terminal states prove remote process-tree termination.
-- A single administrator bearer token currently controls all Web functions, including terminal and SFTP. There are no separate human accounts, granular Web RBAC, recovery workflows or MFA.
+- Human accounts, service users and group permissions are available, but MFA, robust account recovery, external SSO and production-grade security hardening are not implemented.
 - Current audit trail records events but does not provide tamper evidence, retention policies or centralized export.
 - No interactive PTY/SFTP/port forwarding yet. No interactive PTY/SFTP/port forwarding yet. No production-grade distributed job scheduler, persistent per-agent rate limiting, command policy versioning, key rotation UI or encrypted secret store. Current concurrency and queue-size limits are fixed and process-local.
 - `execute_batch` issues independent command requests, **not an atomic transaction**.
