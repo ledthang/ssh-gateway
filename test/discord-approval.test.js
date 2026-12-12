@@ -1,7 +1,7 @@
 'use strict';
 const {DatabaseSync}=require('node:sqlite'),{EventEmitter}=require('node:events');
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
-const {install,notification,allowedCommand,privateChannel}=require('../discord-approval');
+const {install,notification,allowedCommand,privateChannel}=require('../src/approval/discord');
 const guild='100000000000000001',channel='100000000000000002',bot='100000000000000003',person='100000000000000004',message='100000000000000005',interactionId='100000000000000006';
 const jobId='11111111-2222-4333-8444-555555555555';
 const credential=['synthetic','discord','fixture','only','token'].join('.');

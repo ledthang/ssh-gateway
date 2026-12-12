@@ -5,7 +5,7 @@ const fs=require('node:fs');
 const path=require('node:path');
 const crypto=require('node:crypto');
 const {DatabaseSync}=require('node:sqlite');
-const {hashPassword}=require('../auth');
+const {hashPassword}=require('../src/auth/identity');
 const dataDir=process.env.DATA_DIR||path.resolve('./data');
 const dbPath=path.join(dataDir,'gateway.sqlite');
 if(!fs.existsSync(dbPath))throw Error('Database not found; refusing to initialize or overwrite it');

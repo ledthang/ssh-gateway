@@ -5,13 +5,13 @@ const {chromium}=require('playwright');
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'ssh-reviewer-browser-'));
  const endpoint='https://review.example.com/v1/chat/completions';
  const guild='100000000000000001',channel='100000000000000002',bot='100000000000000003',person='100000000000000004';
- const discordModule=require('../discord-approval'),installDiscord=discordModule.install;
+ const discordModule=require('../src/approval/discord'),installDiscord=discordModule.install;
  discordModule.install=options=>installDiscord({...options,autoStart:false,transport:async(_token,method,route)=>{
   assert.equal(method,'GET');if(route==='/users/@me')return {id:bot,bot:true};if(route==='/channels/'+channel)return {id:channel,guild_id:guild,type:0,permission_overwrites:[{id:guild,type:0,deny:'1024',allow:'0'}]};throw Error('Unexpected Discord route');
  }});
  process.env.DATA_DIR=dir;
   let bootstrap='',simulateFailure=false;
- const log=console.log,settingsModule=require('../ai-review-settings'),originalInstall=settingsModule.install;
+ const log=console.log,settingsModule=require('../src/approval/provider'),originalInstall=settingsModule.install;
  settingsModule.install=(db,env,_fetch,dir)=>originalInstall(db,env,async url=>{
   assert.equal(url,endpoint);
   if(simulateFailure)return new Response(null,{status:503});

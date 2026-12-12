@@ -1,7 +1,7 @@
 'use strict';
-const fs=require('node:fs'),path=require('node:path');
+const path=require('node:path');
 const {spawn}=require('node:child_process');
-const managedSSH=require('../../managed-ssh');
+const {commandArgs}=require('../ssh/connection');
 function createConsole({one,exec,audit,err,DIR}){
 const consoleRunning=new Map();
 function consoleTarget(identityId){
@@ -12,13 +12,10 @@ async function runConsoleCommand(id){
  if(!j || j.status!=='queued')return;
  const t=consoleTarget(j.identity_id);
  if(!t){exec("UPDATE console_jobs SET status='denied',completed=? WHERE id=?",Date.now(),id);return;}
- const known=managedSSH.knownHostsFor(DIR,t.key_path,process.env.SSH_KNOWN_HOSTS||path.resolve(DIR,'known_hosts'));
- if(!fs.existsSync(known)||!path.isAbsolute(t.key_path)||!fs.existsSync(t.key_path)||!/^[a-z_][a-z0-9_-]{0,31}$/.test(t.username)||!/^[A-Za-z0-9][A-Za-z0-9.-]*$/.test(t.address)){
+ let args;try{args=commandArgs(DIR,t,j.command);}catch{/* Missing or invalid credentials fail closed. */}
+ if(!args){
   exec("UPDATE console_jobs SET status='failed',stderr=?,completed=? WHERE id=?",'Invalid SSH credentials or host key configuration',Date.now(),id);return;
  }
- const args=['-F','/dev/null','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes',
-  '-o','UserKnownHostsFile='+known,'-o','GlobalKnownHostsFile=/dev/null','-o','IdentitiesOnly=yes','-o','PasswordAuthentication=no',
-  '-o','ConnectTimeout=8','-i',t.key_path,'-p',String(t.port),'--',t.username+'@'+t.address,j.command];
  const child=spawn('/usr/bin/ssh',args,{env:{PATH:'/usr/bin:/bin',HOME:path.resolve(DIR)},stdio:['ignore','pipe','pipe'],detached:true});
  consoleRunning.set(id,child);
  exec("UPDATE console_jobs SET status='running' WHERE id=?",id);

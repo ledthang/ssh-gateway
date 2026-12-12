@@ -1,5 +1,5 @@
 'use strict';
-const discordApproval=require('../../discord-approval');
+const discordApproval=require('../approval/discord');
 function createDiscordBridge({db,DIR,transaction,audit,one,allowed,activeAgent,validJob,hardDenied,reviewBinding,standingReviewer,err,adminAPI}){
 const discord=discordApproval.install({db,dir:DIR,transaction,audit,
  adminId:name=>one("SELECT id FROM web_users WHERE username=? AND kind='human' AND role='admin' AND enabled=1 AND must_change=0",name)?.id,

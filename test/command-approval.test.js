@@ -1,6 +1,6 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict');
-const {candidateShape,autoAllow,revision}=require('../command-approval');
+const {candidateShape,autoAllow,revision}=require('../src/approval/policy');
 test('labeled eligibility fixtures: even a forged safe score cannot expand the deterministic subset',()=>{
  const fixtures=[
   ['systemctl is-enabled nginx.service',true],

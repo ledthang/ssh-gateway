@@ -1,7 +1,7 @@
 'use strict';
 const crypto=require('node:crypto');
 const WebSocket=require('ws');
-const {storageKey}=require('./ai-review-settings');
+const {storageKey}=require('./provider');
 const snow=v=>typeof v==='string'&&/^[0-9]{17,20}$/.test(v);
 const tokenOk=v=>typeof v==='string'&&/^[A-Za-z0-9_.-]{30,200}$/.test(v);
 const interactionTokenOk=v=>typeof v==='string'&&/^[A-Za-z0-9_.-]{20,512}$/.test(v);

@@ -3,7 +3,7 @@ RUN apk add --no-cache openssh-client && addgroup -S -g 10001 gateway && adduser
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund
-COPY discord-approval.js COMMAND_APPROVAL.md command-approval.js server.js access-requests.js ai-review-response.js ai-review-settings.js managed-ssh.js web-features.js terminal-telemetry.js auth.js ui.html app.html login.html favicon.svg ./
+COPY COMMAND_APPROVAL.md server.js ui.html app.html login.html favicon.svg ./
 COPY src/ ./src/
 COPY public/ ./public/
 COPY bin/reset-admin.js ./bin/reset-admin.js

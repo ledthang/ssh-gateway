@@ -5,7 +5,7 @@ const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'ssh-access-request-'));
 process.env.DATA_DIR=dir;
 const {server,mcpServer,db,adminAPI}=require('../server');
-const {hashPassword}=require('../auth');
+const {hashPassword}=require('../src/auth/identity');
 function fixtureGrant(data,actor){
  if(data.enabled===true){const key=db.prepare('SELECT user_id FROM web_keys WHERE agent_id=?').get(data.agent_id);
   server.auth.api({id:1,role:'admin',kind:'human',enabled:1,must_change:0,source:'session'},'/api/users/grant',{subject_type:'user',subject_id:key.user_id,identity_id:data.identity_id,enabled:true});

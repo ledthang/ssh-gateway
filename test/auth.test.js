@@ -1,7 +1,7 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
-const {hashPassword}=require('../auth');
+const {hashPassword}=require('../src/auth/identity');
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'sg-auth-test-'));
 process.env.DATA_DIR=dir;
 let bootstrap='';

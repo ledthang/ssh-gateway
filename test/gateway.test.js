@@ -4,7 +4,7 @@ const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'sgm-test-'));
 process.env.DATA_DIR=dir;
 process.env.TEST_ADMIN_API_KEY='example-only-admin-token-with-32-characters';
-const reviewerModule=require('../ai-review-settings'),originalInstall=reviewerModule.install;
+const reviewerModule=require('../src/approval/provider'),originalInstall=reviewerModule.install;
 let fixtureReviewer,fixtureProvider;
 reviewerModule.install=(db,env,_fetch,dir)=>{fixtureReviewer=originalInstall(db,env,(_url,options)=>fetch(fixtureProvider,{method:options.method,headers:options.headers,body:options.body,signal:options.signal,redirect:'error'}),dir);return fixtureReviewer;};
 const {server,mcpServer,db,classify,aiCandidate,adminAPI,tool,request,allowed,leased}=require('../server');

@@ -1,8 +1,8 @@
 'use strict';
-const fs=require('node:fs'),path=require('node:path');
+const path=require('node:path');
 const {spawn}=require('node:child_process');
-const approval=require('../../command-approval');
-const managedSSH=require('../../managed-ssh');
+const approval=require('../approval/policy');
+const {commandArgs}=require('../ssh/connection');
 function createExecution({one,many,exec,audit,transaction,uuid,hash,err,str,num,DIR,webAuth,reviewer,accessRequests,getDiscord,target,activeAgent,allowed,humanAdmin,standingReviewer,validJob,activeLease,leaseValid}){
 const running=new Map();
 function terminate(jobId,reason){
@@ -165,11 +165,10 @@ async function execute(id){
  if(review){const config=reviewer.settings();if(!config.enabled||review.settings_revision!==config.revision||review.policy_revision!==approval.revision||review.binding!==reviewBinding(j,t)||manualApproval(j.agent_id,j.identity_id)||!aiCandidate(j.command,t.username)){
   transaction(()=>{exec("UPDATE jobs SET status='pending' WHERE id=?",id);exec("UPDATE command_reviews SET auto_approved=0,reason='policy_changed' WHERE job_id=?",id);audit('ai-reviewer','approval.stale',id);});return;
  }}
- const known=managedSSH.knownHostsFor(DIR,t.key_path,process.env.SSH_KNOWN_HOSTS||path.resolve(DIR,'known_hosts'));
- if(!fs.existsSync(known)||!path.isAbsolute(t.key_path)||!fs.existsSync(t.key_path)||!(/^[a-z_][a-z0-9_-]{0,31}$/.test(t.username))||!(/^[A-Za-z0-9][A-Za-z0-9.-]*$/.test(t.address))){
+ let args;try{args=commandArgs(DIR,t,j.command);}catch{/* Missing or invalid credentials fail closed. */}
+ if(!args){
   exec("UPDATE jobs SET status='failed',stderr='SSH configuration invalid or missing' WHERE id=?",id);return;
  }
- const args=['-F','/dev/null','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','UserKnownHostsFile='+known,'-o','GlobalKnownHostsFile=/dev/null','-o','IdentitiesOnly=yes','-o','PasswordAuthentication=no','-o','ConnectTimeout=8','-i',t.key_path,'-p',String(t.port),'--',t.username+'@'+t.address,j.command];
  const child=spawn('/usr/bin/ssh',args,{env:{PATH:'/usr/bin:/bin',HOME:path.resolve(DIR)},stdio:['ignore','pipe','pipe'],detached:true});
  running.set(id,{child,a:j.agent_id,i:j.identity_id,leaseId:j.lease_id,command:j.command,job:j,reason:null});
  exec("UPDATE jobs SET status='running' WHERE id=?",id);

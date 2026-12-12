@@ -1,6 +1,6 @@
 'use strict';
 const http=require('node:http');
-const accessRequestModule=require('../../access-requests');
+const accessRequestModule=require('../access/requests');
 const {readWithLimit,send}=require('./response');
 function createMcp({one,many,err,str,num,hash,webAuth,activeAgent,allowed,activeLease,manualApproval,accessRequests,request,cancelJob,version}){
 const defs=[

@@ -4,14 +4,8 @@
 !package.json
 !package-lock.json
 !server.js
-!access-requests.js
-!ai-review-response.js
-!ai-review-settings.js
-!managed-ssh.js
-!auth.js
 !bin/
 !bin/reset-admin.js
-!web-features.js
 !app.html
 !login.html
 !ui.html
@@ -32,12 +26,9 @@ known_hosts
 
 !favicon.svg
 
-!terminal-telemetry.js
 
 !COMMAND_APPROVAL.md
-!command-approval.js
 
-!discord-approval.js
 
 !src/
 !src/**/*.js

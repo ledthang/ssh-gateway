@@ -2,15 +2,13 @@
 
 // Optional human-facing Web SSH manager features. MCP authentication and agent ACLs
 // remain separate: browser sessions require an independently authenticated admin.
-const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const { spawnSync } = require('node:child_process');
-const { Client } = require('ssh2');
 const { WebSocketServer, WebSocket } = require('ws');
-const telemetry=require('./terminal-telemetry');
+const telemetry=require('./telemetry');
+const {promiseSSH,parseKnownHostKeys}=require('./connection');
+const {createSftp,validateRemotePath}=require('./sftp');
 
-const MAX_FILE = 8 * 1024 * 1024;
 const MAX_SESSIONS = 8;
 const IDLE_TIMEOUT_MS = 15 * 60 * 1000;
 const TICKET_TTL_MS = 30 * 1000;
@@ -22,82 +20,10 @@ function ensureSchema(db) {
   if (!columns.includes('last_connected')) db.exec('ALTER TABLE hosts ADD COLUMN last_connected INTEGER');
 }
 
-function validateRemotePath(value) {
-  if (typeof value !== 'string' || !value || value.length > 2048 ||
-      /[\0\r\n]/.test(value)) throw Object.assign(new Error('Invalid remote path'), { status: 400 });
-  return value;
-}
 function validateIdentity(value) {
   if (!Number.isSafeInteger(value) || value < 1 || value > 2147483647)
     throw Object.assign(new Error('Invalid SSH identity'), { status: 400 });
   return value;
-}
-function parseKnownHostKeys(knownHostsFile, host, port) {
-  // ssh-keygen -F supports hashed known_hosts entries, including [host]:port.
-  // We never TOFU / auto-accept unknown host keys.
-  const lookup = port === 22 ? host : '[' + host + ']:' + port;
-  const result = spawnSync('/usr/bin/ssh-keygen', ['-F', lookup, '-f', knownHostsFile],
-    { encoding: 'utf8', timeout: 3000, maxBuffer: 128 * 1024 });
-  if (result.status !== 0) return [];
-  return result.stdout.split(/\r?\n/).filter(line => line && !line.startsWith('#'))
-    .map(line => line.trim().split(/\s+/))
-    .filter(parts => parts.length >= 3 && /^(ssh-|ecdsa-|sk-)/.test(parts[1]))
-    .map(parts => parts[2]);
-}
-function promiseSSH(identity, getTarget, knownHosts, DIR) {
-  return new Promise((resolve, reject) => {
-    const t = getTarget(identity);
-    if (!t) return reject(Object.assign(new Error('SSH identity or host disabled'), { status: 403 }));
-    if (!/^[A-Za-z0-9][A-Za-z0-9.-]*$/.test(t.address) ||
-        !/^[a-z_][a-z0-9_-]{0,31}$/.test(t.username) ||
-        !path.isAbsolute(t.key_path)) return reject(new Error('Invalid SSH identity'));
-    const externalKnownHosts=knownHosts;
-    try{knownHosts=require('./managed-ssh').knownHostsFor(DIR,t.key_path,knownHosts);}catch(e){return reject(e);}
-    if (!fs.existsSync(knownHosts)) return reject(new Error('Pinned known_hosts is missing'));
-    const keys = parseKnownHostKeys(knownHosts, t.address, t.port);
-    if (!keys.length) return reject(new Error('No pinned host key for this destination'));
-    let algorithms;
-    if(knownHosts!==externalKnownHosts){
-      const hostKeyTypes=new Set();
-      for(const k of keys){
-        const b=Buffer.from(k,'base64');if(b.length<4)continue;
-        const n=b.readUInt32BE(0);if(n>b.length-4)continue;
-        const type=b.subarray(4,4+n).toString();
-        if(type==='ssh-rsa'){hostKeyTypes.add('rsa-sha2-512');hostKeyTypes.add('rsa-sha2-256');}
-        else if(/^(ssh-ed25519|ecdsa-sha2-nistp(?:256|384|521))$/.test(type))hostKeyTypes.add(type);
-      }
-      if(!hostKeyTypes.size)return reject(new Error('Unsupported pinned host key type'));
-      algorithms={serverHostKey:[...hostKeyTypes]};
-    }
-    let key;
-    try { key = fs.readFileSync(t.key_path); }
-    catch { return reject(new Error('Private key is unavailable')); }
-    const conn = new Client();
-    let settled = false;
-    const fail = error => {
-      if (!settled) { settled = true; conn.end(); reject(error); }
-    };
-    conn.once('error', fail);
-    conn.once('ready', () => {
-      if (settled) return conn.end();
-      settled = true;
-      conn.removeListener('error', fail);
-      conn.on('error', () => conn.end());
-      resolve({ conn, t });
-    });
-    try {
-      conn.connect({
-        host: t.address, port: t.port, username: t.username, privateKey: key,
-        ...(algorithms?{algorithms}:{}),
-        readyTimeout: 8000, keepaliveInterval: 10000, keepaliveCountMax: 2,
-        hostVerifier: received => Buffer.isBuffer(received) &&
-          keys.some(k => {
-            const pinned = Buffer.from(k, 'base64');
-            return pinned.length === received.length && crypto.timingSafeEqual(pinned, received);
-          })
-      });
-    } catch (e) { fail(e); }
-  });
 }
 
 function installWebFeatures(server, deps) {
@@ -145,6 +71,7 @@ function installWebFeatures(server, deps) {
 
   server.on('upgrade', (req, socket, head) => {
     try {
+      if(shuttingDown)return socket.destroy();
       if (new URL(req.url, 'http://localhost').pathname !== '/ws/terminal') return socket.destroy();
       const origin = req.headers.origin;
       if (!origin || new URL(origin).host !== req.headers.host) return socket.destroy();
@@ -224,7 +151,7 @@ function installWebFeatures(server, deps) {
       });
     } catch { socket.destroy(); }
   });
-  setInterval(() => {
+  const sessionMonitor=setInterval(() => {
     expiredTickets();
     for (const [id, session] of sessions) {
       if (Date.now() - session.lastActive > IDLE_TIMEOUT_MS || !getTarget(session.identity) || !authorized(session)) {
@@ -235,10 +162,6 @@ function installWebFeatures(server, deps) {
     }
   }, 30000).unref();
 
-  const httpFailure = (res, error) => {
-    res.writeHead(error.status || 500, { 'content-type': 'application/json', 'cache-control': 'no-store' });
-    res.end(JSON.stringify({ error: error.status ? error.message : 'SSH operation failed' }));
-  };
   const required = (id,actor) => {
     const identity = validateIdentity(id);
     if (!webAuth.stillActive(actor) || !getTarget(identity) || !webAuth.canIdentity(actor,identity))
@@ -250,22 +173,11 @@ function installWebFeatures(server, deps) {
     if (!Number.isSafeInteger(n)) throw Object.assign(new Error('Invalid integer'), { status: 400 });
     return n;
   };
-  const sftpCall = async (identity, fn) => {
-    const { conn, t } = await promiseSSH(identity, getTarget, knownHosts, DIR);
-    try {
-      const sftp = await new Promise((resolve, reject) =>
-        conn.sftp((e, session) => e ? reject(e) : resolve(session)));
-      const value = await fn(sftp);
-      exec('UPDATE hosts SET last_connected=? WHERE id=?', Date.now(), t.host_id);
-      return value;
-    } finally { conn.end(); }
-  };
-  const call = (sftp, method, ...args) => new Promise((resolve, reject) =>
-    sftp[method](...args, (error, ...values) =>
-      error ? reject(error) : resolve(values.length < 2 ? values[0] : values)));
 
+  const handleSftp=createSftp({DIR,knownHosts,getTarget,exec,sessions,authorized,webAuth,required,safeAudit});
   async function handle(req, res, pathname, body, actor) {
     if (req.method !== 'POST') return false;
+    if(shuttingDown)throw Object.assign(Error('Gateway shutting down'),{status:503});
     if (pathname === '/api/terminal/ticket') {
       const identity = required(body.identity_id,actor);
       expiredTickets();
@@ -291,87 +203,10 @@ function installWebFeatures(server, deps) {
       safeAudit('admin', 'host.organize', id);
       return { ok: true };
     }
-    if (!pathname.startsWith('/api/sftp/')) return false;
-    const identity = required(body.identity_id,actor), remotePath = validateRemotePath(body.path);
-    // Browser file operations use a channel on the exact live terminal transport.
-    // Explicitly scoped API-key clients retain their independent SFTP contract.
-    let session=null;
-    const live=()=>session&&sessions.get(body.session_id)===session&&session.actor.source==='session'&&
-        session.actor.sessionHash===actor.sessionHash&&session.identity===identity&&session.channel&&
-        session.ws.readyState===WebSocket.OPEN&&authorized(session)&&webAuth.stillActive(actor)&&getTarget(identity);
-    if(actor.source==='session'){
-      session=sessions.get(body.session_id);
-      if(!live())throw Object.assign(new Error('Connected terminal session required'),{status:403});
-    }
-    const runSftp=async fn=>{
-      if(!session)return sftpCall(identity,fn);
-      if(!live())throw Object.assign(new Error('Terminal session disconnected'),{status:403});
-      if(session.fileBusy)throw Object.assign(new Error('File operation already running'),{status:429});
-      session.fileBusy=true;
-      let channel,timer;
-      try{
-        return await Promise.race([
-          (async()=>{channel=await new Promise((resolve,reject)=>session.conn.sftp((e,s)=>e?reject(e):resolve(s)));
-            if(!live()){channel.end();throw Object.assign(new Error('Terminal session disconnected'),{status:403});}
-            const result=await fn(channel);
-            if(!live())throw Object.assign(new Error('Terminal session disconnected'),{status:403});
-            return result;})(),
-          new Promise((_,reject)=>{timer=setTimeout(()=>{try{session.conn.end();}catch{}reject(Object.assign(new Error('File operation timed out'),{status:504}));},30000);})
-        ]);
-      }finally{clearTimeout(timer);try{channel?.end();}catch{}session.fileBusy=false;}
-    };
-    const action = pathname.slice('/api/sftp/'.length);
-    if (!['list','stat','download','upload','mkdir','rename','remove'].includes(action))
-      throw Object.assign(new Error('Unknown SFTP operation'), { status: 404 });
-    if (action === 'upload') {
-      if (typeof body.data !== 'string' || body.data.length > Math.ceil(MAX_FILE * 4 / 3) + 16 ||
-          !/^[A-Za-z0-9+/]*={0,2}$/.test(body.data))
-        throw Object.assign(new Error('Invalid upload data'), { status: 400 });
-      const bytes = Buffer.from(body.data, 'base64');
-      if (bytes.length > MAX_FILE) throw Object.assign(new Error('File size limit exceeded'), { status: 413 });
-      await runSftp(sftp => call(sftp, 'writeFile', remotePath, bytes));
-      safeAudit('admin', 'sftp.upload', identity);
-      return { ok: true, bytes: bytes.length };
-    }
-    if (action === 'download') {
-      const result = await runSftp(async sftp => {
-        const attrs = await call(sftp, 'stat', remotePath);
-        if (attrs.size > MAX_FILE) throw Object.assign(new Error('File too large for browser transfer'), { status: 413 });
-        const data = await call(sftp, 'readFile', remotePath);
-        return { filename: path.posix.basename(remotePath), data: data.toString('base64'), bytes: data.length };
-      });
-      safeAudit('admin', 'sftp.download', identity);
-      return result;
-    }
-    if (action === 'list') return runSftp(async sftp => {
-      const values = await call(sftp, 'readdir', remotePath);
-      return { path: remotePath, entries: values.map(entry => ({
-        name: entry.filename,
-        size: entry.attrs?.size || 0,
-        mode: entry.attrs?.mode || 0,
-        mtime: entry.attrs?.mtime || 0,
-        is_dir: !!entry.attrs?.isDirectory?.()
-      })).filter(e => e.name !== '.' && e.name !== '..') };
-    });
-    if (action === 'stat') return runSftp(async sftp => {
-      const result = await call(sftp, 'stat', remotePath);
-      return { path: remotePath, size: result.size, mode: result.mode,
-        is_dir: !!result.isDirectory?.(), mtime: result.mtime };
-    });
-    if (action === 'rename') {
-      const to = validateRemotePath(body.to);
-      await runSftp(sftp => call(sftp, 'rename', remotePath, to));
-    } else if (action === 'mkdir') {
-      await runSftp(sftp => call(sftp, 'mkdir', remotePath));
-    } else if (action === 'remove') {
-      const isDir = body.is_dir === true;
-      await runSftp(sftp => call(sftp, isDir ? 'rmdir' : 'unlink', remotePath));
-    }
-    safeAudit('admin', 'sftp.' + action, identity);
-    return { ok: true };
+    return handleSftp(pathname,body,actor);
   }
   async function shutdown() {
-    shuttingDown=true;
+    shuttingDown=true;clearInterval(sessionMonitor);
     tickets.clear();
     for(const session of sessions.values()){
       try{session.ws.terminate();}catch{}

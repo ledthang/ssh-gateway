@@ -1,7 +1,7 @@
 'use strict';
 const assert=require('node:assert/strict');
 const test=require('node:test');
-const {readReviewAllow}=require('../ai-review-response');
+const {readReviewAllow}=require('../src/approval/response');
 
 const safe='{"classification":"safe","risk_score":10,"reason":"read_only"}';
 const answer=(content=safe,message={},choice={})=>({

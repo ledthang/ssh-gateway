@@ -1,6 +1,6 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict');
-const {parse,summarize,collect,COMMAND}=require('../terminal-telemetry');
+const {parse,summarize,collect,COMMAND}=require('../src/ssh/telemetry');
 const sample=(cpu,rx,tx,at)=>parse('os\tLinux\ncpu\t'+cpu+'\nmem\t8192\t2048\nnet\teth0\t'+rx+'\t'+tx+'\nup\t700.5\nusers\t2\ndisk\t31\t/\n',at);
 test('telemetry reports actual counters, CPU and network rates only after two samples',()=>{
  const a=sample('10\t0\t10\t80\t0\t0\t0\t0',1000,2000,1000);
