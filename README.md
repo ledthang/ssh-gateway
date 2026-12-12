@@ -30,6 +30,18 @@ Open `http://127.0.0.1:3000` and paste the admin token into the UI. The applicat
 
 When registering an identity, specify the absolute path to an OpenSSH private key that is already securely mounted **outside the repository**. Host key pinning is mandatory. Creation does not automatically enable the host or identity.
 
+### Docker Compose (experimental)
+
+Keep credentials in a directory **outside the Git checkout**, with file permissions limited to the gateway container user. The directory should contain the pinned `known_hosts` file plus per-identity private SSH keys.
+
+```sh
+export ADMIN_TOKEN="$(openssl rand -hex 32)"
+export SSH_SECRETS_DIR="/absolute/private/path/to/ssh-secrets"
+docker compose -f compose.example.yml up -d --build
+```
+
+The example binds the gateway only to `127.0.0.1:3000`, uses a named data volume and mounts SSH credentials read-only. `ssh` keys must be readable by the unprivileged container process. Never commit or copy the secrets directory into the repository.
+
 ### End-to-end access setup
 
 1. Create a disabled host and disabled SSH identity.
