@@ -30,7 +30,42 @@ Before publishing a PR, updating public issues, tagging a release, or publishing
 
 - [ ] Review the commit diff, docs and examples, issue/PR text, workflow changes and output, release notes, and downloadable artifacts for deployment details and credentials. Automated scanning does not cover issues or detect every private hostname, IP address, username, topology, or identifier.
 - [ ] Use only synthetic hosts, users and SSH keys in fixtures and screenshots. Never publish runtime state, key material, certificates, tokens, inventories, bootstrap output, real logs or configuration from private deployments.
-- [ ] Verify CI for the candidate revision: secret scanning, Node unit and syntax checks, the production dependency audit, isolated SSH integration, browser tests, and container smoke. The dependency gate fails on high or critical production advisories; review lower-severity findings too. Artifact or CI output that may carry private data must not be attached publicly.
+- [ ] Verify CI for the candidate revision: secret scanning, Node unit, syntax, and ESLint checks, the production dependency audit, isolated SSH integration, browser tests, and container smoke. The dependency gate fails on high or critical production advisories; review lower-severity findings too. Artifact or CI output that may carry private data must not be attached publicly.
 - [ ] If any check fails or exposure is unclear, stop publication until reviewed. If a real credential leaked, revoke or rotate it before investigating history and artifacts; use a private channel.
 
 A passing CI run and a clean manual review do not certify production security.
+
+## Static analysis
+
+Run `npm ci --ignore-scripts` and `npm run lint` from the repository root. CI applies the same rules to standalone JavaScript in the service, browser helpers, CLI, and tests. ESLint checks selected JavaScript hazards, including dynamic evaluation; it does not analyze scripts embedded in HTML or replace a security assessment.
+
+## MCP command policy
+
+A valid agent credential, enabled identity grant and live lease are prerequisites;
+none are created by command approval. A hard denial takes precedence over the
+built-in exact read-only rules, the optional reviewer and human approvals.
+Commands containing ASCII control characters are rejected. Complex commands never
+qualify for automatic approval by the built-in classifier or reviewer; they need
+explicit human approval. A human may opt to reuse approval for the exact command
+on that lease, up to its expiry.
+
+A human administrator with a browser session and CSRF token can set or remove an
+exact deny with `POST /api/command-policy/deny` and the JSON fields `agent_id`,
+`identity_id`, `command` and boolean `enabled`. Tokens cannot change this policy.
+The scope is one agent and one SSH identity. Matching is byte-for-byte: use the
+same full command, including spaces. Rules store command hashes; the audit event
+records the administrator and scope, not the command. Adding a deny invalidates
+matching pending jobs, queued jobs and remembered approvals, and terminates any
+matching local SSH process. Removing it does not revive previous approvals.
+
+The same administrator can set a more restrictive, per-job human approval mode
+with `POST /api/command-policy/mode` and JSON fields `agent_id`, `identity_id`
+and `mode` (`manual` or `standard`). Manual mode disables built-in auto-allow,
+reviewer auto-approval and approval reuse. Standard retains the bounded default
+policy. A mode change revokes existing leases and pending work for that pair;
+a new lease is still required. The mode does not add access or bypass a deny.
+
+This is not a shell parser or a portable blocklist for equivalent commands. It
+applies only to MCP execution; constrain SSH identities on the remote host for
+enforcement across command spellings and interactive sessions. Killing a local
+SSH connection cannot guarantee that a detached remote process stopped.

@@ -149,7 +149,11 @@ The Docker image listens on both container interfaces; publish each port indepen
 
 ### Optional MCP methods and tools
 
-Supported JSON-RPC methods: `initialize`, `ping`, `tools/list`, `tools/call`, `notifications/initialized`. Tools: `list_hosts`, `get_access_status`, `execute`, `execute_batch`, `cancel_job`, `get_job`, `get_approval_status`.
+Supported JSON-RPC methods: `initialize`, `ping`, `tools/list`, `tools/call`, `notifications/initialized`. Tools: `list_hosts`, `get_access_status`, `request_access`, `get_access_request`, `execute`, `execute_batch`, `cancel_job`, `get_job`, `get_approval_status`.
+
+An authenticated MCP key can call `request_access` for an enabled SSH identity it already has a grant for. Supply `identity_id`, a requested duration of 1–240 `minutes`, and a `purpose`: `monitoring`, `diagnostics`, `maintenance` or `other`. Track the returned ID with `get_access_request`. Identical requests for the same agent and identity return the existing pending request; pending requests expire after 15 minutes. Each key is limited to five pending requests and ten submissions per rolling hour.
+
+In **Administration → Jobs & approvals**, a signed-in human administrator can mark a request reviewed or dismiss it. Neither action changes grants, creates a lease, or queues a command. If appropriate, issue a temporary lease separately in the key’s Permissions tab. The MCP key should check `get_access_status` for an effective lease; `reviewed` is not authorization.
 
 Example of a tool invocation:
 
@@ -176,7 +180,7 @@ To manage it without restarting, open **Administration → AI reviewer** as a hu
 
 - Set `AI_REVIEW_ALLOWED_URLS` on deployment to a comma-separated list of up to eight exact, operator-trusted chat-completions URLs. A valid `AI_REVIEW_URL` is also an eligible destination. URLs cannot contain credentials, query strings or fragments; requests never follow redirects. Allow only destinations you intend to reach, and enforce production network egress restrictions independently. Use HTTPS for authenticated providers; legacy environment HTTP configuration remains deployment-controlled.
 - Set `AI_REVIEW_SETTINGS_KEY` to a securely generated 32-byte key encoded in standard Base64. Administrators may save a provider key only for HTTPS endpoints. It is encrypted with AES-256-GCM in SQLite, bound to the exact endpoint, and never returned by the API. Save the encryption key separately from the database backup. Losing or replacing it leaves the reviewer inactive until you save a new provider key. Backups may retain historical encrypted records.
-- At most two provider requests can be active; excess requests, unavailable settings, and unsuccessful decisions leave requests for human review. The test uses the same bound. Changing settings causes results from older settings to be ignored. This does not change the eligible command classes or grant SSH access.
+- At most two provider requests can be active; excess requests, unavailable settings, and unsuccessful decisions leave requests for human review. The test uses the same bound. Changing settings causes results from older settings to be ignored. The audit log records the reviewer decision and job ID, not the provider response or API key. This does not change the eligible command classes or grant SSH access.
 
 ## Security limitations — must resolve before production
 
