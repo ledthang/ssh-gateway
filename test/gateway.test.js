@@ -40,8 +40,12 @@ test('default deny, per-agent grants, expiring leases, approvals and revocation'
  const j=tool({id:a1.id},'get_job',{job_id:review.job_id});
  assert.equal(j.status,'pending');
  assert.throws(()=>tool({id:a2.id},'get_job',{job_id:review.job_id}),/not found/);
- const approved=adminAPI('POST','/api/approvals',{job_id:review.job_id,approve:true});
+ const approved=adminAPI('POST','/api/approvals',{job_id:review.job_id,approve:true,minutes:15});
  assert.equal(approved.status,'queued');
+ const repeated=request(a1.id,identity,'systemctl restart sshd');
+ assert.equal(repeated.status,'queued');
+ const newCommand=request(a1.id,identity,'systemctl stop sshd');
+ assert.equal(newCommand.status,'pending_approval');
  adminAPI('POST','/api/grants',{agent_id:a1.id,identity_id:identity,enabled:false});
  assert.equal(allowed(a1.id,identity),null);
  assert.equal(leased(a1.id,identity),false);
