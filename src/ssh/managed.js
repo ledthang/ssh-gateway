@@ -38,6 +38,12 @@ function install({db,DIR,one,many,exec,audit,webAuth,revokeIdentity}){
   const t=one('SELECT i.id,i.host_id,i.username,i.enabled,h.enabled host_enabled,h.address,h.port,m.active_key,m.pending_key,m.status,m.verified FROM managed_ssh m JOIN identities i ON i.id=m.identity_id JOIN hosts h ON h.id=i.host_id WHERE i.id=?',id);
   if(!t)fail('Managed account not found',404);return t;
  }
+ function assertUnchanged(t,verified=t.verified){
+  const current=state(t.id);
+  for(const field of ['host_id','username','enabled','host_enabled','address','port','active_key','pending_key','status'])if(current[field]!==t[field])fail('SSH account or host changed during setup; refresh and retry',409);
+  if(current.verified!==verified)fail('SSH verification changed during setup; refresh and retry',409);
+ }
+ function assertIdle(id){if(locks.has(id))fail('An SSH setup operation is in progress; retry shortly',409);}
  function lookup(t){return t.port===22?t.address:'['+t.address+']:'+t.port;}
  function keyDetails(t){
   const id=t.pending_key||t.active_key,pub=publicKey(id);
@@ -142,7 +148,7 @@ function install({db,DIR,one,many,exec,audit,webAuth,revokeIdentity}){
    if(action==='pin'){
     if(fs.existsSync(knownPath(key)))fail('Host key is already pinned. Rotation cannot change host trust.',409);
     if(typeof data.fingerprint!=='string'||!/^SHA256:[A-Za-z0-9+/]{43}$/.test(data.fingerprint))fail('Enter a verified SHA256 fingerprint');
-    const rows=await scan(t);ensureActor(actor);
+    const rows=await scan(t);ensureActor(actor);assertUnchanged(t);
     const match=rows.find(r=>r.fingerprint===data.fingerprint);
     if(!match)fail('Fingerprint does not match the host. Verify it through your existing trusted SSH session.',422);
     fs.writeFileSync(knownPath(key),lookup(t)+' '+match.type+' '+match.blob+'\n',{mode:0o600,flag:'wx'});
@@ -151,7 +157,7 @@ function install({db,DIR,one,many,exec,audit,webAuth,revokeIdentity}){
    if(action==='test'||action==='activate'){
     if(action==='activate'&&(!t.verified||Date.now()-t.verified>600000))fail('Run a successful connection test first',409);
     exec('UPDATE managed_ssh SET verified=0 WHERE identity_id=?',id);
-    await test(t,key);ensureActor(actor);
+    await test(t,key);ensureActor(actor);assertUnchanged(t,0);
     if(action==='test'){exec('UPDATE managed_ssh SET verified=? WHERE identity_id=?',Date.now(),id);audit('user:'+actor.id,'ssh.key.test',id);return keyDetails(state(id));}
     const rotating=!!t.pending_key,old=rotating?publicKey(t.active_key):null;
     if(!rotating&&!t.host_enabled&&data.enable_host!==true)fail('Confirm enabling the host before activating its account',409);
@@ -167,6 +173,6 @@ function install({db,DIR,one,many,exec,audit,webAuth,revokeIdentity}){
    fail('Unknown managed SSH action',404);
   }finally{locks.delete(id);}
  }
- return {handle,assertEnable,metadata,ensureLegacyPath};
+ return {handle,assertEnable,assertIdle,metadata,ensureLegacyPath};
 }
 module.exports={install,knownHostsFor};

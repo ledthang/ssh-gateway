@@ -147,6 +147,12 @@ const {chromium}=require('playwright');
   await page.screenshot({path:'browser-screenshots/terminal.png'});await page.setViewportSize({width:390,height:844});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+2),'workspace overflow');await page.screenshot({path:'browser-screenshots/workspace-narrow.png',fullPage:true});await page.setViewportSize({width:1440,height:900});
   await page.locator('#toggleFiles').click();assert.equal(await page.locator('[data-pane=terminal]').isVisible(),true);await page.locator('#splitHandle').focus();await page.keyboard.press('ArrowLeft');assert.equal(await page.locator('#splitHandle').getAttribute('aria-valuenow'),'45');
   await page.locator('#files table').waitFor();
+  // A file chooser initiated on an earlier pane must not upload into a reopened pane.
+  const chooserPromise=page.waitForEvent('filechooser');await page.locator('#upload').click();const chooser=await chooserPromise;
+  await page.locator('#toggleFiles').click();await page.locator('#toggleFiles').click();await page.locator('#files table').waitFor();
+  await chooser.setFiles({name:'stale-picker-fixture.txt',mimeType:'text/plain',buffer:Buffer.from('fixture')});
+  await page.locator('#toast').getByText(/Connection or directory changed/).waitFor();
+  assert.equal(await page.locator('#files').getByRole('button',{name:'stale-picker-fixture.txt',exact:true}).count(),0);
   await page.locator('#mkdir').click();await page.getByRole('dialog').getByRole('textbox',{name:'Name'}).fill('browser-fixture-dir');await page.getByRole('button',{name:'Save',exact:true}).click();
   await page.locator('#files').getByRole('button',{name:/browser-fixture-dir/}).waitFor();
   await page.screenshot({path:'browser-screenshots/files.png'});

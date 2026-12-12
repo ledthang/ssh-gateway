@@ -20,7 +20,7 @@ function connectedTab(){
  return tab?.status==='Connected'&&tab.sessionId&&tab.ws.readyState===WebSocket.OPEN?tab:null;
 }
 function closeFiles(){
- state.filesOpen=false;state.fileSession=null;state.browseSequence++;setFileSelection(null);
+ state.filesOpen=false;state.fileSession=null;state.browseSequence++;setFileSelection(null);$('uploadFile').value='';
  $('remoteDir').value='.';$('files').replaceChildren(node('p','Connect to a host to browse files.'));
  document.querySelector('[data-pane=files]').hidden=true;$('splitHandle').hidden=true;$('workSplit').classList.remove('split-open');
  $('toggleFiles').setAttribute('aria-pressed','false');

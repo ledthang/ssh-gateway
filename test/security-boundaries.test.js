@@ -47,3 +47,36 @@ test('bounded download closes handle before connection and rejects growing file'
  await assert.rejects(handler('/api/sftp/download',{identity_id:1,path:'/fixture'},actor),{status:413});
  assert.equal(pos,8*1024*1024+1);assert.equal(closed,true);assert.equal(ended,true);
 });
+
+test('read-only administrator key cannot read command history or credential status without additional scope',async()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'gateway-state-scope-'));let app;
+ try{
+  app=createApplication(loadConfig({DATA_DIR:dir}));const {db,server,adminAPI}=app;
+  db.prepare("UPDATE web_users SET must_change=0 WHERE username='admin'").run();
+  const admin={id:1,role:'admin',kind:'human',source:'session',enabled:1,must_change:0};
+  const key=server.auth.api(admin,'/api/keys/create',{name:'fixture-inventory',scopes:['web:read']});
+  const manager=server.auth.api(admin,'/api/keys/create',{name:'fixture-operations',scopes:['web:read','agents:manage']});
+  const host=adminAPI('POST','/api/hosts',{name:'example-host',address:'192.0.2.10'}).id;
+  const account=adminAPI('POST','/api/identities',{host_id:host,username:'operator',key_path:'/nonexistent/fixture-key'}).id;
+  db.prepare("INSERT INTO jobs(id,identity_id,command,status,created,expires) VALUES(?,?,?,'denied',?,?)").run('fixture-job',account,'fixture-private-command',Date.now(),Date.now()+60000);
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  const state=async token=>{const res=await fetch('http://127.0.0.1:'+server.address().port+'/api/state',{headers:{authorization:'Bearer '+token}});assert.equal(res.status,200);return res.json();};
+  const limited=await state(key.token);assert.equal(limited.hosts.length,1);
+  for(const field of ['agents','grants','leases','jobs','audit','managed_ssh'])assert.deepEqual(limited[field],[],field);
+  const full=await state(manager.token);assert.ok(full.jobs.some(j=>j.id==='fixture-job'));assert.ok(full.audit.length);
+ }finally{if(app)await app.close();fs.rmSync(dir,{recursive:true,force:true});}
+});
+test('browser SFTP fails closed for missing, connecting, foreign, mismatched, closed and revoked sessions',async()=>{
+ const actor={id:1,source:'session',sessionHash:'fixture-session'},sessions=new Map();
+ let active=true,scope=true,opens=0,independent=0;
+ const channel={opendir(_p,cb){cb(null,Buffer.from('handle'));},readdir(_h,cb){cb(null,false);},close(_h,cb){cb();},end(){}};
+ const session={actor:{...actor},identity:1,ws:{readyState:1},channel:null,conn:{sftp(cb){opens++;cb(null,channel);}}};
+ const handle=createSftp({DIR:'/fixture',knownHosts:'/fixture',getTarget:()=>({id:1}),exec:()=>{},sessions,authorized:()=>active,webAuth:{stillActive:()=>active,scope:()=>scope,canIdentity:()=>true},required:id=>id,safeAudit:()=>{},connect:async()=>{independent++;throw Error('browser must never open independent connection');}});
+ const list=(a=actor,id=1)=>handle('/api/sftp/list',{identity_id:id,session_id:'fixture',path:'.'},a);
+ await assert.rejects(list(),{status:403});sessions.set('fixture',session);await assert.rejects(list(),{status:403});
+ session.channel={};await assert.rejects(list({...actor,sessionHash:'foreign'}),{status:403});await assert.rejects(list(actor,2),{status:403});
+ assert.deepEqual(await list(),{path:'.',entries:[]});assert.equal(opens,1);
+ session.ws.readyState=3;await assert.rejects(list(),{status:403});session.ws.readyState=1;
+ scope=false;await assert.rejects(list(),{status:403});scope=true;active=false;await assert.rejects(list(),{status:403});
+ sessions.delete('fixture');active=true;await assert.rejects(list(),{status:403});assert.equal(opens,1);assert.equal(independent,0);
+});

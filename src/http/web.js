@@ -114,6 +114,11 @@ const server=configureListener(http.createServer(listenerOptions,async(req,res)=
    return send(res,200,state);
   }
   const result=adminAPI(req.method,pathname,data);
+  if(req.method==='GET'&&pathname==='/api/state'&&actor.source==='key'){
+   // A read-only administrative key must not inherit unrelated command/audit data.
+   if(!webAuth.scope(actor,'agents:manage')){result.agents=[];result.grants=[];result.leases=[];result.jobs=[];result.audit=[];}
+   if(!webAuth.scope(actor,'hosts:manage'))result.managed_ssh=[];
+  }
   if(req.method==='GET'&&pathname==='/api/state'&&actor.kind==='human'&&actor.source==='session'&&webAuth.scope(actor,'agents:manage')&&webAuth.stillActive(actor))
    result.access_requests=accessRequests.list();
   if(req.method==='POST'&&pathname==='/api/toggle'&&data.enabled===false){

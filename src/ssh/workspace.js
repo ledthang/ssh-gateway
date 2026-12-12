@@ -48,7 +48,7 @@ function installWebFeatures(server, deps) {
 
   function authorized(entry){
     const actor=entry?.actor;
-    return actor&&webAuth.stillActive(actor)&&webAuth.canIdentity(actor,entry.identity);
+    return actor&&webAuth.stillActive(actor)&&webAuth.scope(actor,'ssh:connect')&&webAuth.canIdentity(actor,entry.identity);
   }
   function revokeUserSessions(userId=null){
     for(const [sid,session] of sessions){
