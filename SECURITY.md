@@ -84,7 +84,7 @@ Discord is an optional trusted external approval channel. The outbound bot uses 
 
 ## Residual risks and release gate
 
-This is a single-process, single-volume gateway, not a hardened bastion or a distributed scheduler. MFA/SSO and stronger recovery, independent external key protection and restore rehearsal, persistent audit retention/tamper evidence, resource exhaustion review and independent authorization assessment are still required before privileged production use. See [operations](docs/operations.md) and [release readiness](docs/release-readiness.md). Never expose bare Web or MCP ports to untrusted networks. Browser/SFTP access runs with the remote SSH account's actual permissions, not the MCP command policy. Stopping local SSH cannot guarantee termination of detached remote processes.
+This is a single-process, single-volume gateway, not a hardened bastion or a distributed scheduler. Passkey/SSO support (optional future work), administrator MFA enrollment and recovery rehearsal, independent external key protection and restore rehearsal, persistent audit retention/tamper evidence, resource exhaustion review and independent authorization assessment are still required before privileged production use. See [operations](docs/operations.md) and [release readiness](docs/release-readiness.md). Never expose bare Web or MCP ports to untrusted networks. Browser/SFTP access runs with the remote SSH account's actual permissions, not the MCP command policy. Stopping local SSH cannot guarantee termination of detached remote processes.
 
 ## Administrator MFA
 

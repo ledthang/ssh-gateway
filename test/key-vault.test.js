@@ -17,3 +17,18 @@ test('legacy keys migrate, ciphertext is bound to identity, wrong/missing key fa
   const master=path.join(dir,'ssh-storage.key');fs.unlinkSync(master);assert.throws(()=>vault.initialize(dir),/Missing SSH storage key/);
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
+
+test('external key can replace local copy without re-encryption; wrong key and permissions fail',()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'gateway-external-vault-')),secrets=fs.mkdtempSync(path.join(os.tmpdir(),'gateway-external-secret-'));
+ const old=process.env.SSH_STORAGE_KEY_FILE;delete process.env.SSH_STORAGE_KEY_FILE;
+ try{
+  fs.mkdirSync(path.join(dir,'keys'),{mode:0o700});vault.initialize(dir);
+  const fixture=crypto.randomBytes(20),encrypted=vault.protect(dir,'mfa:1',fixture);
+  const local=path.join(dir,'ssh-storage.key'),external=path.join(secrets,'master');
+  fs.copyFileSync(local,external);fs.chmodSync(external,0o600);fs.unlinkSync(local);process.env.SSH_STORAGE_KEY_FILE=external;
+  vault.initialize(dir);assert.deepEqual(vault.reveal(dir,'mfa:1',encrypted),fixture);
+  fs.chmodSync(external,0o644);assert.throws(()=>vault.initialize(dir),/permissions/);fs.chmodSync(external,0o600);
+  fs.writeFileSync(external,crypto.randomBytes(32));assert.throws(()=>vault.initialize(dir),/does not match/);
+  delete process.env.SSH_STORAGE_KEY_FILE;assert.throws(()=>vault.initialize(dir),/Missing SSH storage key/);
+ }finally{if(old===undefined)delete process.env.SSH_STORAGE_KEY_FILE;else process.env.SSH_STORAGE_KEY_FILE=old;fs.rmSync(dir,{recursive:true,force:true});fs.rmSync(secrets,{recursive:true,force:true});}
+});

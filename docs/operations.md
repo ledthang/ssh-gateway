@@ -28,7 +28,7 @@ Back up first. A trusted host operator may run:
 docker compose -f compose.example.yml exec ssh-gateway node bin/reset-admin.js
 ```
 
-It generates a temporary administrator password, forces change and revokes that administrator's sessions and API keys, invalidating associated leases. Protect console output and sign in immediately. There is no HTTP password reset endpoint for lost administrator credentials. Stronger recovery/MFA remain release blockers.
+It generates a temporary administrator password, forces change and revokes that administrator's sessions and API keys, invalidating associated leases. Protect console output and sign in immediately. There is no HTTP password reset endpoint for lost administrator credentials. Exercise the MFA recovery procedure below before production deployment.
 
 ## SSH credential lifecycle
 

@@ -21,5 +21,13 @@ test('administrator MFA gate, enrollment, replay and one-time recovery',async()=
   assert.throws(()=>login(confirmed.recovery_codes[0]),/Invalid username/);
   assert.equal(db.prepare('SELECT COUNT(*) n FROM web_mfa_recovery').get().n,7);
   assert.equal(Buffer.from(db.prepare('SELECT secret FROM web_mfa').get().secret).includes(key),false);key.fill(0);
+  // Trusted local recovery must preserve MFA unless explicitly requested.
+  const {execFileSync}=require('node:child_process');
+  const recovery=(...args)=>execFileSync(process.execPath,[path.resolve(__dirname,'../bin/reset-admin.js'),...args],{env:{...process.env,DATA_DIR:dir},stdio:'pipe'});
+  recovery();assert.equal(db.prepare('SELECT COUNT(*) n FROM web_mfa').get().n,1);
+  assert.equal(auth.stillActive(second.actor),false);
+  recovery('--reset-mfa');assert.equal(db.prepare('SELECT COUNT(*) n FROM web_mfa').get().n,0);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM web_mfa_recovery').get().n,0);
+  assert.equal(auth.user(1).mfa_required,true);assert.equal(auth.user(1).must_change,1);
  }finally{delete process.env.REQUIRE_ADMIN_MFA;if(app)await app.close();fs.rmSync(dir,{recursive:true,force:true});}
 });

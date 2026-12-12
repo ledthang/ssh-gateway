@@ -69,8 +69,20 @@ function createSftp({DIR,knownHosts,getTarget,exec,sessions,authorized,webAuth,r
       const result = await runSftp(async sftp => {
         const attrs = await call(sftp, 'stat', remotePath);
         if (attrs.size > MAX_FILE) throw Object.assign(new Error('File too large for browser transfer'), { status: 413 });
-        const stream=sftp.createReadStream(remotePath,{start:0,end:MAX_FILE,highWaterMark:65536});const chunks=[];let size=0;
-        try{for await(const chunk of stream){guard();size+=chunk.length;if(size>MAX_FILE)throw fail('File size limit exceeded',413);chunks.push(chunk);}}finally{stream.destroy();}
+        const handle=await call(sftp,'open',remotePath,'r'),chunks=[];let size=0;
+        // Use explicit handle reads and await CLOSE before ending the channel.
+        // ssh2 streams can still have a pending CLOSE callback at stream EOF.
+        try{
+         while(true){
+          const length=Math.min(65536,MAX_FILE+1-size),buffer=Buffer.alloc(length);
+          let result;try{result=await call(sftp,'read',handle,buffer,0,length,size);}catch(e){guard();if(e.code===1)break;throw e;}
+          const count=Array.isArray(result)?result[0]:result;
+          if(!Number.isInteger(count)||count<0||count>length)throw fail('Invalid SFTP read response',502);
+          if(count===0)break;
+          size+=count;if(size>MAX_FILE)throw fail('File size limit exceeded',413);
+          chunks.push(buffer.subarray(0,count));
+         }
+        }finally{await rawCall(sftp,'close',handle).catch(()=>{});}
         const data=Buffer.concat(chunks,size);
         return { filename: path.posix.basename(remotePath), data: data.toString('base64'), bytes: data.length };
       });

@@ -8,7 +8,7 @@ const {chromium}=require('playwright');
  process.env.SSH_KNOWN_HOSTS=process.env.TEST_KNOWN_HOSTS;
  let bootstrap='';
  const log=console.log;console.log=(...args)=>{const line=args.join(' ');if(line.startsWith('Password: '))bootstrap=line.slice(10);};
- const {server,db}=require('../server');console.log=log;
+ const {server,db,request}=require('../server');console.log=log;
  await new Promise(r=>server.listen(0,'127.0.0.1',r));
  const base='http://127.0.0.1:'+server.address().port;
  let browser;
@@ -94,6 +94,11 @@ const {chromium}=require('playwright');
   await page.locator('#permissionRows').getByText('example-host / testoperator',{exact:true}).waitFor();
   await page.screenshot({path:'browser-screenshots/group-access.png',fullPage:true});
   await page.locator('[data-admin-view=users]').click();await page.locator('#userList').getByRole('button',{name:'fixture-service',exact:true}).click();await page.locator('#userOverview').getByText('Service account',{exact:true}).waitFor();assert.equal(await page.getByRole('button',{name:'Legacy keys',exact:true}).count(),0);await page.screenshot({path:'browser-screenshots/user-overview.png',fullPage:true});await page.getByRole('button',{name:'API keys',exact:true}).click();await page.getByRole('button',{name:'Create API key',exact:true}).click();await page.locator('#apiKeyForm input[name=name]').fill('fixture-key');await page.locator('#apiKeyForm input[value="mcp:call"]').check();await page.locator('#apiKeyForm button').click();await page.getByRole('button',{name:'Done',exact:true}).click();await page.locator('#keysList').getByText('fixture-key',{exact:true}).waitFor();await page.locator('#operationTabs').getByRole('button',{name:'Access',exact:true}).click();await page.locator('#permissionRows').getByText('fixture-team',{exact:true}).waitFor();await page.locator('#keyPermissions').getByText('example-host / testoperator',{exact:true}).waitFor();assert.equal(db.prepare('SELECT COUNT(*) n FROM grants').get().n,0,'no duplicate key grant');assert.equal(db.prepare('SELECT COUNT(*) n FROM web_permissions').get().n,1);await page.locator('#keyPermissions').getByRole('button',{name:'Create lease',exact:true}).click();await page.locator('#leaseForm').waitFor();assert.equal(await page.locator('#leaseForm select[name=agent_id]').isDisabled(),true);assert.equal(await page.locator('#leaseForm select[name=identity_id]').isDisabled(),true);await page.locator('#leaseForm button').click();await page.locator('#keyLeases').getByText('example-host / testoperator',{exact:true}).waitFor();assert.equal(db.prepare('SELECT COUNT(*) n FROM leases WHERE revoked=0').get().n,1);await page.screenshot({path:'browser-screenshots/user-permissions.png',fullPage:true});
+  // Exercise the real command runner with the encrypted, rotated SSH identity.
+  const agentId=db.prepare("SELECT agent_id FROM web_keys WHERE user_id=? AND name='fixture-key'").get(serviceId).agent_id;
+  const job=request(agentId,draft.id,'id');assert.notEqual(job.status,'pending_approval');
+  let commandResult;for(let n=0;n<100;n++){commandResult=db.prepare('SELECT status,stdout FROM jobs WHERE id=?').get(job.job_id);if(!['queued','running','cancelling'].includes(commandResult.status))break;await new Promise(resolve=>setTimeout(resolve,100));}
+  assert.equal(commandResult.status,'completed');assert.match(commandResult.stdout,/uid=/);
   await page.locator('#keyPermissions').getByRole('button',{name:'Change mode',exact:true}).click();
   await page.locator('#grantForm select[name=mode]').selectOption('standing');
   await page.locator('#grantForm button').click();

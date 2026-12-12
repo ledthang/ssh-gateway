@@ -39,3 +39,11 @@ test('SFTP directory EOF status ends listing normally',async()=>{
  const result=await handler('/api/sftp/list',{identity_id:1,path:'/fixture'},actor);
  assert.equal(result.entries.length,1);assert.equal(result.entries[0].name,'fixture.txt');
 });
+
+test('bounded download closes handle before connection and rejects growing file',async()=>{
+ const actor={id:1,source:'key'};let pos=0,closed=false,ended=false;
+ const channel={stat(_p,cb){cb(null,{size:1});},open(_p,_f,cb){cb(null,Buffer.from('handle'));},read(_h,buf,_o,n,p,cb){assert.equal(p,pos);buf.fill(1);pos+=n;cb(null,n,buf,p);},close(_h,cb){closed=true;cb();},end(){assert.equal(closed,true);}};
+ const handler=createSftp({DIR:'/fixture',knownHosts:'/fixture',getTarget:()=>({id:1}),exec:()=>{},sessions:new Map(),authorized:()=>true,webAuth:{stillActive:()=>true,scope:()=>true,canIdentity:()=>true},required:id=>id,safeAudit:()=>{},connect:async()=>({conn:{sftp(cb){cb(null,channel);},end(){ended=true;}},t:{host_id:1}})});
+ await assert.rejects(handler('/api/sftp/download',{identity_id:1,path:'/fixture'},actor),{status:413});
+ assert.equal(pos,8*1024*1024+1);assert.equal(closed,true);assert.equal(ended,true);
+});
