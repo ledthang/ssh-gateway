@@ -1,0 +1,62 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict');
+const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+const dir=fs.mkdtempSync(path.join(os.tmpdir(),'sgm-test-'));
+process.env.DATA_DIR=dir;
+process.env.ADMIN_TOKEN='example-only-admin-token-with-32-characters';
+const {server,db,classify,adminAPI,tool,request,allowed,leased}=require('../server');
+test.after(()=>{db.close();fs.rmSync(dir,{recursive:true,force:true});});
+test('safe commands require deterministic exact match',()=>{
+ assert.equal(classify('uptime','operator'),'allow');
+ assert.equal(classify('uptime; reboot','operator'),'review');
+ assert.equal(classify('systemctl is-active sshd.service','operator'),'allow');
+ assert.equal(classify('systemctl is-active sshd;reboot','operator'),'review');
+ assert.equal(classify('uptime','root'),'review');
+});
+test('default deny, per-agent grants, expiring leases, approvals and revocation',()=>{
+ const host=adminAPI('POST','/api/hosts',{name:'example-host',address:'192.0.2.10',port:22}).id;
+ const identity=adminAPI('POST','/api/identities',{host_id:host,username:'operator',key_path:'/nonexistent/id_ed25519'}).id;
+ const a1=adminAPI('POST','/api/agents',{name:'assistant-one'});
+ const a2=adminAPI('POST','/api/agents',{name:'assistant-two'});
+ assert.ok(a1.token.startsWith('sgm_'));
+ assert.equal(allowed(a1.id,identity),null);
+ adminAPI('POST','/api/toggle',{type:'host',id:host,enabled:true});
+ adminAPI('POST','/api/toggle',{type:'identity',id:identity,enabled:true});
+ adminAPI('POST','/api/grants',{agent_id:a1.id,identity_id:identity,enabled:true});
+ assert.ok(allowed(a1.id,identity));
+ assert.equal(allowed(a2.id,identity),null);
+ assert.throws(()=>request(a1.id,identity,'uptime'),/lease/);
+ const lease=adminAPI('POST','/api/leases',{agent_id:a1.id,identity_id:identity,minutes:5});
+ assert.equal(leased(a1.id,identity),true);
+ const review=request(a1.id,identity,'systemctl restart sshd');
+ assert.equal(review.status,'pending_approval');
+ const j=tool({id:a1.id},'get_job',{job_id:review.job_id});
+ assert.equal(j.status,'pending');
+ assert.throws(()=>tool({id:a2.id},'get_job',{job_id:review.job_id}),/not found/);
+ const approved=adminAPI('POST','/api/approvals',{job_id:review.job_id,approve:true});
+ assert.equal(approved.status,'queued');
+ adminAPI('POST','/api/grants',{agent_id:a1.id,identity_id:identity,enabled:false});
+ assert.equal(allowed(a1.id,identity),null);
+ assert.equal(leased(a1.id,identity),false);
+ assert.throws(()=>request(a1.id,identity,'uptime'),/Permission/);
+ assert.throws(()=>adminAPI('POST','/api/approvals',{job_id:review.job_id,approve:true}),/Pending/);
+ assert.ok(lease.id);
+});
+test('HTTP management requires separate admin token; MCP exposes only agent-specific tools',async()=>{
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ try{
+  const base='http://127.0.0.1:'+server.address().port;
+  const unauthorized=await fetch(base+'/api/state');assert.equal(unauthorized.status,401);
+  const result=await fetch(base+'/api/state',{headers:{Authorization:'Bearer '+process.env.ADMIN_TOKEN}});
+  assert.equal(result.status,200);
+  assert.ok(Array.isArray((await result.json()).hosts));
+  const bad=await fetch(base+'/mcp',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/list'})});
+  assert.equal(bad.status,401);
+  const agent=adminAPI('POST','/api/agents',{name:'http-test'});
+  const ok=await fetch(base+'/mcp',{method:'POST',headers:{'content-type':'application/json',Authorization:'Bearer '+agent.token},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/list'})});
+  assert.equal(ok.status,200);
+  const json=await ok.json();
+  assert.ok(json.result.tools.some(t=>t.name==='execute'));
+  assert.equal(json.result.tools.some(t=>t.name==='admin'),false);
+ }finally{await new Promise(resolve=>server.close(resolve));}
+});
