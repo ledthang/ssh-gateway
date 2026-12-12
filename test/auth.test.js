@@ -7,12 +7,12 @@ process.env.DATA_DIR=dir;
 let bootstrap='';
 const oldLog=console.log;
 console.log=(...args)=>{const line=args.join(' ');if(line.startsWith('Password: '))bootstrap=line.slice('Password: '.length);};
-const {server,db,adminAPI}=require('../server');
+const {server,mcpServer,db,adminAPI}=require('../server');
 console.log=oldLog;
 test.after(async()=>{await server.shutdown();if(server.listening)await new Promise(r=>server.close(r));db.close();fs.rmSync(dir,{recursive:true,force:true});});
 const base=()=> 'http://127.0.0.1:'+server.address().port;
 async function post(path,body,headers={}){
- const response=await fetch(base()+path,{method:'POST',headers:{'content-type':'application/json',...headers},body:JSON.stringify(body)});
+ const response=await fetch((path==='/mcp'?'http://127.0.0.1:'+mcpServer.address().port:base())+path,{method:'POST',headers:{'content-type':'application/json',...headers},body:JSON.stringify(body)});
  return {status:response.status,headers:response.headers,data:await response.json()};
 }
 test('admin bootstrap is random and not regenerated on service restart',()=>{
@@ -23,6 +23,7 @@ test('admin bootstrap is random and not regenerated on service restart',()=>{
 });
 test('login, session/csrf, human and service users, groups and scoped keys',async()=>{
  await new Promise(r=>server.listen(0,'127.0.0.1',r));
+ await new Promise(r=>mcpServer.listen(0,'127.0.0.1',r));
  let login=await post('/api/auth/login',{username:'admin',password:'wrong-pass'});
  assert.equal(login.status,401);
  login=await post('/api/auth/login',{username:'admin',password:bootstrap});
@@ -92,6 +93,8 @@ test('login, session/csrf, human and service users, groups and scoped keys',asyn
  assert.equal(serviceKey.status,200,JSON.stringify(serviceKey.data));
  assert.ok(serviceKey.data.token.startsWith('sgk_'));
  assert.ok(serviceKey.data.agent_id);
+ const cookieMcp=await post('/mcp',{jsonrpc:'2.0',id:0,method:'tools/list'},header);
+ assert.equal(cookieMcp.status,401,'Web session cannot authenticate to MCP');
  const mcp=await post('/mcp',{jsonrpc:'2.0',id:1,method:'tools/list'},{
   'Authorization':'Bearer '+serviceKey.data.token});
  assert.equal(mcp.status,200);

@@ -3,6 +3,7 @@ const http=require('node:http'),fs=require('node:fs'),path=require('node:path'),
 const {spawn}=require('node:child_process');
 const {DatabaseSync}=require('node:sqlite');
 const DIR=process.env.DATA_DIR||'./data',PORT=Number(process.env.PORT||3000),BIND=process.env.BIND||'127.0.0.1';
+const MCP_PORT=Number(process.env.MCP_PORT||3001),MCP_BIND=process.env.MCP_BIND||'127.0.0.1';
 process.umask(0o077);
 fs.mkdirSync(DIR,{recursive:true,mode:0o700});
 if(fs.lstatSync(DIR).isSymbolicLink())throw Error('DATA_DIR must not be a symbolic link');
@@ -379,6 +380,35 @@ const publicAssets={
  '/vendor/xterm.css':require.resolve('@xterm/xterm/css/xterm.css'),
  '/vendor/fit.js':require.resolve('@xterm/addon-fit/lib/addon-fit.js')
 };
+// Independent listener: never dispatch Web assets, API, cookies or PTY upgrades here.
+const mcpServer=http.createServer(async(req,res)=>{
+ try{
+  const pathname=new URL(req.url,'http://localhost').pathname;
+  if(pathname==='/healthz'&&req.method==='GET')return send(res,200,{ok:true});
+  if(pathname!=='/mcp')return send(res,404,{error:'Not found'});
+  if(req.method!=='POST')return send(res,405,{error:'POST required'});
+  if(!webAuth.sameOrigin(req))return send(res,403,{error:'Cross-origin request rejected'});
+   // Preserve existing per-agent MCP API tokens; never accept Web administrator sessions.
+   const token=(req.headers.authorization||'').replace(/^Bearer /,'');
+   const legacy=one("SELECT a.id,a.name FROM agents a LEFT JOIN web_keys k ON k.agent_id=a.id LEFT JOIN web_users u ON u.id=k.user_id WHERE a.hash=? AND a.enabled=1 AND (k.id IS NULL OR (k.revoked=0 AND k.expires>? AND u.enabled=1))",hash(token),Date.now());
+   if(!legacy)return send(res,401,{error:'MCP agent key required'});
+   if(req.method!=='POST')return send(res,405,{error:'POST required'});
+   const data=await readWithLimit(req,65536);
+   if(data.method==='notifications/initialized'){res.writeHead(202);return res.end();}
+   if(!['initialize','ping','tools/list','tools/call'].includes(data.method))return send(res,200,{jsonrpc:'2.0',id:data.id,error:{code:-32601,message:'Method not found'}});
+   let result;
+   if(data.method==='initialize')result={protocolVersion:'2025-03-26',serverInfo:{name:'ssh-gateway-mcp',version:'0.3.0'},capabilities:{tools:{}}};
+   else if(data.method==='tools/list')result={tools:defs};
+   else if(data.method==='ping')result={};
+   else try{result={content:[{type:'text',text:JSON.stringify(tool(legacy,data.params?.name,data.params?.arguments||{}))}]};}
+   catch(e){result={content:[{type:'text',text:JSON.stringify({error:e.message})}],isError:true};}
+   return send(res,200,{jsonrpc:'2.0',id:data.id,result});
+ }catch(e){
+  if(!res.headersSent)send(res,e.status||500,{error:e.status?e.message:'Internal server error'});
+  if(!e.status)console.error('MCP request failed:',e);
+ }
+});
+mcpServer.on('upgrade',(_req,socket)=>socket.destroy());
 const server=http.createServer(async(req,res)=>{
  try {
   const url=new URL(req.url,'http://localhost'),pathname=url.pathname;
@@ -404,7 +434,7 @@ const server=http.createServer(async(req,res)=>{
     'content-security-policy':"default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self' ws: wss:; font-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"});
    return res.end(pathname==='/login'?LOGIN_UI:pathname==='/'?APP_UI:ADMIN_UI);
   }
-  if(!pathname.startsWith('/api/')&&pathname!=='/mcp')return send(res,404,{error:'Not found'});
+  if(!pathname.startsWith('/api/'))return send(res,404,{error:'Not found'});
   if(req.method!=='GET'&&req.method!=='POST')return send(res,405,{error:'Method not allowed'});
   if(req.method==='POST'&&!webAuth.sameOrigin(req))return send(res,403,{error:'Cross-origin request rejected'});
   if(pathname==='/api/auth/login'){
@@ -415,23 +445,7 @@ const server=http.createServer(async(req,res)=>{
    return send(res,200,outcome);
   }
   const actor=webAuth.authenticate(req);
-  if(pathname==='/mcp'){
-   // Preserve existing per-agent MCP API tokens; never accept Web administrator sessions.
-   const token=(req.headers.authorization||'').replace(/^Bearer /,'');
-   const legacy=one("SELECT a.id,a.name FROM agents a LEFT JOIN web_keys k ON k.agent_id=a.id LEFT JOIN web_users u ON u.id=k.user_id WHERE a.hash=? AND a.enabled=1 AND (k.id IS NULL OR (k.revoked=0 AND k.expires>? AND u.enabled=1))",hash(token),Date.now());
-   if(!legacy)return send(res,401,{error:'MCP agent key required'});
-   if(req.method!=='POST')return send(res,405,{error:'POST required'});
-   const data=await readWithLimit(req,65536);
-   if(data.method==='notifications/initialized'){res.writeHead(202);return res.end();}
-   if(!['initialize','ping','tools/list','tools/call'].includes(data.method))return send(res,200,{jsonrpc:'2.0',id:data.id,error:{code:-32601,message:'Method not found'}});
-   let result;
-   if(data.method==='initialize')result={protocolVersion:'2025-03-26',serverInfo:{name:'ssh-gateway-mcp',version:'0.3.0'},capabilities:{tools:{}}};
-   else if(data.method==='tools/list')result={tools:defs};
-   else if(data.method==='ping')result={};
-   else try{result={content:[{type:'text',text:JSON.stringify(tool(legacy,data.params?.name,data.params?.arguments||{}))}]};}
-   catch(e){result={content:[{type:'text',text:JSON.stringify({error:e.message})}],isError:true};}
-   return send(res,200,{jsonrpc:'2.0',id:data.id,result});
-  }
+
   if(!actor)return send(res,401,{error:'Login required'});
   if(req.method==='POST'&&pathname!=='/api/auth/login'&&!webAuth.csrf(actor,req))return send(res,403,{error:'Invalid CSRF token'});
   const data=req.method==='POST'?await readWithLimit(req,pathname==='/api/sftp/upload'?12*1024*1024:65536):{};
@@ -492,6 +506,14 @@ server.shutdown=async()=>{
  clearInterval(leaseMonitor);
  clearInterval(queueMonitor);
  await webFeatures.shutdown();
+ if(mcpServer.listening)await new Promise(resolve=>mcpServer.close(resolve));
 };
-if(require.main===module)server.listen(PORT,BIND,()=>console.log('Listening on '+BIND+':'+PORT));
-module.exports={server,db,classify,aiCandidate,adminAPI,tool,request,allowed,leased,hash};
+if(require.main===module){
+ const validPort=p=>Number.isInteger(p)&&p>=1&&p<=65535;
+ if(!validPort(PORT)||!validPort(MCP_PORT)||PORT===MCP_PORT)throw Error('PORT and MCP_PORT must be distinct valid TCP ports');
+ const fail=(name,error)=>{console.error(name+' listener failed: '+error.message);process.exit(1);};
+ server.on('error',e=>fail('Web',e));mcpServer.on('error',e=>fail('MCP',e));
+ server.listen(PORT,BIND,()=>console.log('Web UI listening on '+BIND+':'+PORT));
+ mcpServer.listen(MCP_PORT,MCP_BIND,()=>console.log('MCP listening on '+MCP_BIND+':'+MCP_PORT));
+}
+module.exports={server,mcpServer,db,classify,aiCandidate,adminAPI,tool,request,allowed,leased,hash};

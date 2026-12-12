@@ -41,6 +41,7 @@ export SSH_SECRETS_DIR="/absolute/private/path/to/ssh-secrets"
 docker run -d --name ssh-gateway \
   --restart unless-stopped \
   -p 127.0.0.1:3000:3000 \
+  -p 127.0.0.1:3001:3001 \
   -e SSH_KNOWN_HOSTS=/secrets/known_hosts \
   -v ssh-gateway-data:/data \
   -v "$SSH_SECRETS_DIR":/secrets:ro \
@@ -57,7 +58,7 @@ SSH Gateway is primarily a browser-based, multi-host SSH workspace. MCP remains 
 
 **Web application:** `/` — host explorer, favorites/folders/search, interactive SSH terminal tabs, SFTP file manager.
 **Administration:** `/admin` — host/user registration, enable/disable, agent API keys, temporary leases and approvals.
-**Agent MCP endpoint:** `/mcp` — independent authentication, identity ACLs and command approval.
+**Agent MCP endpoint:** `http://127.0.0.1:3001/mcp` — independent authentication, identity ACLs and command approval.
 
 | Capability | Status |
 | --- | --- |
@@ -89,7 +90,7 @@ The browser terminal and SFTP use the same pinned `SSH_KNOWN_HOSTS` configuratio
 ## Features currently implemented
 
 - Node.js 22 server with built-in SQLite (experimental Node API), and pinned NPM dependencies for SSH2, WebSockets, and xterm.js.
-- Optional stateless Streamable HTTP JSON-RPC MCP endpoint at `/mcp` with per-agent bearer API keys.
+- Optional stateless Streamable HTTP JSON-RPC MCP endpoint on the dedicated MCP listener at `/mcp` with per-agent bearer API keys.
 - Hosts, SSH identities, agent API tokens, agent-to-identity grants, temporary leases (1–240 minutes), and per-agent API key rotation.
 - Browser-first app at `/` with interactive terminal tabs, host explorer, SFTP file manager, and an administration console at `/admin`.
 - Deterministic allow-list for a few strictly bounded read-only commands. All root commands, mutations and unrecognized commands require human approval.
@@ -121,7 +122,7 @@ export SSH_SECRETS_DIR="/absolute/private/path/to/ssh-secrets"
 docker compose -f compose.example.yml up -d --build
 ```
 
-The example binds the gateway only to `127.0.0.1:3000`, uses a named data volume and mounts SSH credentials read-only. `ssh` keys must be readable by the unprivileged container process. Never commit or copy the secrets directory into the repository.
+The example binds Web UI to `127.0.0.1:3000` and MCP to `127.0.0.1:3001`, uses a named data volume and mounts SSH credentials read-only. `ssh` keys must be readable by the unprivileged container process. Never commit or copy the secrets directory into the repository.
 
 ### End-to-end access setup
 
@@ -130,12 +131,21 @@ The example binds the gateway only to `127.0.0.1:3000`, uses a named data volume
 3. Enable the host and identity in the UI.
 4. Create an explicit `agent_id × identity_id` grant.
 5. Issue a time-limited lease. Even an enabled grant is insufficient without a live lease.
-6. Configure the MCP client with `Authorization: Bearer <agent-key>` and `http://127.0.0.1:3000/mcp`.
+6. Configure the MCP client with `Authorization: Bearer <agent-key>` and `http://127.0.0.1:3001/mcp`.
 7. Agent calls `list_hosts`, then `execute`. Requests requiring human approval appear in the UI. Agent checks results with `get_job`. Human approvals can be one-shot or grant the **exact same command** for up to 15 minutes, capped by the **original identity lease expiry**. Each command request is pinned to one specific lease; approval cannot be reused after that lease is revoked or expires, even if another lease for the same agent and SSH identity is later created. Revoking one lease does not revoke another agent or SSH user account's access.
 
 **Rotate compromised agent credentials:** Use the **Rotate key** action beside the agent in the management UI (or authenticated `POST /api/agents/rotate` with `{"id":AGENT_ID}`). The new key is shown once and replaces the old bearer token immediately. Rotation revokes the agent's leases and cached command approvals, denies its queued approval requests, and initiates cancellation of its running local SSH processes. Other agents are unaffected; the rotated agent's ACL grant configuration is preserved but requires a newly issued lease. Rotation **does not guarantee termination of detached processes on remote hosts**.
 
 Never reuse a human password or browser session for MCP. Create a scoped API key for a service user, then grant its agent identity the needed SSH access.
+
+### Separate network listeners
+
+| Listener | Environment | Default (native) | Routes |
+|---|---|---|---|
+| Web | `BIND`, `PORT` | `127.0.0.1:3000` | Web UI, management API, PTY WebSocket, health |
+| MCP | `MCP_BIND`, `MCP_PORT` | `127.0.0.1:3001` | `POST /mcp`, `GET /healthz` |
+
+The Docker image listens on both container interfaces; publish each port independently and restrict it to the intended clients. The Web listener rejects MCP requests, and the MCP listener rejects Web routes and WebSocket upgrades. Existing agent API keys, users, grants and SQLite data remain unchanged. **Migration:** change existing MCP clients/proxies from Web port 3000 to MCP port 3001. The MCP service is optional to expose: omit its Docker port mapping if unused. Both listeners share the same process and database; this is network/route separation, not process isolation.
 
 ### Optional MCP methods and tools
 
@@ -144,7 +154,7 @@ Supported JSON-RPC methods: `initialize`, `ping`, `tools/list`, `tools/call`, `n
 Example of a tool invocation:
 
 ```sh
-curl -fsS http://127.0.0.1:3000/mcp \
+curl -fsS http://127.0.0.1:3001/mcp \
   -H "Authorization: Bearer $AGENT_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_hosts","arguments":{}}}'

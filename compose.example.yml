@@ -12,6 +12,7 @@ services:
       - ${SSH_SECRETS_DIR:?Point to a private, host-mounted secrets directory}:/secrets:ro
     ports:
       - "127.0.0.1:3000:3000"
+      - "127.0.0.1:3001:3001"
     read_only: true
     tmpfs:
       - /tmp:size=16m,noexec,nosuid

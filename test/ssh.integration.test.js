@@ -7,13 +7,14 @@ test('real SSH: agent grant + lease + MCP command execution', {skip:!enabled}, a
  process.env.DATA_DIR=dataDir;
  process.env.TEST_ADMIN_API_KEY='synthetic-admin-token-value-for-ci-only';
  process.env.SSH_KNOWN_HOSTS=process.env.TEST_KNOWN_HOSTS;
- const {server,db,adminAPI}=require('../server');
+ const {server,mcpServer,db,adminAPI}=require('../server');
 db.prepare('UPDATE web_users SET must_change=0 WHERE username=?').run('admin');
 const adminAccount={id:1,role:'admin',kind:'human',enabled:1,must_change:0,source:'session'};
 process.env.TEST_ADMIN_API_KEY=server.auth.api(adminAccount,'/api/keys/create',{name:'synthetic-ci-admin',scopes:['web:read','ssh:connect','sftp:read','sftp:write','hosts:manage','users:manage','agents:manage'],expires_days:1}).token;
 
  await new Promise(r=>server.listen(0,'127.0.0.1',r));
- const url='http://127.0.0.1:'+server.address().port+'/mcp';
+ await new Promise(r=>mcpServer.listen(0,'127.0.0.1',r));
+ const url='http://127.0.0.1:'+mcpServer.address().port+'/mcp';
  try{
   const h=adminAPI('POST','/api/hosts',{name:'ci-example',address:'127.0.0.1',port:Number(process.env.TEST_SSH_PORT)}).id;
   const i=adminAPI('POST','/api/identities',{host_id:h,username:'testoperator',key_path:process.env.TEST_SSH_KEY}).id;
@@ -100,6 +101,7 @@ process.env.TEST_ADMIN_API_KEY=server.auth.api(adminAccount,'/api/keys/create',{
   const revoked=await call('get_access_status',{identity_id:i});
   assert.equal(revoked.allowed,false);
  }finally{
+  await server.shutdown();
   await new Promise(r=>server.close(r));
   db.close();fs.rmSync(dataDir,{recursive:true,force:true});
  }

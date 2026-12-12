@@ -4,7 +4,7 @@ const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'sgm-test-'));
 process.env.DATA_DIR=dir;
 process.env.TEST_ADMIN_API_KEY='example-only-admin-token-with-32-characters';
-const {server,db,classify,aiCandidate,adminAPI,tool,request,allowed,leased}=require('../server');
+const {server,mcpServer,db,classify,aiCandidate,adminAPI,tool,request,allowed,leased}=require('../server');
 db.prepare('UPDATE web_users SET must_change=0 WHERE username=?').run('admin');
 const adminAccount={id:1,role:'admin',kind:'human',enabled:1,must_change:0,source:'session'};
 process.env.TEST_ADMIN_API_KEY=server.auth.api(adminAccount,'/api/keys/create',{name:'synthetic-ci-admin',scopes:['web:read','ssh:connect','sftp:read','sftp:write','hosts:manage','users:manage','agents:manage'],expires_days:1}).token;
@@ -57,23 +57,31 @@ test('default deny, per-agent grants, expiring leases, approvals and revocation'
  assert.throws(()=>adminAPI('POST','/api/approvals',{job_id:review.job_id,approve:true}),/Pending/);
  assert.ok(lease.id);
 });
-test('HTTP management requires separate admin token; MCP exposes only agent-specific tools',async()=>{
+test('Web and MCP listeners reject cross-surface requests and use separate credentials',async()=>{
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ await new Promise(resolve=>mcpServer.listen(0,'127.0.0.1',resolve));
  try{
   const base='http://127.0.0.1:'+server.address().port;
   const unauthorized=await fetch(base+'/api/state');assert.equal(unauthorized.status,401);
   const result=await fetch(base+'/api/state',{headers:{Authorization:'Bearer '+process.env.TEST_ADMIN_API_KEY}});
   assert.equal(result.status,200);
   assert.ok(Array.isArray((await result.json()).hosts));
-  const bad=await fetch(base+'/mcp',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/list'})});
+  const mcpBase='http://127.0.0.1:'+mcpServer.address().port;
+  const bad=await fetch(mcpBase+'/mcp',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/list'})});
   assert.equal(bad.status,401);
   const agent=adminAPI('POST','/api/agents',{name:'http-test'});
-  const ok=await fetch(base+'/mcp',{method:'POST',headers:{'content-type':'application/json',Authorization:'Bearer '+agent.token},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/list'})});
+  const payload=JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/list'});
+  const agentHeaders={'content-type':'application/json',Authorization:'Bearer '+agent.token};
+  assert.equal((await fetch(base+'/mcp',{method:'POST',headers:agentHeaders,body:payload})).status,404);
+  for(const route of ['/','/login','/admin','/ui.css','/api/state','/ws/terminal'])assert.equal((await fetch(mcpBase+route,{headers:{Authorization:'Bearer '+process.env.TEST_ADMIN_API_KEY},redirect:'manual'})).status,404,route);
+  assert.equal((await fetch(mcpBase+'/api/auth/login',{method:'POST',headers:agentHeaders,body:'{}'})).status,404);
+  assert.equal((await fetch(mcpBase+'/healthz')).status,200);
+  const ok=await fetch(mcpBase+'/mcp',{method:'POST',headers:{'content-type':'application/json',Authorization:'Bearer '+agent.token},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/list'})});
   assert.equal(ok.status,200);
   const json=await ok.json();
   assert.ok(json.result.tools.some(t=>t.name==='execute'));
   assert.equal(json.result.tools.some(t=>t.name==='admin'),false);
- }finally{await new Promise(resolve=>server.close(resolve));}
+ }finally{if(mcpServer.listening)await new Promise(resolve=>mcpServer.close(resolve));if(server.listening)await new Promise(resolve=>server.close(resolve));}
 });
 
 test('AI auto-approval is scoped to exact bounded read-only commands',async()=>{
@@ -233,13 +241,13 @@ test('agent key rotation invalidates previous credentials and in-flight leases w
  assert.equal(leased(b.id,i),true);
  assert.equal(tool({id:a.id},'get_job',{job_id:pending.job_id}).status,'denied');
  assert.equal(!!allowed(a.id,i),true,'agent grants are preserved across rotation');
- await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ await new Promise(resolve=>mcpServer.listen(0,'127.0.0.1',resolve));
  try{
-  const url='http://127.0.0.1:'+server.address().port+'/mcp';
+  const url='http://127.0.0.1:'+mcpServer.address().port+'/mcp';
   const payload=JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/list'});
   const send=token=>fetch(url,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:payload});
   assert.equal((await send(a.token)).status,401);
   assert.equal((await send(replacement.token)).status,200);
   assert.equal((await send(b.token)).status,200);
- }finally{await new Promise(resolve=>server.close(resolve));}
+ }finally{if(mcpServer.listening)await new Promise(resolve=>mcpServer.close(resolve));if(server.listening)await new Promise(resolve=>server.close(resolve));}
 });

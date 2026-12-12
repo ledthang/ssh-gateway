@@ -7,6 +7,6 @@ COPY server.js web-features.js auth.js web-login.js ui.html app.html login.html 
 COPY bin/reset-admin.js ./bin/reset-admin.js
 RUN mkdir /data && chown gateway:gateway /data
 USER gateway
-ENV DATA_DIR=/data BIND=0.0.0.0 PORT=3000
-EXPOSE 3000
+ENV DATA_DIR=/data BIND=0.0.0.0 PORT=3000 MCP_BIND=0.0.0.0 MCP_PORT=3001
+EXPOSE 3000 3001
 CMD ["node","server.js"]
