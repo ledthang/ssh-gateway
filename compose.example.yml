@@ -6,12 +6,19 @@ services:
       ADMIN_TOKEN: ${ADMIN_TOKEN:?Set a long random admin token}
       DATA_DIR: /data
       SSH_KNOWN_HOSTS: /secrets/known_hosts
+      # Optional AI_REVIEW_URL / AI_REVIEW_MODEL / AI_REVIEW_KEY
     volumes:
-      - ./data:/data
-      - ./ssh-secrets:/secrets:ro
+      - gateway-data:/data
+      - ${SSH_SECRETS_DIR:?Point to a private, host-mounted secrets directory}:/secrets:ro
     ports:
       - "127.0.0.1:3000:3000"
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,noexec,nosuid
     security_opt:
       - no-new-privileges:true
     cap_drop:
       - ALL
+
+volumes:
+  gateway-data:
