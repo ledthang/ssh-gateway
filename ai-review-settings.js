@@ -188,4 +188,4 @@ function install(db,env=process.env,fetcher=providerRequest,dir=env.DATA_DIR){
  }
  return {settings,summary,save,query,test,unchanged};
 }
-module.exports={install,ipKind,destination,resolveDestination,providerRequest};
+module.exports={install,ipKind,destination,resolveDestination,providerRequest,storageKey};

@@ -93,6 +93,20 @@
  </form>
  <p id="reviewerStatus" class="description" role="status" aria-live="polite"></p>
  <div class="approval-policy"><h3>Approval policy</h3><p id="reviewerPolicyVersion" class="description"></p><dl><dt>Eligible read-only commands</dt><dd>Service enablement and bounded runtime-state queries only. A safe verdict at or below the risk limit may auto-approve.</dd><dt>Sensitive reads</dt><dd>Logs, environment, configuration and credential reads require human review unless explicitly approved.</dd><dt>Risky or unknown commands</dt><dd>Require human approval unless already covered by an applicable explicit approval.</dd><dt>Provider unavailable</dt><dd>Requests requiring review remain pending for a human decision.</dd><dt>Root and standing access</dt><dd>Always require one-shot human approval. Root also requires a temporary lease.</dd><dt>Hard denials</dt><dd>Cannot be overridden by the model or an approval.</dd></dl><p class="description">These rules are enforced by the gateway. Manage pending requests in Jobs &amp; approvals.</p></div>
+ <div class="approval-policy"><h3>User approval</h3><p class="description">WebUI is always available. Discord is optional and uses an outbound bot connection. Only explicitly listed exact commands can be approved in Discord; other requests are withheld.</p>
+ <form id="discordForm" class="form-grid">
+ <label class="field">Discord delivery<select id="discordMode"><option value="disabled">Disabled — WebUI only</option><option value="enabled">Enabled</option></select></label>
+ <fieldset id="discordFields" class="wide" hidden><legend>Discord bot</legend>
+ <label class="field">Server ID<input id="discordGuild" inputmode="numeric" maxlength="20"></label>
+ <label class="field">Private channel ID<input id="discordChannel" inputmode="numeric" maxlength="20"></label>
+ <label class="field">WebUI HTTPS origin (optional)<input id="discordWeb" type="url" maxlength="300" placeholder="https://gateway.example.com"></label>
+ <label class="field">Bot token (leave blank to keep)<input id="discordToken" type="password" autocomplete="new-password" maxlength="200"></label>
+ <label class="field">Approvers (Discord user ID = gateway username, one per line)<textarea id="discordApprovers" rows="3" maxlength="2500" spellcheck="false"></textarea></label>
+ <label class="field">Exact commands allowed to appear in Discord (one per line)<textarea id="discordDisclose" rows="3" maxlength="4000" spellcheck="false" placeholder="systemctl restart example.service"></textarea></label>
+ <p class="description">Use a private text channel with @everyone View Channel denied. Only trusted channel members should have access. Disclosure supports fixed basic diagnostics and exact bounded systemctl operations; never enter secrets.</p>
+ </fieldset>
+ <div class="line wide"><button type="submit" class="primary">Save user approval</button><button type="button" id="discordTest">Test Discord connection</button><button type="button" id="discordRemove" hidden>Remove bot token</button></div></form>
+ <p id="discordStatus" class="description" role="status" aria-live="polite"></p></div>
 </section>
 
 <div id="tables"></div><div id="identityTables"></div><datalist id="hostFolders"></datalist></main></div>
@@ -174,7 +188,7 @@ function showAdmin(view){
  for(const b of document.querySelectorAll('[data-admin-view]')){b.classList.toggle('active',b.dataset.adminView===nav);b.setAttribute('aria-current',b.dataset.adminView===nav?'page':'false');}
  $('resourceSearch').value='';notify('');updatePage();
  if(loaded){render(latestState);renderAccess();if(selectedUserId&&detailTab==='keys')void refreshKeys(selectedUserId);}
- if(adminView==='reviewer')void loadReviewer();
+ if(adminView==='reviewer'){void loadReviewer();void loadDiscord();}
 }
 function updatePage(){
  const h=latestState.hosts.find(h=>h.id===selectedHostId),u=latestUsers.find(u=>u.id===selectedUserId),g=latestGroups.find(g=>g.id===selectedGroupId);
@@ -341,7 +355,7 @@ function render(state){
  applyFilter();
 }
 async function refresh(){try{render(await api('/api/state'));renderAccess();}catch(e){notify(e.message,true);}}
-$('refresh').addEventListener('click',async()=>{if(adminView==='reviewer')return loadReviewer();await refresh();await refreshIdentities();});
+$('refresh').addEventListener('click',async()=>{if(adminView==='reviewer')return Promise.all([loadReviewer(),loadDiscord()]);await refresh();await refreshIdentities();});
 function form(id,route,convert){
  $(id).addEventListener('submit',async e=>{
   e.preventDefault();
@@ -632,6 +646,38 @@ $('reviewerTest').addEventListener('click',()=>void reviewerTask(async()=>{
  return 'Saved connection and model test passed.';
 },'Testing the saved connection…'));
 updateReviewerForm();
+let discordState=null,discordBusy=false;
+function discordControls(){
+ const enabled=$('discordMode').value==='enabled',active=!!discordState&&!discordBusy;
+ $('discordMode').disabled=!active;$('discordFields').hidden=!enabled;$('discordFields').disabled=!active||!enabled;
+ $('discordForm').querySelector('[type=submit]').disabled=!active;
+ $('discordTest').disabled=!active||!discordState?.enabled;
+ $('discordRemove').hidden=enabled||!discordState?.has_token;$('discordRemove').disabled=!active;
+}
+function showDiscord(state){
+ discordState=state;$('discordMode').value=state.configured?'enabled':'disabled';
+ $('discordGuild').value=state.guild_id;$('discordChannel').value=state.channel_id;$('discordWeb').value=state.web_url;
+ $('discordApprovers').value=state.approvers.map(a=>a.discord_id+' = '+a.username).join('\n');
+ $('discordDisclose').value=state.disclose.join('\n');$('discordToken').value='';discordControls();
+}
+async function discordTask(fn){
+ if(discordBusy)return;discordBusy=true;discordControls();const status=$('discordStatus');status.classList.remove('error');status.textContent='Working…';
+ try{status.textContent=await fn();}catch(error){status.classList.add('error');status.textContent=error.message;}finally{discordBusy=false;discordControls();}
+}
+function loadDiscord(){return discordTask(async()=>{showDiscord(await api('/api/settings/discord'));return discordState.enabled?discordState.status:'WebUI only';});}
+$('discordMode').onchange=discordControls;
+$('discordForm').onsubmit=e=>{
+ e.preventDefault();if(!discordState)return;
+ const enabled=$('discordMode').value==='enabled',data={revision:discordState.revision,enabled};
+ if(enabled){data.guild_id=$('discordGuild').value.trim();data.channel_id=$('discordChannel').value.trim();data.web_url=$('discordWeb').value.trim();
+  data.approvers=$('discordApprovers').value.split('\n').filter(v=>v.trim()).map(v=>{const [discord_id,username,...rest]=v.split('=');return {discord_id:discord_id.trim(),username:rest.length?'':username?.trim()||''};});
+  data.disclose=$('discordDisclose').value.split('\n').filter(v=>v.trim());if($('discordToken').value)data.token=$('discordToken').value;
+ }
+ $('discordToken').value='';void discordTask(async()=>{showDiscord(await api('/api/settings/discord',data));return 'User approval saved.';});
+};
+$('discordTest').onclick=()=>void discordTask(async()=>{const result=await api('/api/settings/discord/test',{revision:discordState.revision});if(!result.ok)throw Error(result.error);return 'Discord bot and private channel validated.';});
+$('discordRemove').onclick=async()=>{if(!discordState||!await UI.confirm('Remove Discord bot token?','Discord delivery will remain disabled. Existing buttons cannot authorize commands.'))return;void discordTask(async()=>{showDiscord(await api('/api/settings/discord',{revision:discordState.revision,enabled:false,token:null}));return 'Bot token removed.';});};
+discordControls();
 
 $('signout').addEventListener('click',()=>void GatewayAuth.logout());
 GatewayAuth.ready.then(u=>{currentAdminUserId=u.id;

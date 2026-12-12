@@ -77,3 +77,7 @@ Only authenticated human administrators can configure the provider; saved creden
 ## Versioned classifier
 
 `COMMAND_APPROVAL.md` is loaded from the shipped application, hashed into a policy revision, and cannot override deterministic eligibility. Only normalized service enablement and two-property state query shapes are submitted. The model's integer score is not a security boundary; logs, raw service names and arbitrary commands are never sent. Exact request, principal, lease and SSH destination are bound locally to the verdict; queued model approvals are rechecked against the current configuration and policy before dispatch. No actual provider calibration or remote shell sandbox is implied by fixture tests.
+
+## Discord user approval
+
+Discord is an optional trusted external approval channel. The outbound bot uses fixed Discord HTTPS/WSS endpoints, no inbound webhook, and verifies guild, channel, message, bot identity, mapped live human administrator, exact request binding, and one-shot status before dispatch. The configured channel must deny @everyone View Channel, but this does not prove all other roles are trusted; restrict membership and treat explicit disclosure entries as externally shared data. Arbitrary commands are not sent. Disabling, changing configuration or removing a token invalidates old buttons. Previously delivered content cannot be recalled reliably; WebUI remains authoritative. Protect bot credentials, Discord accounts, and the data volume. Real guild validation and independent security review remain required.
