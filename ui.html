@@ -68,7 +68,8 @@ function render(state){
    }
    if(name==='leases')actions.append(button('Revoke',()=>action('/api/leases/revoke',{id:item.id})));
    if(name==='jobs'&&item.status==='pending'){
-    actions.append(button('Approve',()=>action('/api/approvals',{job_id:item.id,approve:true})));
+    actions.append(button('Approve once',()=>action('/api/approvals',{job_id:item.id,approve:true})));
+    actions.append(button('Allow 15m',()=>action('/api/approvals',{job_id:item.id,approve:true,minutes:15})));
     actions.append(button('Deny',()=>action('/api/approvals',{job_id:item.id,approve:false})));
    }
    tr.append(actions);table.append(tr);
