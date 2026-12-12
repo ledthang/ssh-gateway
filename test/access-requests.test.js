@@ -1,0 +1,89 @@
+'use strict';
+
+const test=require('node:test'),assert=require('node:assert/strict');
+const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+const dir=fs.mkdtempSync(path.join(os.tmpdir(),'ssh-access-request-'));
+process.env.DATA_DIR=dir;
+const {server,mcpServer,db,adminAPI}=require('../server');
+const {hashPassword}=require('../auth');
+test.after(async()=>{
+ if(server.listening)await new Promise(resolve=>server.close(resolve));
+ await server.shutdown();
+ db.close();fs.rmSync(dir,{recursive:true,force:true});
+});
+test('access requests are bounded and isolated; only a human can resolve, and nothing issues a lease',async()=>{
+ db.prepare("UPDATE web_users SET password=?,must_change=0 WHERE username='admin'").run(hashPassword('synthetic-inbox-passphrase'));
+ const human={id:1,role:'admin',kind:'human',enabled:1,must_change:0,source:'session'};
+ const adminKey=server.auth.api(human,'/api/keys/create',{name:'synthetic-inbox-admin',scopes:['agents:manage','web:read'],expires_days:1}).token;
+ const agent=adminAPI('POST','/api/agents',{name:'example-caller'});
+ const other=adminAPI('POST','/api/agents',{name:'example-other'});
+ const host=adminAPI('POST','/api/hosts',{name:'example-host',address:'192.0.2.10'}).id;
+ const identity=adminAPI('POST','/api/identities',{host_id:host,username:'operator',key_path:'/nonexistent/example-key'}).id;
+ adminAPI('POST','/api/toggle',{type:'host',id:host,enabled:true});
+ adminAPI('POST','/api/toggle',{type:'identity',id:identity,enabled:true});
+ const setGrant=enabled=>adminAPI('POST','/api/grants',{agent_id:agent.id,identity_id:identity,enabled});
+ setGrant(true);
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ await new Promise(resolve=>mcpServer.listen(0,'127.0.0.1',resolve));
+ const webURL='http://127.0.0.1:'+server.address().port,mcpURL='http://127.0.0.1:'+mcpServer.address().port;
+ const send=(base,route,body,headers={})=>fetch(base+route,{method:body===undefined?'GET':'POST',headers:{'Content-Type':'application/json',...headers},body:body===undefined?undefined:JSON.stringify(body)});
+ const authHeader=token=>token?{Authorization:'Bearer '+token}:{};
+ const call=async(name,args,token=agent.token)=>{
+  const res=await send(mcpURL,'/mcp',{jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}},authHeader(token));
+  return {status:res.status,body:await res.json()};
+ };
+ const data=result=>{
+  assert.equal(result.status,200);
+  assert.notEqual(result.body.result.isError,true);
+  return JSON.parse(result.body.result.content[0].text);
+ };
+ const denied=result=>{
+  assert.equal(result.status,200);
+  assert.equal(result.body.result.isError,true);
+  return JSON.parse(result.body.result.content[0].text).error;
+ };
+ const input={identity_id:identity,minutes:15,purpose:'diagnostics'};
+ assert.equal((await call('request_access',input,null)).status,401);
+ assert.match(denied(await call('request_access',input,other.token)),/not granted/);
+ assert.match(denied(await call('request_access',{...input,minutes:241})),/1–240/);
+ assert.match(denied(await call('request_access',{...input,extra:'no'})),/fields/);
+ const [ticket,repeated]=await Promise.all([call('request_access',input),call('request_access',input)]).then(r=>r.map(data));
+ assert.equal(ticket.status,'pending');
+ assert.equal(repeated.request_id,ticket.request_id);
+ assert.match(denied(await call('request_access',{...input,minutes:30})),/already pending/);
+ assert.match(denied(await call('get_access_request',{request_id:ticket.request_id},other.token)),/not found/);
+ const resolution={request_id:ticket.request_id,decision:'reviewed'};
+ assert.equal((await send(webURL,'/api/access-requests',undefined,authHeader(adminKey))).status,403);
+ assert.equal((await send(webURL,'/api/access-requests',resolution,authHeader(adminKey))).status,403);
+ const login=await send(webURL,'/api/auth/login',{username:'admin',password:'synthetic-inbox-passphrase'});
+ assert.equal(login.status,200);
+ const cookie=login.headers.get('set-cookie').split(';')[0],{csrf}=await login.json(),headers={Cookie:cookie,'X-CSRF-Token':csrf,Origin:webURL};
+ assert.equal((await send(webURL,'/api/access-requests',resolution,{Cookie:cookie})).status,403);
+ const list=await send(webURL,'/api/access-requests',undefined,headers);
+ assert.equal(list.status,200);
+ assert.equal((await list.json())[0].request_id,ticket.request_id);
+ const reviewed=await send(webURL,'/api/access-requests',resolution,headers);
+ assert.equal(reviewed.status,200);
+ assert.equal((await reviewed.json()).status,'reviewed');
+ assert.equal((await send(webURL,'/api/access-requests',resolution,headers)).status,409);
+ assert.equal(data(await call('get_access_request',{request_id:ticket.request_id})).status,'reviewed');
+ assert.equal(data(await call('get_access_status',{identity_id:identity})).active_lease,false);
+ assert.equal(db.prepare('SELECT COUNT(*) n FROM leases').get().n,0);
+ assert.equal(db.prepare('SELECT COUNT(*) n FROM jobs').get().n,0);
+ assert.equal(db.prepare("SELECT actor FROM audit WHERE action='access.request.reviewed' AND target=?").get(ticket.request_id).actor,'user:1');
+ const expiring=data(await call('request_access',input));
+ db.prepare('UPDATE access_requests SET expires=? WHERE id=?').run(Date.now()-1000,expiring.request_id);
+ assert.equal(data(await call('get_access_request',{request_id:expiring.request_id})).status,'expired');
+ const revoked=data(await call('request_access',input));
+ setGrant(false);
+ assert.equal((await send(webURL,'/api/access-requests',{request_id:revoked.request_id,decision:'reviewed'},headers)).status,409);
+ assert.match(denied(await call('get_access_request',{request_id:revoked.request_id})),/not found/);
+ setGrant(true);
+ assert.equal(data(await call('get_access_request',{request_id:revoked.request_id})).status,'revoked');
+ for(let n=3;n<10;n++){
+  const pending=data(await call('request_access',input));
+  const response=await send(webURL,'/api/access-requests',{request_id:pending.request_id,decision:'dismissed'},headers);
+  assert.equal(response.status,200);
+ }
+ assert.match(denied(await call('request_access',input)),/limit reached/);
+});

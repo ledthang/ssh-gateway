@@ -9,7 +9,7 @@
   "scripts": {
     "start": "node server.js",
     "test": "node --test",
-    "check": "node --check server.js && node --check ai-review-response.js && node --check auth.js && node --check web-features.js && node --check web-login.js && node --check test/gateway.test.js && node --check test/web-features.test.js && node --check bin/reset-admin.js",
+    "check": "node --check server.js && node --check access-requests.js && node --check test/access-requests.test.js && node --check ai-review-response.js && node --check ai-review-settings.js && node --check auth.js && node --check web-features.js && node --check web-login.js && node --check test/gateway.test.js && node --check test/web-features.test.js && node --check bin/reset-admin.js",
     "reset-admin": "node bin/reset-admin.js",
     "lint": "eslint \"*.js\" \"bin/*.js\" \"test/*.js\" \"e2e/*.cjs\" --max-warnings 0"
   },

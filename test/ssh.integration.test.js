@@ -152,6 +152,9 @@ process.env.TEST_ADMIN_API_KEY=server.auth.api(adminAccount,'/api/keys/create',{
   assert.equal((await call('get_job',{job_id:revokedRun.job_id})).status,'running');
   adminAPI('POST','/api/grants',{agent_id:a.id,identity_id:i,mode:'denied'},reviewer);
   assert.equal((await terminal(revokedRun.job_id)).status,'revoked');
+  assert.deepEqual(await call('get_job',{job_id:standing.job_id}),{
+   id:standing.job_id,status:'completed',stdout:null,stderr:null,exit_code:null
+  });
   adminAPI('POST','/api/grants',{agent_id:a.id,identity_id:i,mode:'temporary'},reviewer);
   const rootAttempt=await call('get_access_status',{identity_id:i});
   assert.equal(rootAttempt.allowed,true);

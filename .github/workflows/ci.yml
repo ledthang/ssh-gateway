@@ -145,6 +145,7 @@ jobs:
           echo "TEST_KNOWN_HOSTS=$RUNNER_TEMP/known_hosts" >> "$GITHUB_ENV"
           echo "TEST_SSH_PORT=2222" >> "$GITHUB_ENV"
       - run: node e2e/browser.cjs
+      - run: node e2e/reviewer.cjs
       - name: Save synthetic UI screenshots
         if: always()
         uses: actions/upload-artifact@v4

@@ -90,8 +90,9 @@ test('Web and MCP listeners reject cross-surface requests and use separate crede
 
 test('AI auto-approval is scoped to exact bounded read-only commands',async()=>{
  const http=require('node:http');
- let decision='allow';
+ let decision='allow',providerCalls=0;
  const ai=http.createServer(async(req,res)=>{
+  providerCalls++;
   res.writeHead(200,{'content-type':'application/json'});
   res.end(JSON.stringify({choices:[{finish_reason:'stop',message:{role:'assistant',content:JSON.stringify({decision})}}]}));
  });
@@ -115,11 +116,21 @@ test('AI auto-approval is scoped to exact bounded read-only commands',async()=>{
   assert.notEqual(tool({id:a.id},'get_job',{job_id:candidate.job_id}).status,'pending');
   decision='review';
   const conservative=request(a.id,i,'journalctl -u sshd.service -n 10 --no-pager');
-  await new Promise(resolve=>setTimeout(resolve,80));
+  const verdict=()=>db.prepare('SELECT actor,action,target FROM audit WHERE actor=? AND action=? AND target=?').get('ai-reviewer','approval.review',conservative.job_id);
+  for(let n=0;n<30&&!verdict();n++)await new Promise(resolve=>setTimeout(resolve,20));
+  assert.deepEqual({...verdict()},{actor:'ai-reviewer',action:'approval.review',target:conservative.job_id});
   assert.equal(tool({id:a.id},'get_job',{job_id:conservative.job_id}).status,'pending');
   const harmful=request(a.id,i,'systemctl restart sshd.service');
   await new Promise(resolve=>setTimeout(resolve,80));
   assert.equal(tool({id:a.id},'get_job',{job_id:harmful.job_id}).status,'pending');
+  const callsBeforeStanding=providerCalls;
+  adminAPI('POST','/api/grants',{agent_id:a.id,identity_id:i,mode:'standing'},'user:'+adminAccount.id);
+  decision='allow';
+  const standing=request(a.id,i,'systemctl status sshd.service --no-pager');
+  assert.equal(standing.status,'pending_approval');
+  await new Promise(resolve=>setTimeout(resolve,80));
+  assert.equal(providerCalls,callsBeforeStanding,'standing command must never reach the reviewer');
+  assert.equal(tool({id:a.id},'get_job',{job_id:standing.job_id}).status,'pending');
  }finally{
   delete process.env.AI_REVIEW_URL;
   delete process.env.AI_REVIEW_MODEL;
@@ -431,7 +442,10 @@ test('standing access uses a distinct human decision for each exact command',asy
   assert.deepEqual(tool({id:key.agent_id},'get_access_status',{identity_id:identity}),{allowed:true,mode:'standing',active_lease:false,lease_expires:null,human_approval_each_time:true});
   assert.deepEqual(tool({id:key.agent_id},'list_hosts',{}).map(i=>i.identity_id),[identity]);
   assert.equal((await post('/api/leases',{...named,minutes:30},reviewSession)).status,403);
+  assert.throws(()=>tool({id:key.agent_id},'request_access',{identity_id:identity,minutes:30,purpose:'monitoring'}),/not granted/);
   assert.throws(()=>tool({id:key.agent_id},'execute_batch',{identity_id:identity,commands:['id','date']}),/one command/);
+  assert.equal((await post('/api/command-policy/deny',{...named,command:'date',enabled:true},reviewSession)).status,200);
+  assert.throws(()=>request(key.agent_id,identity,'date'),/denied by policy/);
   const first=request(key.agent_id,identity,'id');
   const second=request(key.agent_id,identity,'id');
   assert.equal(first.status,'pending_approval');
@@ -449,10 +463,14 @@ test('standing access uses a distinct human decision for each exact command',asy
   assert.equal(approved.status,'failed','the synthetic fixture has no SSH client credential');
   assert.equal(db.prepare('SELECT status FROM jobs WHERE id=?').get(second.job_id).status,'pending');
   assert.equal(db.prepare('SELECT COUNT(*) n FROM command_grants WHERE agent_id=?').get(key.agent_id).n,0);
+  const result=()=>tool({id:key.agent_id},'get_job',{job_id:first.job_id});
+  assert.match(result().stderr,/SSH configuration/);
   assert.equal((await post('/api/grants',{...named,mode:'temporary'},reviewSession)).status,200);
+  assert.deepEqual(result(),{id:first.job_id,status:'failed',stdout:null,stderr:null,exit_code:null});
   assert.equal(db.prepare('SELECT status FROM jobs WHERE id=?').get(second.job_id).status,'denied');
   assert.throws(()=>request(key.agent_id,identity,'id'),/active lease/);
   assert.equal((await post('/api/grants',{...named,mode:'standing'},reviewSession)).status,200);
+  assert.equal(result().stderr,null,'new standing enrollment does not restore old output');
   const pending=request(key.agent_id,identity,'id');
   assert.equal((await post('/api/keys/revoke',{id:key.id},ownerSession)).status,200);
   assert.equal(db.prepare('SELECT status FROM jobs WHERE id=?').get(pending.job_id).status,'denied');
