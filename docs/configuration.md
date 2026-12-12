@@ -25,3 +25,5 @@ The container defaults both listeners to 0.0.0.0 *inside* the container. Publish
 Routine settings: Administration → Settings → Command approval. See [approval](approval.md). Retired `AI_REVIEW_URL`, `AI_REVIEW_MODEL`, `AI_REVIEW_KEY` and `AI_REVIEW_ALLOWED_URLS` are not runtime policy. Existing configurations are disabled during migration and must be explicitly reviewed/re-enabled. Never transfer old secrets through public logs or chat.
 
 See [operations](operations.md) for consistent backup and restore.
+
+Set `REQUIRE_ADMIN_MFA=true` to require authenticator enrollment for human administrators before any management access (including administrator-owned API keys and mapped Discord decisions). Existing users can enroll through Account → Authenticator setup; enrolled users always require their second factor regardless of this flag. Use trusted HTTPS and accurate NTP; enroll through a trusted local session before exposing remote access. Service accounts do not use browser MFA.

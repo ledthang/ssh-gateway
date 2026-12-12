@@ -90,4 +90,6 @@ function generate(dir,id,file){
   fs.copyFileSync(output+'.pub',file+'.pub',fs.constants.COPYFILE_EXCL);fs.chmodSync(file+'.pub',0o600);
  }finally{plain?.fill(0);key.fill(0);temp.cleanup();}
 }
-module.exports={initialize,load,materialize,generate,managedId};
+function protect(dir,id,plain){const key=master(dir);try{return seal(key,id,plain);}finally{key.fill(0);}}
+function reveal(dir,id,data){const key=master(dir);try{return unseal(key,id,data);}finally{key.fill(0);}}
+module.exports={initialize,load,materialize,generate,managedId,protect,reveal};

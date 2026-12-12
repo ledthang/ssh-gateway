@@ -6,7 +6,7 @@ function target(agent,identity){
 // Use the same live credential check for request admission and the job lifecycle.
 function activeAgent(by,value){
  const column=by==='hash'?'k.hash':'a.id';
- return one(`SELECT a.id,a.name,k.user_id FROM agents a
+ const principal=one(`SELECT a.id,a.name,k.user_id FROM agents a
   JOIN web_keys k ON k.agent_id=a.id
   JOIN web_users u ON u.id=k.user_id
   WHERE ${column}=? AND a.enabled=1 AND
@@ -14,6 +14,7 @@ function activeAgent(by,value){
     AND u.role IN ('admin','operator')
     AND EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(k.scopes) THEN k.scopes ELSE '[]' END)
      WHERE key IS NOT NULL AND typeof(key)='integer' AND value='mcp:call'))`,value,Date.now());
+ return principal&&!webAuth.mfaRequired(principal.user_id)?principal:null;
 }
 function allowed(a,i){
  const principal=activeAgent('id',a);
@@ -23,7 +24,7 @@ function allowed(a,i){
 }
 function humanAdmin(actor){
  const match=typeof actor==='string'&&/^user:([1-9][0-9]*)$/.exec(actor);
- return match&&one("SELECT id FROM web_users WHERE id=? AND kind='human' AND role='admin' AND enabled=1 AND must_change=0",num(Number(match[1])))?.id;
+ return match&&!webAuth.mfaRequired(Number(match[1]))&&one("SELECT id FROM web_users WHERE id=? AND kind='human' AND role='admin' AND enabled=1 AND must_change=0",num(Number(match[1])))?.id;
 }
 function standingReviewer(a,id){
  // A human cannot approve a request issued by their own linked key.

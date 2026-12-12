@@ -13,12 +13,12 @@ const server=http.createServer(async(req,res)=>{
    return fs.createReadStream(publicAssets[pathname]).pipe(res);
   }
   if(req.method==='GET'&&['/','/admin','/login'].includes(pathname)){
-   const browser=webAuth.authenticate(req),signedIn=browser?.source==='session'&&!browser.must_change;
+   const browser=webAuth.authenticate(req),signedIn=browser?.source==='session'&&!browser.must_change&&!webAuth.mfaRequired(browser.id);
    const next=url.searchParams.get('next')==='/admin'?'/admin':'/';
    if(pathname!=='/login'&&!signedIn){
     res.writeHead(303,{location:'/login?next='+encodeURIComponent(pathname),'cache-control':'no-store'});return res.end();
    }
-   if(pathname==='/login'&&signedIn){
+   if(pathname==='/login'&&signedIn&&url.searchParams.get('mfa')!=='setup'){
     res.writeHead(303,{location:next,'cache-control':'no-store'});return res.end();
    }
    if(pathname==='/admin'&&browser.role!=='admin'){
@@ -49,10 +49,17 @@ const server=http.createServer(async(req,res)=>{
    if(!webAuth.csrf(current,req))return send(res,403,{error:'Invalid CSRF token'});
    actor=current;
   }
-  if(pathname==='/api/auth/logout'){getWebFeatures().revokeUserSessions(actor.id);audit('user:'+actor.id,'web.logout',actor.id);return send(res,200,webAuth.logout(res,actor));}
+  if(pathname==='/api/auth/logout'){if(req.method!=='POST')return send(res,405,{error:'POST required'});getWebFeatures().revokeUserSessions(actor.id);audit('user:'+actor.id,'web.logout',actor.id);return send(res,200,webAuth.logout(res,actor));}
   if(pathname==='/api/auth/me')return send(res,200,webAuth.read(actor,pathname));
   if(pathname==='/api/auth/session'&&req.method==='GET')return send(res,200,webAuth.rotateCsrf(actor));
   if(pathname==='/api/auth/password'){if(req.method!=='POST')return send(res,405,{error:'POST required'});const result=webAuth.api(actor,pathname,data);audit('user:'+actor.id,'web.password.change',actor.id);return send(res,200,result);}
+  if(pathname==='/api/auth/mfa/start'||pathname==='/api/auth/mfa/confirm'){
+   if(req.method!=='POST')return send(res,405,{error:'POST required'});
+   const result=webAuth.api(actor,pathname,data);
+   if(pathname.endsWith('/confirm')){getWebFeatures().revokeUserSessions(actor.id);audit('user:'+actor.id,'web.mfa.enrolled',actor.id);}
+   return send(res,200,result);
+  }
+  if(webAuth.mfaRequired(actor.id))return send(res,403,{error:'Administrator authenticator enrollment required'});
   if(pathname.startsWith('/api/settings/'))return await handleSettings(req,res,pathname,data,actor);
   if(pathname.startsWith('/api/users')||pathname.startsWith('/api/groups')||pathname.startsWith('/api/keys')){
    const result=req.method==='GET'?webAuth.read(actor,pathname+url.search):webAuth.api(actor,pathname,data);

@@ -37,3 +37,7 @@ Linux telemetry samples CPU, RAM, network, uptime, users and disk from the activ
 - [Access and MCP](access.md) for additional users, keys and permissions.
 - [Command approval](approval.md) for optional automation review.
 - [Operations](operations.md) for backups, SSH key rotation and recovery.
+
+## Authenticator enrollment
+
+For administrators, enable `REQUIRE_ADMIN_MFA=true` in the service environment. After password change, the login flow prompts enrollment. Re-enter the current password, add the setup key to a TOTP authenticator (SHA-1, 6 digits, 30 seconds), verify a fresh code, save the eight one-time recovery codes securely, then sign in again with a new code. Already enrolled accounts require a code even if the enforcement flag is later disabled. Optional enrollment is available from Workspace → My account → Authenticator setup. Do not share setup keys or recovery codes. TOTP does not resist phishing; restrict network exposure and use HTTPS.

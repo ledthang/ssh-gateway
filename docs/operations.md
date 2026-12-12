@@ -47,3 +47,5 @@ Rotation generates a new managed key, retains old active key and verified pin, a
 | Interrupted/cancelled job | Check remote state before retry; detached remote processes may survive |
 
 Do not attach real logs, credentials, keys, hostnames, addresses or runtime data to public issues.
+
+If an authenticator and all recovery codes are lost, a trusted local operator can run `node bin/reset-admin.js --reset-mfa` in the gateway container. This explicitly clears the built-in administrator's TOTP and recovery codes in addition to password/session/key reset. Without the flag, the authenticator remains enabled. Enroll again locally before restoring remote access. Keep a separate trusted operator recovery path. A normal WebUI password reset does not clear MFA.
