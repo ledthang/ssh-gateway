@@ -11,15 +11,17 @@ const UI=(()=>{
   $('dialogOK').textContent=ok;$('dialogCancel').textContent=cancel;$('dialogCancel').hidden=!cancel;
   d.returnValue='cancel';return new Promise(resolve=>{d.addEventListener('close',()=>resolve(d.returnValue==='ok'),{once:true});d.showModal();});
  }
- async function secret(value,title='Credential created'){
+ async function showText(value,title,description,label){
   const wrap=document.createElement('div'),input=document.createElement('textarea'),copy=document.createElement('button');
-  input.readOnly=true;input.setAttribute('aria-label','One-time credential');input.value=value;
+  input.readOnly=true;input.setAttribute('aria-label',label);input.value=value;
   copy.type='button';copy.textContent='Copy';copy.addEventListener('click',async()=>{try{await navigator.clipboard.writeText(input.value);copy.textContent='Copied';}catch{input.select();copy.textContent='Select and copy manually';}});
-  wrap.append(input,copy);try{await open(title,'Save this credential now. It cannot be retrieved later.',wrap,'Done','');}finally{input.value='';wrap.remove();}
+  wrap.append(input,copy);try{await open(title,description,wrap,'Done','');}finally{input.value='';wrap.remove();}
  }
+ const secret=(value,title='Credential created')=>showText(value,title,'Save this credential now. It cannot be retrieved later.','One-time credential');
+ const publicText=(value,title='SSH public key',description='Copy the public key. It contains no private key material.')=>showText(value,title,description,'SSH public key');
  async function input(title,info,value=''){const field=document.createElement('input');field.value=value;field.required=true;field.setAttribute('aria-label','Name');return await open(title,info,field,'Save')?field.value.trim():null;}
  function confirm(title,info){return open(title,info,null,'Confirm');}
  const scopeList=role=>role==='admin'?['web:read','ssh:connect','sftp:read','sftp:write','mcp:call','hosts:manage','users:manage','agents:manage']:role==='operator'?['web:read','ssh:connect','sftp:read','sftp:write','mcp:call']:['web:read'];
  function scopes(form,allowed){const target=form.querySelector('[data-scopes]');const selected=new Set([...target.querySelectorAll('input:checked')].map(el=>el.value));target.replaceChildren();const legend=document.createElement('legend');legend.textContent='Permissions';target.append(legend);for(const s of allowed){const label=document.createElement('label'),el=document.createElement('input');el.type='checkbox';el.name='scope';el.value=s;el.checked=selected.size?selected.has(s):s==='web:read';label.append(el,document.createTextNode(s));target.append(label);}}
- return{secret,input,confirm,scopes,scopeList};
+ return{secret,publicText,input,confirm,scopes,scopeList};
 })();

@@ -172,7 +172,7 @@ function render(state){
      if(managed.status==='active'&&!managed.rotating)add('Rotate key','rotate');
      if(managed.rotating)add('Cancel rotation','cancel-rotation');
      if(managed.status!=='revoked')add('Revoke key','revoke');
-     else actions.append(text('span','Revoked'));
+     else {actions.append(text('span','Revoked'));add('Generate replacement','regenerate');}
     }
    }
    if(name==='agents')actions.append(button('Rotate key',async()=>{if(await UI.confirm('Rotate agent key?','The previous key and related leases will be revoked.'))await action('/api/agents/rotate',{id:item.id});}));
@@ -248,7 +248,7 @@ function displaySetup(value){
 async function task(button,fn){if(setupBusy)return;setupBusy=true;button.disabled=true;try{await fn();}catch(e){setupMessage(e.message,true);notify(e.message,true);}finally{setupBusy=false;button.disabled=false;if(setup){$('testSSH').disabled=!setup.pinned;$('activateSSH').disabled=!setup.verified||!setup.pinned;}}}
 async function copyText(value){try{await navigator.clipboard.writeText(value);setupMessage('Copied.');}catch{$('installCommand').focus();$('installCommand').select();setupMessage('Clipboard unavailable; select and copy the command manually.');}}
 $('copyInstall').onclick=()=>setup&&copyText(setup.install_command);
-$('copyPublic').onclick=()=>setup&&copyText(setup.public_key);
+$('copyPublic').onclick=async()=>{if(!setup)return;try{await navigator.clipboard.writeText(setup.public_key);setupMessage('Public key copied.');}catch{await UI.publicText(setup.public_key);}};
 $('setupClose').onclick=()=>{if(setupBusy)return;setup=null;$('sshSetup').hidden=true;};
 $('identityForm').addEventListener('submit',async e=>{
  e.preventDefault();const data=Object.fromEntries(new FormData(e.target));data.host_id=Number(data.host_id);
@@ -261,14 +261,15 @@ $('testSSH').onclick=()=>task($('testSSH'),async()=>{setup.verified=false;$('act
 $('activateSSH').onclick=()=>task($('activateSSH'),async()=>{
  const rotating=setup.rotating;
  if(!rotating&&!await UI.confirm('Activate account?','This enables the SSH host and account. Existing user and agent permissions still apply.'))return;
+ setup.verified=false;$('activateSSH').disabled=true;
  const result=await managedCall('activate',{id:setup.id,enable_host:!rotating});setup=null;$('sshSetup').hidden=true;await refresh();notify(rotating?'Key rotated. Remove the old public key from the remote authorized_keys.':'SSH account activated. Open Workspace to connect.');
- if(result.retired_public_key)await UI.secret(result.retired_public_key,'Remove this old public key from the remote host');
+ if(result.retired_public_key)await UI.publicText(result.retired_public_key,'Retired public key','Remove this exact public-key line from the remote account’s authorized_keys file. The old local private key has been removed.');
 });
 async function managedAction(action,id,button){await task(button,async()=>{
  if(action==='revoke'||action==='cancel-rotation'){
   if(!await UI.confirm(action==='revoke'?'Revoke managed SSH key?':'Cancel key rotation?','Remove the displayed public key from the remote authorized_keys too.'))return;
   const result=await managedCall(action,{id});setup=null;$('sshSetup').hidden=true;await refresh();
-  await UI.secret([result.public_key,result.pending_public_key].filter(Boolean).join('\n'),'Remove these public keys from the remote host');notify('Local private key removed. Remove the remote authorization separately.');
+  await UI.publicText([result.public_key,result.pending_public_key].filter(Boolean).join('\n'),'Remove remote authorization','Remove these exact public-key lines from the remote account’s authorized_keys file.');notify('Local private key removed. Remove the remote authorization separately.');
  }else displaySetup(await managedCall(action,{id}));
  await refresh();
 });}

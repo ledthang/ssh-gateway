@@ -43,7 +43,7 @@ function install({db,DIR,one,many,exec,audit,webAuth,revokeIdentity}){
   // Public key is generated locally, never interpolated from a request.
   const q="'"+pub+"'";
   return {id:t.id,username:t.username,address:t.address,port:t.port,status:t.status,rotating:!!t.pending_key,public_key:pub,
-   pinned:fs.existsSync(knownPath(id)),verified:!!t.verified,
+   pinned:fs.existsSync(knownPath(id)),verified:!!t.verified&&Date.now()-t.verified<=600000,
    install_command:"umask 077\nmkdir -p ~/.ssh && chmod 700 ~/.ssh && touch ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys && { grep -qxF -- "+q+" ~/.ssh/authorized_keys || printf '%s\\n' "+q+" >> ~/.ssh/authorized_keys; }"};
  }
  function ensureActor(actor){
@@ -111,6 +111,7 @@ function install({db,DIR,one,many,exec,audit,webAuth,revokeIdentity}){
     audit('user:'+actor.id,'ssh.key.rotate.begin',id);return keyDetails(state(id));
    }
    if(action==='revoke'){
+    if(t.status==='revoked')fail('Account already revoked',409);
     const old=publicKey(t.active_key),pending=t.pending_key?publicKey(t.pending_key):null;
     transaction(()=>{exec('UPDATE identities SET enabled=0 WHERE id=?',id);exec("UPDATE managed_ssh SET status='revoked',verified=0,pending_key=NULL WHERE identity_id=?",id);});
     revokeIdentity(id);removePrivate(t.active_key);removePrivate(t.pending_key);
@@ -120,6 +121,15 @@ function install({db,DIR,one,many,exec,audit,webAuth,revokeIdentity}){
     if(!t.pending_key)fail('No pending rotation',409);
     const old=publicKey(t.pending_key);exec('UPDATE managed_ssh SET pending_key=NULL,verified=0 WHERE identity_id=?',id);removePrivate(t.pending_key);
     audit('user:'+actor.id,'ssh.key.rotate.cancel',id);return {public_key:old};
+   }
+   if(action==='regenerate'){
+    if(t.status!=='revoked')fail('Only revoked accounts can be regenerated',409);
+    key=generate();
+    try{transaction(()=>{
+     exec('UPDATE identities SET key_path=?,enabled=0 WHERE id=?',privatePath(key),id);
+     exec("UPDATE managed_ssh SET active_key=?,pending_key=NULL,status='draft',verified=0 WHERE identity_id=?",key,id);
+    });}catch(e){fs.rmSync(folder(key),{recursive:true,force:true});throw e;}
+    audit('user:'+actor.id,'ssh.key.regenerate',id);return keyDetails(state(id));
    }
    if(t.status==='revoked')fail('Account has been revoked',409);
    if(t.status==='active'&&!t.pending_key)fail('Account already active; start rotation to change its key',409);

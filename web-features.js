@@ -50,10 +50,24 @@ function promiseSSH(identity, getTarget, knownHosts, DIR) {
     if (!/^[A-Za-z0-9][A-Za-z0-9.-]*$/.test(t.address) ||
         !/^[a-z_][a-z0-9_-]{0,31}$/.test(t.username) ||
         !path.isAbsolute(t.key_path)) return reject(new Error('Invalid SSH identity'));
+    const externalKnownHosts=knownHosts;
     try{knownHosts=require('./managed-ssh').knownHostsFor(DIR,t.key_path,knownHosts);}catch(e){return reject(e);}
     if (!fs.existsSync(knownHosts)) return reject(new Error('Pinned known_hosts is missing'));
     const keys = parseKnownHostKeys(knownHosts, t.address, t.port);
     if (!keys.length) return reject(new Error('No pinned host key for this destination'));
+    let algorithms;
+    if(knownHosts!==externalKnownHosts){
+      const hostKeyTypes=new Set();
+      for(const k of keys){
+        const b=Buffer.from(k,'base64');if(b.length<4)continue;
+        const n=b.readUInt32BE(0);if(n>b.length-4)continue;
+        const type=b.subarray(4,4+n).toString();
+        if(type==='ssh-rsa'){hostKeyTypes.add('rsa-sha2-512');hostKeyTypes.add('rsa-sha2-256');}
+        else if(/^(ssh-ed25519|ecdsa-sha2-nistp(?:256|384|521))$/.test(type))hostKeyTypes.add(type);
+      }
+      if(!hostKeyTypes.size)return reject(new Error('Unsupported pinned host key type'));
+      algorithms={serverHostKey:[...hostKeyTypes]};
+    }
     let key;
     try { key = fs.readFileSync(t.key_path); }
     catch { return reject(new Error('Private key is unavailable')); }
@@ -73,6 +87,7 @@ function promiseSSH(identity, getTarget, knownHosts, DIR) {
     try {
       conn.connect({
         host: t.address, port: t.port, username: t.username, privateKey: key,
+        ...(algorithms?{algorithms}:{}),
         readyTimeout: 8000, keepaliveInterval: 10000, keepaliveCountMax: 2,
         hostVerifier: received => Buffer.isBuffer(received) &&
           keys.some(k => {
