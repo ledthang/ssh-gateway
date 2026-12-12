@@ -19,6 +19,10 @@ test('host explorer, SFTP operations, SSH PTY and WS ticket access', {skip:!enab
  process.env.ADMIN_TOKEN='synthetic-web-admin-token-long-enough-for-ci';
  process.env.SSH_KNOWN_HOSTS=process.env.TEST_KNOWN_HOSTS;
  const {server,db,adminAPI}=require('../server');
+db.prepare('UPDATE web_users SET must_change=0 WHERE username=?').run('admin');
+const adminAccount={id:1,role:'admin',kind:'human',enabled:1,must_change:0,source:'session'};
+process.env.ADMIN_TOKEN=server.auth.api(adminAccount,'/api/keys/create',{name:'synthetic-ci-admin',scopes:['web:read','ssh:connect','sftp:read','sftp:write','hosts:manage','users:manage','agents:manage'],expires_days:1}).token;
+
  await new Promise(r=>server.listen(0,'127.0.0.1',r));
  const base='http://127.0.0.1:'+server.address().port;
  const auth={'Authorization':'Bearer '+process.env.ADMIN_TOKEN,'Content-Type':'application/json'};
