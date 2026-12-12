@@ -22,10 +22,10 @@
 <div id="sshSetup" class="ssh-setup" hidden>
  <div class="line"><h3 class="grow" id="setupTitle">SSH account setup</h3><button id="setupClose" type="button">Close setup</button></div>
  <p class="description">In your existing trusted SSH session, sign in as the exact SSH user shown above. Paste the command below. It only adds the public key if it is not already installed.</p>
- <label class="field">Install public key<textarea id="installCommand" readonly rows="5" spellcheck="false"></textarea></label><div class="line"><button id="copyInstall" type="button">Copy setup command</button><button id="copyPublic" type="button">Copy public key</button></div>
+ <label class="field">Install public key<textarea id="installCommand" readonly rows="8" spellcheck="false"></textarea></label><div class="line"><button id="copyInstall" type="button">Copy setup command</button><button id="copyPublic" type="button">Copy public key</button></div>
  <div id="pinStep"><h3>Verify server identity</h3><p class="description">In the trusted session, run <code>ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub</code> (or the corresponding RSA/ECDSA host public key). Compare the SHA256 fingerprint with the scanned keys. Do not accept a fingerprint from the scan alone.</p>
  <div class="line"><button id="scanHost" type="button">Scan host keys</button><span id="scanResult" class="muted"></span></div><label class="field">Verified SHA256 fingerprint<input id="hostFingerprint" placeholder="SHA256:…" spellcheck="false" autocomplete="off"></label><button id="pinHost" type="button">Verify & pin</button></div>
- <div class="line" id="pinDone" hidden><span>Host key pinned</span></div>
+ <div class="line" id="pinDone" hidden><span id="pinnedFingerprint">Host key pinned</span></div>
  <div class="line"><button id="testSSH" type="button" disabled>Test SSH connection</button><button id="activateSSH" class="primary" type="button" disabled>Activate account</button></div>
  <p id="setupStatus" role="status" aria-live="polite" class="description"></p>
 </div></section>
@@ -241,11 +241,11 @@ const managedCall=(action,payload)=>api('/api/managed-ssh/'+action,payload);
 function setupMessage(message,error=false){$('setupStatus').textContent=message;$('setupStatus').classList.toggle('setup-error',error);}
 function displaySetup(value){
  setup=value;$('sshSetup').hidden=false;$('setupTitle').textContent=(value.rotating?'Rotate key: ':'Set up ')+value.username+'@'+value.address+':'+value.port;
- $('installCommand').value=value.install_command;$('pinStep').hidden=value.pinned;$('pinDone').hidden=!value.pinned;
+ $('installCommand').value=value.install_command;$('pinStep').hidden=value.pinned;$('pinDone').hidden=!value.pinned;$('pinnedFingerprint').textContent=value.pinned?'Pinned host key: '+value.pinned_fingerprint:'Host key not pinned';
  $('testSSH').disabled=!value.pinned;$('activateSSH').disabled=!value.verified||!value.pinned;$('activateSSH').textContent=value.rotating?'Finish rotation':'Activate account';
  $('hostFingerprint').value='';$('scanResult').textContent='';setupMessage(value.verified?'Connection test passed.':'');$('sshSetup').scrollIntoView({block:'nearest'});
 }
-async function task(button,fn){if(setupBusy)return;setupBusy=true;button.disabled=true;try{await fn();}catch(e){setupMessage(e.message,true);notify(e.message,true);}finally{setupBusy=false;button.disabled=false;if(setup){$('testSSH').disabled=!setup.pinned;$('activateSSH').disabled=!setup.verified||!setup.pinned;}}}
+async function task(button,fn){if(setupBusy)return;setupBusy=true;button.disabled=true;notify('');try{await fn();}catch(e){if(setup)setupMessage(e.message,true);else notify(e.message,true);}finally{setupBusy=false;button.disabled=false;if(setup){$('testSSH').disabled=!setup.pinned;$('activateSSH').disabled=!setup.verified||!setup.pinned;}}}
 async function copyText(value){try{await navigator.clipboard.writeText(value);setupMessage('Copied.');}catch{$('installCommand').focus();$('installCommand').select();setupMessage('Clipboard unavailable; select and copy the command manually.');}}
 $('copyInstall').onclick=()=>setup&&copyText(setup.install_command);
 $('copyPublic').onclick=async()=>{if(!setup)return;try{await navigator.clipboard.writeText(setup.public_key);setupMessage('Public key copied.');}catch{await UI.publicText(setup.public_key);}};

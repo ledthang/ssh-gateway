@@ -43,8 +43,8 @@ function install({db,DIR,one,many,exec,audit,webAuth,revokeIdentity}){
   // Public key is generated locally, never interpolated from a request.
   const q="'"+pub+"'";
   return {id:t.id,username:t.username,address:t.address,port:t.port,status:t.status,rotating:!!t.pending_key,public_key:pub,
-   pinned:fs.existsSync(knownPath(id)),verified:!!t.verified&&Date.now()-t.verified<=600000,
-   install_command:"umask 077\nmkdir -p ~/.ssh && chmod 700 ~/.ssh && touch ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys && { grep -qxF -- "+q+" ~/.ssh/authorized_keys || printf '%s\\n' "+q+" >> ~/.ssh/authorized_keys; }"};
+   pinned:fs.existsSync(knownPath(id)),pinned_fingerprint:fs.existsSync(knownPath(id))?fingerprint(fs.readFileSync(knownPath(id),'utf8').trim().split(/\s+/)[2]):null,verified:!!t.verified&&Date.now()-t.verified<=600000,
+   install_command:"(\n  umask 077\n  key="+q+"\n  mkdir -p ~/.ssh && chmod 700 ~/.ssh && touch ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys && { grep -qxF -- \"$key\" ~/.ssh/authorized_keys || printf '%s\\n' \"$key\" >> ~/.ssh/authorized_keys; }\n)"};
  }
  function ensureActor(actor){
   if(actor.role!=='admin'||actor.source!=='session'||!webAuth.scope(actor,'hosts:manage')||!webAuth.stillActive(actor))fail('Active administrator browser session required',403);

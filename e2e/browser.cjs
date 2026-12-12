@@ -48,13 +48,13 @@ const {chromium}=require('playwright');
   const command=await page.locator('#installCommand').inputValue();assert.match(command,/ssh-ed25519 /);assert.doesNotMatch(command,/PRIVATE KEY/);
   const draft=db.prepare('SELECT i.id,i.enabled,i.key_path FROM identities i').get();assert.equal(draft.enabled,0);assert.equal(fs.statSync(draft.key_path).mode&0o777,0o600);
   await page.locator('#scanHost').click();await page.waitForFunction(()=>document.getElementById('scanResult').textContent.includes('SHA256:'));
-  const known=fs.readFileSync(process.env.TEST_KNOWN_HOSTS,'utf8').split(/\r?\n/).find(l=>l.includes(' ssh-ed25519 ')).split(/\s+/)[2];
+  const known=fs.readFileSync(process.env.TEST_KNOWN_HOSTS,'utf8').split(/\r?\n/).find(l=>l.includes(' ssh-rsa ')).split(/\s+/)[2];
   const fingerprint='SHA256:'+require('node:crypto').createHash('sha256').update(Buffer.from(known,'base64')).digest('base64').replace(/=+$/,'');
   await page.locator('#hostFingerprint').fill('SHA256:'+'A'.repeat(43));await page.locator('#pinHost').click();await page.locator('#setupStatus').getByText(/does not match/).waitFor();
   await page.locator('#hostFingerprint').fill(fingerprint);await page.locator('#pinHost').click();await page.locator('#pinDone').waitFor();
   await page.locator('#testSSH').click();await page.locator('#setupStatus').getByText(/authentication failed/).waitFor();assert.equal(await page.locator('#activateSSH').isDisabled(),true);
   require('node:child_process').execFileSync('/usr/bin/ssh',['-F','/dev/null','-o','StrictHostKeyChecking=yes','-o','UserKnownHostsFile='+process.env.TEST_KNOWN_HOSTS,'-o','IdentitiesOnly=yes','-i',process.env.TEST_SSH_KEY,'-p',process.env.TEST_SSH_PORT,'testoperator@127.0.0.1',command],{timeout:15000,stdio:'ignore'});
-  await page.locator('#testSSH').click();await page.locator('#setupStatus').getByText(/Connection test passed/).waitFor();await page.screenshot({path:'browser-screenshots/ssh-onboarding.png',fullPage:true});
+  await page.locator('#testSSH').click();await page.locator('#setupStatus').getByText(/Connection test passed/).waitFor();assert.equal(await page.locator('#notice').innerText(),'');await page.evaluate(()=>window.scrollTo(0,0));await page.screenshot({path:'browser-screenshots/ssh-onboarding.png',fullPage:true});await page.setViewportSize({width:390,height:844});await page.screenshot({path:'browser-screenshots/ssh-onboarding-narrow.png',fullPage:true});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+2));await page.setViewportSize({width:1440,height:900});
   await page.locator('#activateSSH').click();await page.getByRole('button',{name:'Confirm',exact:true}).click();await page.locator('#sshSetup').waitFor({state:'hidden'});await page.getByText('SSH account activated.',{exact:false}).waitFor();
   assert.equal(db.prepare('SELECT enabled FROM identities WHERE id=?').get(draft.id).enabled,1);
   // Rotate only after authenticating with the new key. Until then the original
