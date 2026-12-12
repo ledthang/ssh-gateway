@@ -1,8 +1,8 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>SSH Gateway MCP</title><style>
+<title>SSH Gateway</title><style>
 :root{font:15px system-ui,sans-serif;color-scheme:dark;background:#101827;color:#e2e8f0}
-body{max-width:1100px;margin:0 auto;padding:20px}header{display:flex;gap:12px;align-items:center;justify-content:space-between}
+body{max-width:1280px;margin:0 auto;padding:20px}header{display:flex;gap:12px;align-items:center;justify-content:space-between}
 h1{font-size:23px}h2{font-size:18px;margin-top:24px}p,small{color:#a6b2c3}
 button,input,select{background:#1e293b;color:#f8fafc;padding:8px;border:1px solid #475569;border-radius:7px}
 button{cursor:pointer}button:hover{background:#334155}button:disabled{opacity:.5}
@@ -10,9 +10,27 @@ section{padding:14px;margin:12px 0;border:1px solid #334155;border-radius:10px}
 table{border-collapse:collapse;width:100%}td,th{padding:9px;text-align:left;border-bottom:1px solid #334155}
 td{overflow-wrap:anywhere}label{margin-right:9px}.controls{display:flex;gap:8px;flex-wrap:wrap}
 input{min-width:120px}input[type=number]{width:80px;min-width:40px}
-.notice{white-space:pre-wrap;color:#93c5fd}code{font-family:monospace}
+.notice{white-space:pre-wrap;color:#93c5fd}
+.terminal{background:#020617;border:1px solid #334155;border-radius:10px;padding:15px;height:330px;overflow:auto;color:#a7f3d0;font:13px/1.6 ui-monospace,SFMono-Regular,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+.sidebar{display:grid;grid-template-columns:minmax(220px,1fr) minmax(480px,3fr);gap:12px}
+@media(max-width:760px){.sidebar{grid-template-columns:1fr}}
+.terminal-input{width:75%;flex:1}.console-options{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+code{font-family:monospace}
 </style></head><body>
-<header><h1>SSH Gateway MCP</h1><div class="controls"><input id="token" type="password" autocomplete="off" placeholder="Admin token (memory only)"><button id="refresh">Refresh</button></div></header>
+<header><h1>SSH Gateway</h1><div class="controls"><input id="token" type="password" autocomplete="off" placeholder="Admin token (memory only)"><button id="refresh">Refresh</button></div></header>
+<p>Web-based SSH host manager and command console. MCP is an optional agent integration.</p>
+<section>
+<h2>SSH Command Console <small>(non-interactive, experimental)</small></h2>
+<div class="sidebar"><div><label for="consoleIdentity">Host / SSH user</label>
+<select id="consoleIdentity" style="width:100%"></select>
+<p><small>Only enabled hosts and SSH identities are available. Commands run under the selected SSH account.</small></p>
+<button id="consoleClear">Clear output</button>
+<button id="consoleCancel" disabled>Cancel job</button>
+</div>
+<div><div id="consoleOutput" class="terminal" role="log" aria-live="polite">Select an identity, enter an SSH command, and press Run. This is a command console; PTY interaction is not yet supported.</div>
+<form id="consoleForm" class="console-options" style="margin-top:10px"><span>$</span><input class="terminal-input" id="consoleCommand" autocomplete="off" required placeholder="uptime"><button>Run</button></form>
+<small>Each command is a separate SSH execution. No persistent shell, interactive prompts, SFTP, or port forwarding yet.</small>
+</div></div></section>
 <p>Administration access is distinct from agent API keys. Use a trusted, TLS-protected management endpoint. Credentials are not stored in localStorage.</p>
 <div id="notice" class="notice"></div>
 <section><h2>Register host</h2><form id="hostForm" class="controls"><input name="name" required placeholder="e.g. example-host"><input name="address" required placeholder="192.0.2.10"><input name="port" type="number" value="22" min="1" max="65535"><button>Add disabled host</button></form></section>
@@ -48,6 +66,14 @@ function button(label,onClick){
  const b=text('button',label);b.type='button';b.addEventListener('click',onClick);return b;
 }
 function render(state){
+ const choices=$('consoleIdentity');const previous=choices.value;choices.replaceChildren();
+ const enabledHosts=new Map(state.hosts.filter(h=>h.enabled).map(h=>[h.id,h]));
+ for(const identity of state.identities.filter(i=>i.enabled&&enabledHosts.has(i.host_id))){
+  const h=enabledHosts.get(identity.host_id),option=document.createElement('option');
+  option.value=identity.id;option.textContent=h.name+' / '+identity.username;choices.append(option);
+ }
+ if([...choices.options].some(o=>o.value===previous))choices.value=previous;
+
  const root=$('tables');root.replaceChildren();
  for(const [name,cols] of Object.entries(schema)){
   const section=document.createElement('section'),heading=text('h2',name[0].toUpperCase()+name.slice(1));section.append(heading);
@@ -92,6 +118,36 @@ function form(id,route,convert){
   action(route,d);
  });
 }
+let consoleJob=null;
+function terminalWrite(line){const box=$('consoleOutput');box.textContent+='\n'+line;box.scrollTop=box.scrollHeight;}
+$('consoleClear').addEventListener('click',()=>{$('consoleOutput').textContent='';});
+$('consoleCancel').addEventListener('click',async()=>{
+ if(!consoleJob)return;
+ try{await api('/api/console/cancel',{job_id:consoleJob});terminalWrite('[Cancellation requested]');}
+ catch(e){terminalWrite('[Error] '+e.message);}
+});
+$('consoleForm').addEventListener('submit',async e=>{
+ e.preventDefault();
+ const identity=Number($('consoleIdentity').value),command=$('consoleCommand').value;
+ if(!Number.isInteger(identity)||identity<1)return terminalWrite('Select a host/user first.');
+ $('consoleCommand').value='';terminalWrite('$ '+command);
+ try{
+  const response=await api('/api/console/execute',{identity_id:identity,command});
+  consoleJob=response.job_id;$('consoleCancel').disabled=false;
+  const id=consoleJob;
+  for(let attempt=0;attempt<200;attempt++){
+   const j=await api('/api/console/jobs/'+encodeURIComponent(id));
+   if(!['queued','running','cancelling'].includes(j.status)){
+    if(j.stdout)terminalWrite(j.stdout);
+    if(j.stderr)terminalWrite('[stderr] '+j.stderr);
+    terminalWrite('[status: '+j.status+', exit: '+j.exit_code+']');
+    break;
+   }
+   await new Promise(resolve=>setTimeout(resolve,200));
+  }
+ }catch(e){terminalWrite('[Error] '+e.message);}
+ finally{consoleJob=null;$('consoleCancel').disabled=true;}
+});
 form('hostForm','/api/hosts',{numbers:['port']});
 form('identityForm','/api/identities',{numbers:['host_id']});
 form('agentForm','/api/agents',{});
