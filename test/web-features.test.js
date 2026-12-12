@@ -69,7 +69,7 @@ test('host explorer, SFTP operations, SSH PTY and WS ticket access', {skip:!enab
    ws.on('message',buf=>{
     const packet=JSON.parse(buf.toString());
     if(packet.type==='error'){clearTimeout(timeout);reject(new Error(packet.message));}
-    if(packet.type==='ready')ws.send(JSON.stringify({type:'input',data:'printf ssh-web-ci-marker\\n'}));
+    if(packet.type==='ready')ws.send(JSON.stringify({type:'input',data:'printf ssh-web-ci-marker\r'}));
     if(packet.type==='data'){
      output+=packet.data;
      if(output.includes('ssh-web-ci-marker')){clearTimeout(timeout);resolve(output);}
