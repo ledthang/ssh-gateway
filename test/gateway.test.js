@@ -142,3 +142,21 @@ test('lease revocation isolates agent × identity and kills only matching grants
  assert.equal(leased(a,ib),true);
  assert.equal(leased(b,ia),true);
 });
+
+test('expired lease cannot authorize old jobs or transfer command grants to renewed lease',()=>{
+ const h=adminAPI('POST','/api/hosts',{name:'expiry-example',address:'192.0.2.51'}).id;
+ const i=adminAPI('POST','/api/identities',{host_id:h,username:'operator',key_path:'/nonexistent/key'}).id;
+ const a=adminAPI('POST','/api/agents',{name:'expiry-agent'}).id;
+ adminAPI('POST','/api/toggle',{type:'host',id:h,enabled:true});
+ adminAPI('POST','/api/toggle',{type:'identity',id:i,enabled:true});
+ adminAPI('POST','/api/grants',{agent_id:a,identity_id:i,enabled:true});
+ const first=adminAPI('POST','/api/leases',{agent_id:a,identity_id:i,minutes:5});
+ const job=request(a,i,'systemctl restart sshd');
+ adminAPI('POST','/api/approvals',{job_id:job.job_id,approve:true,minutes:5});
+ // Expire original lease, without running the periodic maintenance task.
+ db.prepare('UPDATE leases SET expires=? WHERE id=?').run(Date.now()-1,first.id);
+ assert.equal(leased(a,i),false);
+ assert.throws(()=>request(a,i,'systemctl restart sshd'),/lease/);
+ adminAPI('POST','/api/leases',{agent_id:a,identity_id:i,minutes:5});
+ assert.equal(request(a,i,'systemctl restart sshd').status,'pending_approval');
+});
