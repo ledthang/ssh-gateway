@@ -19,6 +19,7 @@ db.exec('CREATE TABLE IF NOT EXISTS leases(id TEXT PRIMARY KEY,agent_id INTEGER,
 db.exec('CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY,agent_id INTEGER,identity_id INTEGER,command TEXT,status TEXT,created INTEGER,expires INTEGER,stdout TEXT,stderr TEXT,exit_code INTEGER);');
 db.exec('CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY,ts INTEGER,actor TEXT,action TEXT,target TEXT);');
 db.exec('CREATE TABLE IF NOT EXISTS command_grants(agent_id INTEGER,identity_id INTEGER,command_hash TEXT,expires INTEGER,PRIMARY KEY(agent_id,identity_id,command_hash));');
+db.exec('CREATE INDEX IF NOT EXISTS audit_actor_action_ts ON audit(actor,action,ts);');
 const one=(s,...a)=>db.prepare(s).get(...a),many=(s,...a)=>db.prepare(s).all(...a),exec=(s,...a)=>db.prepare(s).run(...a);
 const uuid=()=>crypto.randomUUID(),hash=s=>crypto.createHash('sha256').update(s).digest('hex');
 const audit=(actor,action,target)=>exec('INSERT INTO audit(ts,actor,action,target) VALUES(?,?,?,?)',Date.now(),actor,action,String(target));
@@ -103,6 +104,8 @@ function request(a,i,cmd){
  i=num(i);cmd=str(cmd,4096);
  const t=allowed(a,i);if(!t||!leased(a,i))err('Permission or active lease required',403);
  const cached=one('SELECT expires FROM command_grants WHERE agent_id=? AND identity_id=? AND command_hash=? AND expires>?',a,i,hash(cmd),Date.now());
+ const recent=one("SELECT COUNT(*) AS n FROM audit WHERE actor=? AND action='command.request' AND ts>?",'agent:'+a,Date.now()-60000).n;
+ if(recent>=60)err('Agent rate limit exceeded',429);
  const outstanding=one("SELECT COUNT(*) AS n FROM jobs WHERE agent_id=? AND status IN ('pending','queued','running')",a).n;
  if(outstanding>=50)err('Too many outstanding requests for this agent',429);
  const id=uuid(),status=(cached||classify(cmd,t.username)==='allow')?'queued':'pending';
