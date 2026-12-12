@@ -157,6 +157,7 @@ const {chromium}=require('playwright');
   await page.locator('#files').getByRole('button',{name:/browser-fixture-dir/}).waitFor();
   await page.locator('#fileSearch').fill('not-present-fixture');await page.getByText('No matching entries.').waitFor();await page.locator('#fileSearch').clear();
   await page.locator('#fileSort').selectOption('name-desc');await page.locator('#files').getByRole('button',{name:'browser-fixture-dir',exact:true}).waitFor();
+  assert.ok(await page.locator('#files th').evaluateAll(c=>c[1].getBoundingClientRect().width>c[2].getBoundingClientRect().width&&c[1].getBoundingClientRect().width>c[3].getBoundingClientRect().width),'file name must receive the widest column');
   await page.screenshot({path:'browser-screenshots/files.png'});
   await page.setViewportSize({width:390,height:844});await page.screenshot({path:'browser-screenshots/files-narrow.png',fullPage:true});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+2),'file pane overflow');await page.setViewportSize({width:1440,height:900});
   await page.locator('#mkdir').click();await page.getByRole('dialog').getByRole('textbox',{name:'Name'}).fill('browser-fixture-dir-second');await page.getByRole('button',{name:'Save',exact:true}).click();await page.getByRole('checkbox',{name:'Select browser-fixture-dir-second',exact:true}).waitFor();

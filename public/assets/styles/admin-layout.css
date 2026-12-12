@@ -18,7 +18,7 @@
 .file-operations{padding:7px 14px;gap:6px;background:var(--bg);border-bottom:1px solid var(--border)}
 .file-operations button{font-size:12px}
 .toolbar-rule{height:22px;width:1px;background:var(--border);margin:0 4px;flex:none}
-#files table{table-layout:fixed;min-width:300px}#files th:first-child{width:65%}#files th:nth-child(2){width:17%}#files th:last-child{text-align:right}#files td:last-child{text-align:right;font-variant-numeric:tabular-nums}
+#files table{table-layout:fixed;min-width:300px}#files th:first-child{width:26px}#files th:nth-child(2){width:auto}#files th:nth-child(3){width:17%}#files th:nth-child(4){width:22%}#files th:last-child{text-align:right}#files td:last-child{text-align:right;font-variant-numeric:tabular-nums}
 #files td{padding:5px 14px}#files tr[data-file]{cursor:pointer}#files .selected-file td{background:var(--selected)}
 .file-name{display:flex;align-items:center;gap:10px;width:100%;min-width:0}.file-name>span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .file-symbol{display:block;width:14px;height:12px;flex:none;position:relative;border:1px solid #9daaa6;border-radius:2px}
