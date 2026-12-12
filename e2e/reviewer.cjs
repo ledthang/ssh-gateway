@@ -31,6 +31,7 @@ const {chromium}=require('playwright');
   await page.locator('#passwordForm button[type=submit]').click();
   await page.getByRole('button',{name:'Command approval',exact:true}).click();
   await page.getByText('Reviewer inactive.',{exact:false}).waitFor();await page.getByRole('heading',{name:'Approval policy',exact:true}).waitFor();
+  assert.match(await page.locator('#reviewerPolicyVersion').innerText(),/Policy v1-[a-f0-9]{12}.*20\/100/);
   assert.equal(await page.getByRole('button',{name:'Test saved connection'}).isDisabled(),true);
   await page.locator('#reviewerMode').selectOption('custom');
   assert.deepEqual(await page.locator('#reviewerMode option').allTextContents(),['Disabled (human review only)','Enabled']);

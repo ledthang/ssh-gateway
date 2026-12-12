@@ -145,9 +145,13 @@ test('AI auto-approval is scoped to exact bounded read-only commands',async()=>{
   const record=db.prepare('SELECT classification,risk_score,reason,policy_revision FROM command_reviews WHERE job_id=?').get(conservative.job_id);
   assert.equal(record.risk_score,100);assert.equal(record.classification,'unknown');assert.match(record.policy_revision,/^v1-/);
   assert.equal(tool({id:a.id},'get_job',{job_id:conservative.job_id}).status,'pending');
+  const priorCalls=providerCalls;
+  const sensitive=request(a.id,i,'journalctl -u sshd.service -n 10 --no-pager');
   const harmful=request(a.id,i,'systemctl restart sshd.service');
   await new Promise(resolve=>setTimeout(resolve,80));
   assert.equal(tool({id:a.id},'get_job',{job_id:harmful.job_id}).status,'pending');
+  assert.equal(tool({id:a.id},'get_job',{job_id:sensitive.job_id}).status,'pending');
+  assert.equal(providerCalls,priorCalls,'sensitive and mutating commands never reach provider');
   const callsBeforeStanding=providerCalls;
   fixtureGrant({agent_id:a.id,identity_id:i,mode:'standing'},'user:'+adminAccount.id);
   decision='allow';

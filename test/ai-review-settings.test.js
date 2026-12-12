@@ -82,7 +82,7 @@ test('test connection sends only a fixed synthetic input and fails closed',async
  assert.equal(requests[0].url,provider);assert.equal(requests[0].options.redirect,'error');
  assert.equal(Object.hasOwn(requests[0].options.headers,'Authorization'),false);
  const body=JSON.parse(requests[0].options.body);assert.equal(body.model,config.model);
- assert.match(body.messages[0].content,/Connection test/);assert.equal((await s.test()).ok,false);
+ assert.match(body.messages[1].content,/Connection test/);assert.equal((await s.test()).ok,false);
 });
 test('provider requests are globally bounded and transport failures leave review pending',async t=>{
  const unblock=[];
