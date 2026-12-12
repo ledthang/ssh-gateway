@@ -54,7 +54,7 @@ jobs:
           echo "TEST_KNOWN_HOSTS=$RUNNER_TEMP/known_hosts" >> "$GITHUB_ENV"
           echo "TEST_SSH_PORT=2222" >> "$GITHUB_ENV"
       - name: Run end-to-end SSH/MCP, PTY and SFTP tests
-        run: node --test test/ssh.integration.test.js test/web-features.test.js
+        run: timeout 90s node --test test/ssh.integration.test.js test/web-features.test.js
 
   docker-smoke:
     runs-on: ubuntu-latest
