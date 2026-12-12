@@ -1,4 +1,6 @@
-# Agent instructions
+# Agent instructions — SSH Gateway
+
+The primary product is a **Web SSH host manager**, with MCP as an optional agent interface. Do not center architecture, naming or UI on MCP alone.
 
 This repository is **PUBLIC** and must remain safe to publish, fork, clone, and index.
 
