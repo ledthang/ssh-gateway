@@ -83,9 +83,16 @@ test('real SSH: agent grant + lease + MCP command execution', {skip:!enabled}, a
     headers:{'Content-Type':'application/json'},
     body:JSON.stringify({identity_id:i,command:'id'})});
   assert.equal(blocked.status,401);
+  const agentCannotConsole=await fetch(apiUrl+'/api/console/execute',{method:'POST',
+    headers:{'Authorization':'Bearer '+a.token,'Content-Type':'application/json'},
+    body:JSON.stringify({identity_id:i,command:'id'})});
+  assert.equal(agentCannotConsole.status,401,'MCP agent token must not access human console');
   const rootAttempt=await call('get_access_status',{identity_id:i});
   assert.equal(rootAttempt.allowed,true);
   adminAPI('POST','/api/toggle',{type:'identity',id:i,enabled:false});
+  const disabledConsole=await fetch(apiUrl+'/api/console/execute',{method:'POST',
+    headers:adminAuth,body:JSON.stringify({identity_id:i,command:'id'})});
+  assert.equal(disabledConsole.status,403,'Disabled SSH identity must block Web console execution');
   const revoked=await call('get_access_status',{identity_id:i});
   assert.equal(revoked.allowed,false);
  }finally{
