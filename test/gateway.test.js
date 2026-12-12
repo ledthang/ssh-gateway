@@ -5,7 +5,7 @@ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'sgm-test-'));
 process.env.DATA_DIR=dir;
 process.env.ADMIN_TOKEN='example-only-admin-token-with-32-characters';
 const {server,db,classify,aiCandidate,adminAPI,tool,request,allowed,leased}=require('../server');
-test.after(()=>{db.close();fs.rmSync(dir,{recursive:true,force:true});});
+test.after(async()=>{await server.shutdown();db.close();fs.rmSync(dir,{recursive:true,force:true});});
 test('safe commands require deterministic exact match',()=>{
  assert.equal(classify('uptime','operator'),'allow');
  assert.equal(classify('uptime; reboot','operator'),'review');
