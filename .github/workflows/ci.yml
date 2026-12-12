@@ -73,7 +73,7 @@ jobs:
           trap 'docker stop ssh-gateway-ci >/dev/null 2>&1 || true' EXIT
           for i in $(seq 1 25); do
             if curl -fsS http://127.0.0.1:3012/healthz | grep -q '"ok":true'; then
-              curl -fsSL http://127.0.0.1:3012/ | grep -q 'SECURE WORKSPACE'
+              curl -fsSL http://127.0.0.1:3012/ | grep -q 'Sign in'
               curl -fsS -o /dev/null http://127.0.0.1:3012/vendor/xterm.js
               curl -fsS -o /dev/null http://127.0.0.1:3012/vendor/fit.js
               curl -fsS -o /dev/null http://127.0.0.1:3012/vendor/xterm.css
@@ -110,7 +110,19 @@ jobs:
       - run: npm install --ignore-scripts --no-audit --no-fund
       - run: npm install --no-save --package-lock=false --ignore-scripts playwright@1.56.1
       - run: npx playwright install --with-deps chromium
+      - name: Audit frontend anti-patterns
+        run: |
+          node .agents/skills/avoid-ai-design/scripts/detect.mjs login.html app.html ui.html ui.css ui-common.js web-login.js || status=$?
+          if [ "${status:-0}" = 1 ]; then exit 1; fi
       - run: node e2e/browser.cjs
+      - name: Save synthetic UI screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-ui
+          path: browser-screenshots/
+          if-no-files-found: ignore
+          retention-days: 7
 
   publish-ghcr:
     name: Publish GHCR (multi-arch)

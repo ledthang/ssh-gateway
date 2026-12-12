@@ -2,122 +2,35 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>SSH Gateway — Web SSH Manager</title>
 <link rel="stylesheet" href="/vendor/xterm.css">
-<style>
-:root{font:14px/1.4 system-ui,-apple-system,Segoe UI,sans-serif;color-scheme:dark;background:#0b1220;color:#e5eaf3}
-*{box-sizing:border-box}body{margin:0}button,input,select{font:inherit;color:inherit;background:#172238;border:1px solid #33425c;border-radius:6px;padding:8px}button{cursor:pointer}
-button:hover{background:#25354f}button:disabled{opacity:.45;cursor:not-allowed}input:focus,select:focus{outline:1px solid #60a5fa}
-header{display:flex;gap:14px;align-items:center;padding:12px 18px;background:#111c2d;border-bottom:1px solid #33425c}
-h1{font-size:17px;margin:0;font-weight:650}header .sub{color:#94a3b8;font-size:12px}a{color:#9bc8ff;text-decoration:none}
-.app{display:grid;grid-template-columns:290px 1fr;min-height:calc(100vh - 61px)}
-aside{border-right:1px solid #33425c;background:#101a2a;padding:14px;overflow:auto}
-main{min-width:0;padding:12px;display:flex;flex-direction:column;gap:12px}
-h2{font-size:14px;margin:0 0 10px}small,.muted{font-size:12px;color:#a5b3c7}
-.line{display:flex;gap:8px;align-items:center}.line>*{min-width:0}.grow{flex:1}.full{width:100%}
-.section{border:1px solid #33425c;border-radius:9px;padding:12px;background:#111b2b}
-.list{display:flex;flex-direction:column;gap:6px}.host{padding:9px;border:1px solid transparent;border-radius:7px}
-.host:hover,.host.selected{background:#1b2b42;border-color:#34547b}
-.host .top{display:flex;justify-content:space-between;gap:4px;font-weight:600}.group{color:#8cb7dd;font-size:12px;margin:14px 0 6px}
-.star{background:none;border:0;color:#f5bf60;padding:0 5px;font-size:17px}
-.tag{font-size:11px;color:#9db4cf}.tabs{display:flex;gap:4px;align-items:center;overflow:auto;min-height:38px}
-.tab{background:#1a273c;padding:7px 10px;border:1px solid #33425c;border-radius:6px 6px 0 0;white-space:nowrap}
-.tab.active{border-color:#60a5fa;color:#cfe5ff}.close-tab{border:0;background:none;padding:0 3px;margin-left:9px;color:#ef9a9a}
-#terminalArea{height:390px;min-height:220px;background:#030915;border:1px solid #354563;border-radius:5px;padding:8px;position:relative;overflow:hidden}
-.terminal-instance{position:absolute;inset:8px;display:none}.terminal-instance.active{display:block}
-.terminal-instance .xterm{height:100%}.tools{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-#files{max-height:280px;overflow:auto}table{width:100%;border-collapse:collapse;font-size:13px}
-td,th{border-bottom:1px solid #29374d;padding:8px;text-align:left}tr:hover td{background:#18263b}
-.file-name{background:none;border:0;text-align:left;color:#a6d4ff;padding:0}
-#toast{color:#f1c787;white-space:pre-wrap;overflow-wrap:anywhere}
-.pill{padding:3px 7px;border:1px solid #40536e;border-radius:14px;color:#a5b3c7;font-size:11px}
-@media(max-width:820px){.app{grid-template-columns:1fr}aside{border-right:none;border-bottom:1px solid #33425c}#terminalArea{height:330px}}
-</style><style>[hidden]{display:none!important}#sessionLoading{position:fixed;inset:0;display:grid;place-items:center;background:#0d1117;color:#a0aec1;z-index:1000}html.gateway-authenticated #sessionLoading{display:none}html:not(.gateway-authenticated) body > :not(#sessionLoading){visibility:hidden}button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible{outline:2px solid #80b5ff;outline-offset:2px}.brand{display:flex;align-items:center;gap:10px;color:#e4ebf4;text-decoration:none;white-space:nowrap}.brand-mark{display:grid;place-items:center;background:#233d63;color:#a3caff;font:bold 17px monospace;width:34px;height:34px;border-radius:7px}.view-nav{display:flex;gap:5px;flex-wrap:wrap}.view-nav button{border-color:transparent;background:transparent;color:#9eacc1}.view-nav button.active{background:#243650;border-color:#405779;color:#e9f1ff}.quiet{background:transparent;border:0}.workspace-page header,.admin-page header{position:sticky;top:0;z-index:10;background:#131b27;border-bottom:1px solid #2a3546;padding:12px 18px;gap:13px}table{font-size:13px}th{font-size:11px;text-transform:uppercase;color:#a0aec1;letter-spacing:.5px}button{white-space:nowrap}a{color:#9ec5ff}h2{letter-spacing:-.15px}
-.workspace-page .app{grid-template-columns:275px minmax(0,1fr)}.workspace-page aside{background:#101722;padding:16px 12px}.workspace-page main{padding:16px 18px}.workspace-page .section{padding:16px;border-color:#2c394b;background:#151e2b}.workspace-page #terminalArea{height:max(300px,calc(100dvh - 222px));background:#090e14}.workspace-page #files{min-height:260px;max-height:calc(100dvh - 250px)}.workspace-page .host{padding:3px}.workspace-page .host button.grow{border:0;background:none;text-align:left;white-space:normal}.workspace-page .group{text-transform:uppercase;font-size:11px;letter-spacing:.7px}.workspace-page .tab{display:flex;align-items:center}.workspace-page #toast{min-height:24px;font-size:12px}@media(max-width:800px){.workspace-page .app{grid-template-columns:1fr}.workspace-page aside{max-height:300px;overflow:auto}.workspace-page header{flex-wrap:wrap}.workspace-page #terminalArea{height:420px}}
-</style></head><body class="workspace-page"><div id="sessionLoading" role="status">Opening workspace…</div>
+<link rel="stylesheet" href="/ui.css?v=4"></head><body class="workspace-page"><div id="sessionLoading" role="status">Opening workspace…</div>
 <header>
  <a class="brand" href="/"><span class="brand-mark">&gt;_</span><h1>SSH Gateway</h1></a>
  <nav class="view-nav" aria-label="Workspace views"><button data-view="terminal" class="active">Terminal</button><button data-view="files">Files</button><button data-view="account">Account</button></nav>
  <div class="grow"></div><a id="adminLink" href="/admin" hidden>Administration</a>
  <span id="signedIn" class="muted"></span><button id="logout">Log out</button>
 </header>
-<div class="app">
-<aside>
- <div class="line" style="margin-bottom:12px"><strong class="grow">Connections</strong><a id="addHost" href="/admin#hosts" hidden>+ Add host</a></div>
- <div class="line"><input id="filter" class="grow" placeholder="Search hosts, groups, users"><button id="reload">↻</button></div>
- <div class="line" style="margin-top:10px"><select id="groups" class="grow"><option value="">All groups</option></select>
- <label class="muted"><input type="checkbox" id="favorites"> Favorites</label></div>
- <div id="hostList" class="list" style="margin-top:12px"><span class="muted">Unlock to load hosts.</span></div>
- <div class="section" style="margin-top:16px">
-  <h2>Host organization</h2><div class="line">
-   <input id="folderName" class="grow" maxlength="80" placeholder="Group / folder">
-   <button id="saveFolder">Save</button>
-  </div><small>Choose a host, toggle its star or assign a folder.</small>
- </div>
-</aside>
-<main>
- <section class="section" data-pane="terminal">
-  <div class="tools">
-   <strong>Interactive SSH terminal</strong><span id="selectedHost" class="pill">No SSH identity selected</span>
-   <div class="grow"></div><button id="newTab">+ New tab</button>
-  </div>
-  <div id="tabs" class="tabs" style="margin-top:8px"></div>
-  <div id="terminalArea"><div class="muted" id="emptyTerminal">Select a host and SSH account, then click New tab. SSH sessions use PTY, support interactive input and terminal resize.</div></div>
-  <div class="muted" style="margin-top:7px">Each tab has an independent SSH session. Closing a tab disconnects it. Sessions have a 15-minute idle timeout.</div>
- </section>
- <section class="section" data-pane="files" hidden>
-  <div class="tools"><strong>SFTP file browser</strong><span class="grow"></span>
-  <button id="sftpReload">Refresh</button><button id="sftpParent">↑ Parent</button></div>
-  <div class="line" style="margin:10px 0">
-   <input id="remoteDir" class="grow" value="." aria-label="Remote directory">
-   <button id="sftpGo">Go</button>
-  </div>
-  <div class="tools" style="margin-bottom:10px">
-   <input id="uploadFile" type="file" style="max-width:280px">
-   <button id="upload">Upload</button><button id="mkdir">New folder</button>
-   <span class="muted">Maximum 8 MiB/file</span>
-  </div>
-  <div id="files"><span class="muted">Choose a host/user to browse SFTP.</span></div>
- </section>
- <section class="section" data-pane="account" hidden>
-  <div class="tools"><strong>My account · API keys</strong><span class="grow"></span><button id="accountReload">Refresh keys</button></div>
-  <p class="muted">Keys are scoped to your account and expire automatically. New key secrets are displayed once.</p>
-  <form id="selfKeyForm" class="tools" style="margin:10px 0">
-   <input name="name" placeholder="Key label" required>
-   <select name="scopes" multiple size="4" aria-label="API key scopes">
-    <option value="web:read" selected>web:read</option>
-    <option value="ssh:connect">ssh:connect</option>
-    <option value="sftp:read">sftp:read</option>
-    <option value="sftp:write">sftp:write</option>
-    <option value="mcp:call">mcp:call</option>
-   </select>
-   <input name="expires_days" type="number" value="30" min="1" max="365" aria-label="Key expiration in days">
-   <button>Create key</button>
-  </form>
-  <div id="myKeys"></div>
-  <h2>Change password</h2>
-  <form id="selfPasswordForm" class="tools">
-   <input type="password" name="current_password" autocomplete="current-password" placeholder="Current password" required>
-   <input type="password" name="new_password" autocomplete="new-password" minlength="12" placeholder="New password (12+ characters)" required>
-   <button>Update password</button>
-  </form>
- </section>
- <div id="toast" role="status"></div>
-</main></div>
-<script src="/vendor/xterm.js"></script><script src="/vendor/fit.js"></script><script src="/web-login.js?v=3"></script>
+<div class="app"><aside aria-label="Connections"><div class="explorer-head"><div class="line"><strong class="grow">Connections</strong><a id="addHost" href="/admin#hosts" hidden>New</a><button id="reload" class="quiet" aria-label="Refresh connections">Refresh</button></div><input type="search" id="filter" placeholder="Search connections" aria-label="Search connections"><div class="line"><select id="groups" class="grow" aria-label="Filter folder"><option value="">All folders</option></select><label><input type="checkbox" id="favorites">Favorites</label></div></div><div id="hostList" aria-label="SSH connections"><p class="muted" style="padding:10px">Loading connections…</p></div><details class="explorer-footer" id="organizePanel" hidden><summary>Organize selected host</summary><div class="line"><input id="folderName" class="grow" maxlength="80" placeholder="Folder name" aria-label="Folder name"><button id="saveFolder">Save</button></div></details></aside>
+<main><section class="section" data-pane="terminal"><div class="pane-toolbar"><strong>Terminal</strong><span id="selectedHost" class="selection">No connection selected</span><span class="grow"></span><button id="newTab" class="primary" disabled>Connect</button></div><div id="tabs" class="tabs" aria-label="Terminal sessions"></div><div id="terminalArea"><div id="emptyTerminal"><div><h2>No terminal sessions</h2><p>Select an SSH account in Connections and choose Connect. Double-click or press Enter on an account to connect immediately.</p><a id="emptyAddHost" href="/admin#hosts" hidden>Set up a connection</a></div></div></div><div class="pane-hint">Closing a tab disconnects its SSH session. Idle timeout: 15 minutes.</div></section>
+<section class="section" data-pane="files" hidden><div class="pane-toolbar"><strong>Files</strong><span id="fileConnection" class="selection">No connection selected</span><span class="grow"></span><button id="sftpReload">Refresh</button><button id="sftpParent">Parent directory</button></div><div class="file-toolbar"><input id="remoteDir" class="grow" value="." aria-label="Remote directory"><button id="sftpGo">Go</button></div><div class="file-toolbar"><input id="uploadFile" type="file" aria-label="File to upload"><button id="upload">Upload</button><button id="mkdir">New folder</button><small>8 MiB max per file</small></div><div id="files"><p>Select a connection to browse files.</p></div></section>
+<section class="section" data-pane="account" hidden><div class="line" style="margin-bottom:18px"><h2 class="grow">Account</h2><span id="accountIdentity" class="muted"></span></div><div class="block"><div class="line"><h3 class="grow">API keys</h3><button id="accountReload">Refresh</button></div><p class="description">Keys inherit your account permissions. Save a new key when it is created.</p><form id="selfKeyForm"><div class="form-grid"><label class="field">Name<input name="name" required placeholder="Key name"></label><label class="field">Expires after (days)<input name="expires_days" type="number" value="30" min="1" max="365" required></label></div><fieldset class="scope-options" data-scopes></fieldset><button type="submit" class="primary">Create API key</button></form><div id="myKeys"></div></div><div class="block"><h3>Change password</h3><form id="selfPasswordForm"><div class="form-grid"><label class="field">Current password<input type="password" name="current_password" autocomplete="current-password" required></label><label class="field">New password<input type="password" name="new_password" autocomplete="new-password" minlength="12" required></label><label class="field">Confirm password<input type="password" name="confirm_password" autocomplete="new-password" minlength="12" required></label></div><button class="primary" type="submit">Update password</button></form></div></section></main></div>
+<footer class="statusbar"><span id="toast" role="status" aria-live="polite">Ready</span><span id="sessionCount">0 sessions</span></footer>
+<script src="/vendor/xterm.js"></script><script src="/vendor/fit.js"></script><script src="/web-login.js?v=4"></script><script src="/ui-common.js?v=4"></script>
 <script>
 'use strict';
 const $=id=>document.getElementById(id);
-const state={hosts:[],identities:[],selected:null,tabs:new Map(),current:null,view:'terminal',role:null};
+const state={hosts:[],identities:[],selected:null,tabs:new Map(),current:null,view:'terminal',role:null,collapsed:new Set(),browseSequence:0};
 function showView(view){
  state.view=view;
  for(const pane of document.querySelectorAll('[data-pane]'))pane.hidden=pane.dataset.pane!==view;
  for(const btn of document.querySelectorAll('[data-view]')){btn.classList.toggle('active',btn.dataset.view===view);btn.setAttribute('aria-pressed',String(btn.dataset.view===view));}
  if(view==='files'&&state.selected)void browse();
+ if(view==='account')void refreshMyKeys();
  if(view==='terminal'&&state.current)requestAnimationFrame(()=>activate(state.current));
 }
 for(const btn of document.querySelectorAll('[data-view]'))btn.addEventListener('click',()=>showView(btn.dataset.view));
 
 const node=(tag,content)=>{const n=document.createElement(tag);if(content!==undefined)n.textContent=String(content);return n;};
-function notice(message){$('toast').textContent=String(message||'');}
+function notice(message,error=false){$('toast').textContent=String(message||'Ready');$('toast').classList.toggle('error',error);$('toast').title=$('toast').textContent;}
 async function api(endpoint,payload){return GatewayAuth.request(endpoint,payload);}
 function identity(){const id=state.selected;const entry=state.identities.find(i=>i.id===id);if(!entry||!entry.enabled)throw Error('Select an enabled SSH identity');return entry;}
 function hostFor(id){return state.hosts.find(h=>h.id===id);}
@@ -127,44 +40,61 @@ async function load(){
  const selected=$('groups').value;$('groups').replaceChildren(new Option('All groups',''));
  for(const folder of folders)$('groups').add(new Option(folder,folder));
  $('groups').value=folders.includes(selected)?selected:'';
- renderHosts();
+ if(state.selected&&!state.identities.some(i=>i.id===state.selected&&i.enabled&&hostFor(i.host_id)?.enabled))state.selected=null;
+ updateSelection();renderHosts();
+}
+function updateSelection(){
+ const user=state.identities.find(i=>i.id===state.selected),host=user&&hostFor(user.host_id);
+ const label=host?host.name+' / '+user.username:'No connection selected';
+ $('selectedHost').textContent=label;$('fileConnection').textContent=label;
+ const unavailable=!host||!host.enabled||!user.enabled||state.role==='viewer';
+ $('newTab').disabled=unavailable;$('folderName').value=host?.folder||'';
+ $('organizePanel').hidden=!host||state.role!=='admin';
+ for(const id of ['sftpReload','sftpParent','sftpGo','upload','mkdir','remoteDir','uploadFile'])$(id).disabled=unavailable;
+}
+function selectIdentity(id){
+ if(state.selected!==id){state.selected=id;state.browseSequence++;$('remoteDir').value='.';$('files').replaceChildren(node('p','Selected connection.'));}
+ updateSelection();for(const row of $('hostList').querySelectorAll('.host-row')){const selected=Number(row.dataset.identity)===id;row.classList.toggle('selected',selected);row.querySelector('.identity').setAttribute('aria-pressed',String(selected));}if(state.view==='files')void browse();
 }
 function renderHosts(){
  const wrap=$('hostList');wrap.replaceChildren();
- const query=$('filter').value.toLowerCase(),group=$('groups').value,onlyFavorites=$('favorites').checked;
- const hosts=state.hosts.filter(h=>!group||h.folder===group).filter(h=>!onlyFavorites||h.favorite)
-  .filter(h=>(h.name+' '+(h.folder||'')+' '+state.identities.filter(i=>i.host_id===h.id).map(i=>i.username).join(' ')).toLowerCase().includes(query))
-  .sort((a,b)=>Number(b.favorite)-Number(a.favorite)||a.name.localeCompare(b.name));
- if(!hosts.length)wrap.append(node('div','No matching hosts.'));
- for(const host of hosts){
-  const label=node('div');label.className='group';label.textContent=(host.folder||'Ungrouped')+' · '+(host.enabled?'Enabled':'Disabled');
-  wrap.append(label);
-  for(const user of state.identities.filter(i=>i.host_id===host.id)){
-   const item=node('div');item.className='host'+(state.selected===user.id?' selected':'');
-   const row=node('div');row.className='top';
-   const select=node('button',host.name+' / '+user.username);select.className='grow';select.style.textAlign='left';
-   select.disabled=!host.enabled||!user.enabled;select.addEventListener('click',()=>{
-    state.selected=user.id;$('selectedHost').textContent=host.name+' / '+user.username;$('folderName').value=host.folder||'';
-    $('remoteDir').value='.';renderHosts();if(state.view==='files')void browse();
-   });
-   select.addEventListener('dblclick',()=>{showView('terminal');void createTab();});
-   const star=node('button',host.favorite?'★':'☆');star.className='star';star.disabled=state.role!=='admin';
-   star.title='Toggle favorite';star.addEventListener('click',()=>void organize(host,!host.favorite,host.folder||''));
-   row.append(select,star);item.append(row);wrap.append(item);
-  }
+ const query=$('filter').value.trim().toLowerCase(),group=$('groups').value,onlyFavorites=$('favorites').checked;
+ const hosts=state.hosts.filter(h=>(!group||h.folder===group)&&(!onlyFavorites||h.favorite)).sort((a,b)=>Number(b.favorite)-Number(a.favorite)||a.name.localeCompare(b.name));
+ const folders=new Map();
+ for(const h of hosts){
+  const matches=state.identities.filter(i=>i.host_id===h.id&&[h.name,h.address,h.folder,i.username].join(' ').toLowerCase().includes(query));
+  if(!matches.length)continue;const name=h.folder||'Ungrouped';if(!folders.has(name))folders.set(name,[]);
+  folders.get(name).push(...matches.map(i=>({h,i})));
+ }
+ if(!folders.size){const p=node('p',state.hosts.length?'No matching SSH accounts.':'No connections configured.');p.className='muted';p.style.padding='12px';wrap.append(p);return;}
+ for(const [folder,items] of [...folders].sort((a,b)=>a[0].localeCompare(b[0]))){
+  const details=node('details');details.className='folder';details.open=!!query||!state.collapsed.has(folder);details.append(node('summary',folder+' ('+items.length+')'));
+  details.addEventListener('toggle',()=>{if(query||!details.isConnected)return;if(details.open)state.collapsed.delete(folder);else state.collapsed.add(folder);});
+  for(const {h,i} of items){
+   const row=node('div');row.className='host-row'+(state.selected===i.id?' selected':'');row.dataset.identity=String(i.id);
+   const select=node('button');select.className='identity';select.type='button';select.setAttribute('aria-pressed',String(state.selected===i.id));select.disabled=!h.enabled||!i.enabled||state.role==='viewer';
+   const dot=node('span');dot.className='identity-dot'+(h.enabled&&i.enabled?' enabled':'');dot.setAttribute('aria-hidden','true');
+   const label=node('span');label.className='label';label.append(node('span',h.name),node('small',i.username+' · '+h.address+':'+h.port));select.append(dot,label);select.title=h.name+' / '+i.username;
+   select.addEventListener('click',()=>selectIdentity(i.id));
+   select.addEventListener('dblclick',()=>{selectIdentity(i.id);void createTab();});
+   select.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();selectIdentity(i.id);void createTab();}});
+   const star=node('button',h.favorite?'★':'☆');star.type='button';star.className='star';star.disabled=state.role!=='admin';star.setAttribute('aria-label','Favorite '+h.name);star.setAttribute('aria-pressed',String(!!h.favorite));star.addEventListener('click',()=>void organize(h,!h.favorite,h.folder||''));
+   row.append(select,star);details.append(row);
+  }wrap.append(details);
  }
 }
 async function organize(host,favorite,folder){
  try{await api('/api/hosts/organize',{id:host.id,favorite,folder});await load();notice('Host organization saved.')}
- catch(error){notice(error.message);}
+ catch(error){notice(error.message,true);}
 }
-$('saveFolder').addEventListener('click',()=>{try{const user=identity();const host=hostFor(user.host_id);void organize(host,!!host.favorite,$('folderName').value);}catch(e){notice(e.message);}});
+$('saveFolder').addEventListener('click',()=>{try{const user=identity();const host=hostFor(user.host_id);void organize(host,!!host.favorite,$('folderName').value);}catch(e){notice(e.message,true);}});
 $('filter').addEventListener('input',renderHosts);$('groups').addEventListener('change',renderHosts);$('favorites').addEventListener('change',renderHosts);
 $('reload').addEventListener('click',()=>void load().catch(e=>notice(e.message)));
 $('logout').addEventListener('click',()=>void GatewayAuth.logout());
 GatewayAuth.ready.then(u=>{
  state.role=u.role;$('signedIn').textContent=u.username+' · '+u.role;
- $('adminLink').hidden=u.role!=='admin';$('addHost').hidden=u.role!=='admin';$('saveFolder').disabled=u.role!=='admin';
+ $('accountIdentity').textContent=u.username+' · '+u.role;
+ for(const id of ['adminLink','addHost','emptyAddHost'])$(id).hidden=u.role!=='admin';UI.scopes($('selfKeyForm'),UI.scopeList(u.role));updateSelection();
  return load();
 }).catch(e=>notice(e.message));
 function makeTabLabel(id,label){
@@ -175,14 +105,14 @@ function makeTabLabel(id,label){
 }
 function renderTabs(){
  $('tabs').replaceChildren();for(const [id,tab] of state.tabs)$('tabs').append(makeTabLabel(id,tab.label));
- $('emptyTerminal').style.display=state.tabs.size?'none':'block';
+ $('emptyTerminal').hidden=state.tabs.size>0;$('sessionCount').textContent=state.tabs.size+' session'+(state.tabs.size===1?'':'s');
 }
 function activate(id){
  if(!state.tabs.has(id))return;
  state.current=id;
  for(const [key,tab] of state.tabs){tab.container.classList.toggle('active',key===id);tab.container.style.display=key===id?'block':'none';}
  renderTabs();
- const tab=state.tabs.get(id);tab.fit.fit();tab.terminal.focus();resizeTab(tab);
+ const tab=state.tabs.get(id);if(state.view==='terminal'){tab.fit.fit();tab.terminal.focus();resizeTab(tab);}
 }
 function resizeTab(tab){if(state.view==='terminal'&&tab.ws.readyState===WebSocket.OPEN)tab.ws.send(JSON.stringify({type:'resize',cols:tab.terminal.cols,rows:tab.terminal.rows}));}
 async function createTab(){
@@ -193,7 +123,7 @@ async function createTab(){
   const id=String(Date.now())+'-'+String(Math.random());
   const area=node('div');area.className='terminal-instance';$('terminalArea').append(area);
   const terminal=new Terminal({cursorBlink:true,convertEol:false,scrollback:2000,
-   theme:{background:'#030915',foreground:'#dbeafe'},fontSize:13});
+   theme:{background:'#101212',foreground:'#e4e7e5'},fontSize:13});
   const fit=new FitAddon.FitAddon();terminal.loadAddon(fit);terminal.open(area);
   const tab={identity:user.id,label:host.name+' / '+user.username,container:area,terminal,fit,ws:{readyState:0,close:()=>{}}};
   state.tabs.set(id,tab);activate(id);terminal.writeln('\x1b[36mConnecting to '+host.name+'...\x1b[0m');
@@ -214,7 +144,7 @@ async function createTab(){
   ws.onerror=()=>terminal.writeln('\r\n\x1b[31m[WebSocket error]\x1b[0m');
   terminal.onData(data=>{if(ws.readyState===WebSocket.OPEN)ws.send(JSON.stringify({type:'input',data}));});
   terminal.onResize(()=>resizeTab(tab));
- }catch(error){notice(error.message);}
+ }catch(error){notice(error.message,true);}
 }
 function closeTab(id){
  const tab=state.tabs.get(id);if(!tab)return;
@@ -224,9 +154,9 @@ function closeTab(id){
  if(state.tabs.size)activate(state.tabs.keys().next().value);else renderTabs();
 }
 $('newTab').addEventListener('click',()=>void createTab());
-window.addEventListener('resize',()=>{for(const tab of state.tabs.values())if(tab.container.classList.contains('active')){tab.fit.fit();resizeTab(tab);}});
+const terminalResize=new ResizeObserver(()=>{if(state.view!=='terminal')return;const tab=state.tabs.get(state.current);if(tab){tab.fit.fit();resizeTab(tab);}});terminalResize.observe($('terminalArea'));
 function remoteJoin(dir,name){
- if(name==='..')return dir==='/'?'/':dir.replace(/\/?[^/]+\/?$/,'')||'/';
+ if(name==='..'){if(dir==='/'||dir==='.')return dir==='/'?'/':'..';if(/^(?:\.\.\/)*\.\.$/.test(dir))return dir+'/..';return dir.replace(/\/?[^/]+\/?$/,'')||(dir.startsWith('/')?'/':'.');}
  if(dir==='.'||dir==='')return name;
  return (dir.endsWith('/')?dir:dir+'/')+name;
 }
@@ -235,25 +165,26 @@ async function sftp(action,extra={}){
 }
 async function browse(){
  try{
-  const selected=state.selected,requested=$('remoteDir').value;
-  const result=await sftp('list');if(selected!==state.selected||requested!==$('remoteDir').value)return;
+  const selected=state.selected,requested=$('remoteDir').value,sequence=++state.browseSequence;
+  $('files').replaceChildren(node('p','Loading files…'));
+  const result=await sftp('list');if(sequence!==state.browseSequence||selected!==state.selected||requested!==$('remoteDir').value)return;
   const root=$('files');root.replaceChildren();
   const table=node('table'),head=node('tr');
   for(const label of ['Name','Size','Actions'])head.append(node('th',label));table.append(head);
   for(const file of result.entries.sort((a,b)=>Number(b.is_dir)-Number(a.is_dir)||a.name.localeCompare(b.name))){
-   const tr=node('tr'),name=node('td'),filename=node('button',(file.is_dir?'📁 ':'📄 ')+file.name);
+   const tr=node('tr'),name=node('td'),filename=node('button',(file.is_dir?'DIR  ':'FILE  ')+file.name);
    filename.className='file-name';filename.addEventListener('click',()=>{if(file.is_dir){$('remoteDir').value=remoteJoin(result.path,file.name);void browse();}else void download(file.name);});
    name.append(filename);
    tr.append(name,node('td',file.is_dir?'Folder':String(file.size)+' B'));
    const actions=node('td'),rename=node('button','Rename'),remove=node('button','Delete');
    rename.addEventListener('click',async()=>{
-    const name=prompt('Rename '+file.name+' to:',file.name);
+    const name=await UI.input('Rename file','Choose a new name for '+file.name,file.name);if(selected!==state.selected||result.path!==$('remoteDir').value)return notice('Connection or path changed; try again.',true);
     if(!name||name===file.name||name.includes('/')||name.includes('\0'))return;
-    try{await sftp('rename',{path:remoteJoin(result.path,file.name),to:remoteJoin(result.path,name)});await browse();}catch(e){notice(e.message);}
+    try{await sftp('rename',{path:remoteJoin(result.path,file.name),to:remoteJoin(result.path,name)});await browse();}catch(e){notice(e.message,true);}
    });
    remove.addEventListener('click',async()=>{
-    if(!confirm('Delete '+file.name+'? This action is irreversible.'))return;
-    try{await sftp('remove',{path:remoteJoin(result.path,file.name),is_dir:file.is_dir});await browse();}catch(e){notice(e.message);}
+    if(!await UI.confirm('Delete '+file.name+'?','This removes the remote file or empty directory. It cannot be undone.'))return;if(selected!==state.selected||result.path!==$('remoteDir').value)return notice('Connection or path changed; try again.',true);
+    try{await sftp('remove',{path:remoteJoin(result.path,file.name),is_dir:file.is_dir});await browse();}catch(e){notice(e.message,true);}
    });
    actions.append(rename,remove);tr.append(actions);table.append(tr);
   }
@@ -267,13 +198,13 @@ async function download(name){
   for(let i=0;i<binary.length;i++)bytes[i]=binary.charCodeAt(i);
   const url=URL.createObjectURL(new Blob([bytes],{type:'application/octet-stream'}));
   const a=node('a');a.href=url;a.download=data.filename;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
- }catch(e){notice(e.message);}
+ }catch(e){notice(e.message,true);}
 }
 $('sftpGo').addEventListener('click',()=>void browse());$('sftpReload').addEventListener('click',()=>void browse());
 $('sftpParent').addEventListener('click',()=>{$('remoteDir').value=remoteJoin($('remoteDir').value,'..');void browse();});
 $('mkdir').addEventListener('click',async()=>{
- const name=prompt('New directory name:');if(!name||name.includes('/')||name.includes('\0'))return;
- try{await sftp('mkdir',{path:remoteJoin($('remoteDir').value,name)});await browse();}catch(e){notice(e.message);}
+ const selected=state.selected,dir=$('remoteDir').value;const name=await UI.input('New folder','Create a folder in '+dir);if(selected!==state.selected||dir!==$('remoteDir').value)return notice('Connection or path changed; try again.',true);if(!name||name.includes('/')||name.includes('\0'))return;
+ try{await sftp('mkdir',{path:remoteJoin($('remoteDir').value,name)});await browse();}catch(e){notice(e.message,true);}
 });
 $('upload').addEventListener('click',async()=>{
  const file=$('uploadFile').files[0];if(!file)return notice('Select a file.');
@@ -283,7 +214,7 @@ $('upload').addEventListener('click',async()=>{
   for(let i=0;i<arr.length;i+=8192)binary+=String.fromCharCode(...arr.subarray(i,i+8192));
   await sftp('upload',{path:remoteJoin($('remoteDir').value,file.name),data:btoa(binary)});
   notice('Uploaded '+file.name);await browse();
- }catch(e){notice(e.message);}
+ }catch(e){notice(e.message,true);}
 });
 
 async function refreshMyKeys(){
@@ -299,8 +230,8 @@ async function refreshMyKeys(){
    const actions=node('td');
    if(!key.revoked){
     const btn=node('button','Revoke');btn.addEventListener('click',async()=>{
-     if(!confirm('Revoke this API key permanently?'))return;
-     try{await api('/api/keys/revoke',{id:key.id});await refreshMyKeys();}catch(e){notice(e.message);}
+     if(!await UI.confirm('Revoke API key?','Applications using this key will lose access.'))return;
+     try{await api('/api/keys/revoke',{id:key.id});await refreshMyKeys();}catch(e){notice(e.message,true);}
     });actions.append(btn);
    }
    tr.append(actions);table.append(tr);
@@ -312,19 +243,20 @@ $('accountReload').addEventListener('click',()=>void refreshMyKeys());
 $('selfKeyForm').addEventListener('submit',async e=>{
  e.preventDefault();
  const form=e.target,data=Object.fromEntries(new FormData(form));
- data.scopes=[...form.querySelector('[name=scopes]').selectedOptions].map(x=>x.value);
+ data.scopes=[...form.querySelectorAll('[name=scope]:checked')].map(x=>x.value);delete data.scope;if(!data.scopes.length)return notice('Choose at least one permission.',true);
  data.expires_days=Number(data.expires_days);
  try{
   const created=await api('/api/keys/create',data);
-  notice('ONE-TIME API KEY (store securely): '+created.token+(created.agent_id?' · MCP agent ID: '+created.agent_id:''));
+  await UI.secret(created.token,'API key created');notice('API key created.');
   await refreshMyKeys();
  }catch(err){notice(err.message);}
 });
 $('selfPasswordForm').addEventListener('submit',async e=>{
  e.preventDefault();
  const data=Object.fromEntries(new FormData(e.target));
+ if(data.new_password!==data.confirm_password)return notice('Passwords do not match.',true);delete data.confirm_password;
  try{await api('/api/auth/password',data);e.target.reset();notice('Password changed. Other Web sessions have been signed out.');}
  catch(err){notice(err.message);}
 });
-GatewayAuth.ready.then(()=>refreshMyKeys()).catch(e=>notice(e.message));
+
 </script></body></html>

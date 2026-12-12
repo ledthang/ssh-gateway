@@ -373,6 +373,8 @@ const APP_UI=fs.readFileSync(path.join(__dirname,'app.html'),'utf8');
 let webFeatures;
 const publicAssets={
  '/web-login.js':path.join(__dirname,'web-login.js'),
+ '/ui.css':path.join(__dirname,'ui.css'),
+ '/ui-common.js':path.join(__dirname,'ui-common.js'),
  '/vendor/xterm.js':require.resolve('@xterm/xterm/lib/xterm.js'),
  '/vendor/xterm.css':require.resolve('@xterm/xterm/css/xterm.css'),
  '/vendor/fit.js':require.resolve('@xterm/addon-fit/lib/addon-fit.js')
@@ -383,7 +385,7 @@ const server=http.createServer(async(req,res)=>{
   if(pathname==='/healthz')return send(res,200,{ok:true});
   if(req.method==='GET'&&publicAssets[pathname]){
    res.writeHead(200,{'content-type':pathname.endsWith('.css')?'text/css':'application/javascript',
-    'x-content-type-options':'nosniff','cache-control':pathname==='/web-login.js'?'no-store':'public,max-age=3600'});
+    'x-content-type-options':'nosniff','cache-control':['/web-login.js','/ui.css','/ui-common.js'].includes(pathname)?'no-store':'public,max-age=3600'});
    return fs.createReadStream(publicAssets[pathname]).pipe(res);
   }
   if(req.method==='GET'&&['/','/admin','/login'].includes(pathname)){

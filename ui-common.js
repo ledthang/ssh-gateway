@@ -1,0 +1,25 @@
+'use strict';
+const UI=(()=>{
+ const d=document.createElement('dialog');
+ d.innerHTML='<h2 id="dialogTitle"></h2><p id="dialogInfo"></p><form method="dialog"><div id="dialogBody"></div><div class="actions"><button value="cancel" id="dialogCancel" formnovalidate>Cancel</button><button value="ok" id="dialogOK" class="primary">OK</button></div></form>';
+ d.setAttribute('aria-labelledby','dialogTitle');document.body.append(d);
+ const $=id=>document.getElementById(id);
+ function open(title,info,body,ok='OK',cancel='Cancel'){
+  if(d.open)return Promise.reject(Error('Close the current dialog first'));
+  $('dialogTitle').textContent=title;$('dialogInfo').textContent=info;
+  $('dialogBody').replaceChildren(body||document.createElement('span'));
+  $('dialogOK').textContent=ok;$('dialogCancel').textContent=cancel;$('dialogCancel').hidden=!cancel;
+  d.returnValue='cancel';return new Promise(resolve=>{d.addEventListener('close',()=>resolve(d.returnValue==='ok'),{once:true});d.showModal();});
+ }
+ async function secret(value,title='Credential created'){
+  const wrap=document.createElement('div'),input=document.createElement('textarea'),copy=document.createElement('button');
+  input.readOnly=true;input.setAttribute('aria-label','One-time credential');input.value=value;
+  copy.type='button';copy.textContent='Copy';copy.addEventListener('click',async()=>{try{await navigator.clipboard.writeText(input.value);copy.textContent='Copied';}catch{input.select();copy.textContent='Select and copy manually';}});
+  wrap.append(input,copy);try{await open(title,'Save this credential now. It cannot be retrieved later.',wrap,'Done','');}finally{input.value='';wrap.remove();}
+ }
+ async function input(title,info,value=''){const field=document.createElement('input');field.value=value;field.required=true;field.setAttribute('aria-label','Name');return await open(title,info,field,'Save')?field.value.trim():null;}
+ function confirm(title,info){return open(title,info,null,'Confirm');}
+ const scopeList=role=>role==='admin'?['web:read','ssh:connect','sftp:read','sftp:write','mcp:call','hosts:manage','users:manage','agents:manage']:role==='operator'?['web:read','ssh:connect','sftp:read','sftp:write','mcp:call']:['web:read'];
+ function scopes(form,allowed){const target=form.querySelector('[data-scopes]');const selected=new Set([...target.querySelectorAll('input:checked')].map(el=>el.value));target.replaceChildren();const legend=document.createElement('legend');legend.textContent='Permissions';target.append(legend);for(const s of allowed){const label=document.createElement('label'),el=document.createElement('input');el.type='checkbox';el.name='scope';el.value=s;el.checked=selected.size?selected.has(s):s==='web:read';label.append(el,document.createTextNode(s));target.append(label);}}
+ return{secret,input,confirm,scopes,scopeList};
+})();

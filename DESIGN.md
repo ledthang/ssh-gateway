@@ -1,0 +1,18 @@
+# SSH Gateway design contract
+
+A dense remote-access client for operators, not a landing page. Preserve terminal space and let users find, select and connect to SSH accounts without digging through forms.
+
+## Tokens
+- Canvas #171919, panels #202323, controls #292d2d, dividers #3a4140.
+- Text #e6e9e7, muted #a7afac, selected/focus #9cc2d8 / #2e4149.
+- Terminal #101212. Green #87bca1 indicates enabled/ready; red #e9a39e indicates errors.
+- Native system UI typography, 14px UI / 12px secondary; monospace for terminal and credentials. Radius 4px; 8–12px working gaps.
+
+## Structure
+Workspace: one header, collapsible folder tree with named SSH identities, full-height terminal, tab strip, status line; separate files and account views. Administration: persistent navigation, flat labeled forms and resource tables; keep creation and permissions explicit. Login: a standalone form without workspace DOM, decoration or unrelated content.
+
+## Interaction
+Selection and connection are separate actions. Enter or double-click connects; the explicit Connect button is always available for selected enabled accounts. Show disabled controls rather than invite requests that will fail. No automatic SSH connections on host selection. Use named resources, visible input labels, and permissions checkboxes. Credentials use a one-time modal, never a general notification. Destructive actions require confirmation; no background credential copying or saving.
+
+## Refused defaults
+No decorative gradients, card dashboard, editorial hero, emoji illustrations, giant whitespace, all-caps microheadings or remote assets. Neutral technical chrome is intentional. Scanner findings are heuristics, not authority. Preserve existing auth, host-key verification, backend deny-by-default and permissions. Screenshots/test fixtures must be synthetic.

@@ -1,24 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>SSH Gateway</title><style>
-:root{font:15px system-ui,sans-serif;color-scheme:dark;background:#101827;color:#e2e8f0}
-body{max-width:1280px;margin:0 auto;padding:20px}header{display:flex;gap:12px;align-items:center;justify-content:space-between}
-h1{font-size:23px}h2{font-size:18px;margin-top:24px}p,small{color:#a6b2c3}
-button,input,select{background:#1e293b;color:#f8fafc;padding:8px;border:1px solid #475569;border-radius:7px}
-button{cursor:pointer}button:hover{background:#334155}button:disabled{opacity:.5}
-section{padding:14px;margin:12px 0;border:1px solid #334155;border-radius:10px}
-table{border-collapse:collapse;width:100%}td,th{padding:9px;text-align:left;border-bottom:1px solid #334155}
-td{overflow-wrap:anywhere}label{margin-right:9px}.controls{display:flex;gap:8px;flex-wrap:wrap}
-input{min-width:120px}input[type=number]{width:80px;min-width:40px}
-.notice{white-space:pre-wrap;color:#93c5fd}
-.terminal{background:#020617;border:1px solid #334155;border-radius:10px;padding:15px;height:330px;overflow:auto;color:#a7f3d0;font:13px/1.6 ui-monospace,SFMono-Regular,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
-.sidebar{display:grid;grid-template-columns:minmax(220px,1fr) minmax(480px,3fr);gap:12px}
-@media(max-width:760px){.sidebar{grid-template-columns:1fr}}
-.terminal-input{width:75%;flex:1}.console-options{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-code{font-family:monospace}
-</style><style>[hidden]{display:none!important}#sessionLoading{position:fixed;inset:0;display:grid;place-items:center;background:#0d1117;color:#a0aec1;z-index:1000}html.gateway-authenticated #sessionLoading{display:none}html:not(.gateway-authenticated) body > :not(#sessionLoading){visibility:hidden}button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible{outline:2px solid #80b5ff;outline-offset:2px}.brand{display:flex;align-items:center;gap:10px;color:#e4ebf4;text-decoration:none;white-space:nowrap}.brand-mark{display:grid;place-items:center;background:#233d63;color:#a3caff;font:bold 17px monospace;width:34px;height:34px;border-radius:7px}.view-nav{display:flex;gap:5px;flex-wrap:wrap}.view-nav button{border-color:transparent;background:transparent;color:#9eacc1}.view-nav button.active{background:#243650;border-color:#405779;color:#e9f1ff}.quiet{background:transparent;border:0}.workspace-page header,.admin-page header{position:sticky;top:0;z-index:10;background:#131b27;border-bottom:1px solid #2a3546;padding:12px 18px;gap:13px}table{font-size:13px}th{font-size:11px;text-transform:uppercase;color:#a0aec1;letter-spacing:.5px}button{white-space:nowrap}a{color:#9ec5ff}h2{letter-spacing:-.15px}
-body.admin-page{max-width:none;padding:0;background:#0d1117}.admin-page .admin-layout{display:grid;grid-template-columns:220px minmax(0,1fr);min-height:calc(100dvh - 62px)}.admin-page .admin-nav{position:sticky;top:62px;align-self:start;display:flex;flex-direction:column;gap:6px;padding:20px 12px}.admin-page .admin-nav button{text-align:left}.admin-content{max-width:1500px;padding:20px 24px;min-width:0}.admin-content h2{margin:0 0 14px;font-size:16px}.admin-content section{background:#151e2b;border:1px solid #2b3747;margin:0 0 14px;padding:18px}.admin-content .controls{gap:10px;align-items:center}.admin-content .controls input,.admin-content .controls select{flex:1;min-width:140px;max-width:100%}.admin-content .controls button{flex:0 0 auto}.admin-content .table-scroll,.admin-content #userList,.admin-content #groupsList,.admin-content #userGrants,.admin-content #keysList{overflow:auto;max-width:100%;margin-top:12px}.admin-content td button{margin:2px;padding:5px 8px;font-size:12px}.notice{overflow-wrap:anywhere;margin-bottom:14px}.admin-content label{font-size:12px}@media(max-width:800px){.admin-page .admin-layout{grid-template-columns:1fr}.admin-page .admin-nav{position:static;flex-direction:row;flex-wrap:wrap}.admin-content{padding:12px}.admin-page header{flex-wrap:wrap}}
-</style></head><body class="admin-page"><div id="sessionLoading" role="status">Opening administration…</div>
+<title>SSH Gateway</title><link rel="stylesheet" href="/ui.css?v=4"></head><body class="admin-page"><div id="sessionLoading" role="status">Opening administration…</div>
 <header><a class="brand" href="/"><span class="brand-mark">&gt;_</span><h1>SSH Gateway</h1></a><span class="muted">/ Administration</span><div class="controls"><span id="whoami"></span><button id="signout" type="button">Log out</button><button id="refresh">Refresh</button></div></header>
 <div class="admin-layout"><nav class="admin-nav view-nav" aria-label="Administration"><a href="/" style="padding:8px 12px">← Workspace</a><button data-admin-view="hosts" class="active">Hosts & identities</button><button data-admin-view="users">Users & groups</button><button data-admin-view="agents">MCP agents & access</button><button data-admin-view="activity">Activity & audit</button><button data-admin-view="console">Command console</button></nav><main class="admin-content"><h2 id="adminTitle">Hosts & identities</h2>
 <section data-admin-pane="console" hidden>
@@ -35,14 +17,14 @@ body.admin-page{max-width:none;padding:0;background:#0d1117}.admin-page .admin-l
 </div></div></section>
 
 <div id="notice" class="notice"></div>
-<section data-admin-pane="hosts"><h2>Register host</h2><form id="hostForm" class="controls"><input name="name" required placeholder="e.g. example-host"><input name="address" required placeholder="192.0.2.10"><input name="port" type="number" value="22" min="1" max="65535"><button>Add disabled host</button></form></section>
-<section data-admin-pane="hosts"><h2>Register SSH identity</h2><form id="identityForm" class="controls"><input name="host_id" type="number" required placeholder="Host ID"><input name="username" required placeholder="e.g. operator"><input name="key_path" required placeholder="/secrets/id_ed25519"><button>Add disabled identity</button></form></section>
+<section data-admin-pane="hosts"><h2>New host</h2><p class="description">Create the host, add an SSH account, then enable both when ready.</p><form id="hostForm" class="form-grid"><label class="field">Name<input name="name" required placeholder="example-host"></label><label class="field">Address<input name="address" required placeholder="192.0.2.10"></label><label class="field">Port<input name="port" type="number" value="22" min="1" max="65535" required></label><button class="primary">Add host</button></form></section>
+<section data-admin-pane="hosts"><h2>SSH account</h2><form id="identityForm" class="form-grid"><label class="field">Host<input name="host_id" type="number" required placeholder="Choose host"></label><label class="field">SSH username<input name="username" required placeholder="operator"></label><label class="field">Private key path<input name="key_path" required placeholder="/secrets/id_ed25519"></label><button class="primary">Add account</button></form><p class="description">Keys must already exist in the gateway's mounted secrets directory. Host keys must be trusted in known_hosts. New hosts and accounts are disabled until enabled below.</p></section>
 <section data-admin-pane="agents" hidden><h2>Register agent</h2><form id="agentForm" class="controls"><input name="name" required placeholder="Agent name"><button>Create API key</button></form><small>New API key displayed once. Copy it to your agent secret manager.</small></section>
 <section data-admin-pane="agents" hidden><h2>Permissions</h2><form id="grantForm" class="controls"><input name="agent_id" type="number" required placeholder="Agent ID"><input name="identity_id" type="number" required placeholder="Identity ID"><select name="enabled"><option value="true">Allow</option><option value="false">Deny</option></select><button>Set grant</button></form></section>
 <section data-admin-pane="agents" hidden><h2>Temporary access</h2><form id="leaseForm" class="controls"><input name="agent_id" type="number" required placeholder="Agent ID"><input name="identity_id" type="number" required placeholder="Identity ID"><select name="minutes"><option>5</option><option>15</option><option selected>30</option><option>60</option><option>240</option></select><button>Create lease</button></form></section>
 
 <section data-admin-pane="users" hidden>
- <h2>Users, Groups & Service Accounts</h2>
+ <h2>Users and service accounts</h2>
  <form id="userForm" class="controls">
   <input name="username" placeholder="username" required>
   <select name="kind"><option value="human">Human user</option><option value="service">Service account</option></select>
@@ -67,27 +49,21 @@ body.admin-page{max-width:none;padding:0;background:#0d1117}.admin-page .admin-l
  <form id="apiKeyForm" class="controls">
   <input name="user_id" type="number" required placeholder="Owner user ID">
   <input name="name" placeholder="Key label" required>
-  <select name="scopes" multiple size="5">
-   <option value="web:read">web:read</option><option value="ssh:connect">ssh:connect</option>
-   <option value="sftp:read">sftp:read</option><option value="sftp:write">sftp:write</option>
-   <option value="mcp:call">mcp:call</option>
-   <option value="hosts:manage">hosts:manage</option><option value="users:manage">users:manage</option>
-   <option value="agents:manage">agents:manage</option>
-  </select>
+  <fieldset class="scope-options" data-scopes></fieldset>
   <input name="expires_days" type="number" min="1" max="365" value="90">
   <button>Create API key</button>
  </form>
- <p>Keys and one-time passwords are displayed only after creation. Copy them immediately into your secret manager. Use Ctrl/Shift to select multiple scopes.</p>
+ <p>Keys and one-time passwords are displayed only after creation. Copy them immediately into your secret manager. </p>
  <div id="keysList"></div>
 </section>
 
 <div id="tables"></div></main></div>
-<script src="/web-login.js?v=3"></script><script>
+<script src="/web-login.js?v=4"></script><script src="/ui-common.js?v=4"></script><script>
 'use strict';
 
 const $=id=>document.getElementById(id),text=(tag,value)=>{const e=document.createElement(tag);e.textContent=String(value??'');return e};
 const titles={hosts:'Hosts & identities',users:'Users & groups',agents:'MCP agents & access',activity:'Activity & audit',console:'Command console'};
-let adminView=titles[location.hash.slice(1)]?location.hash.slice(1):'hosts',latestState={hosts:[],identities:[],agents:[]},latestUsers=[],latestGroups=[];
+let adminView=titles[location.hash.slice(1)]?location.hash.slice(1):'hosts',latestState={hosts:[],identities:[],agents:[]},latestUsers=[],latestGroups=[],selectedKeyOwner=null;
 function showAdmin(view){
  adminView=titles[view]?view:'hosts';$('adminTitle').textContent=titles[adminView];
  for(const pane of document.querySelectorAll('[data-admin-pane]'))pane.hidden=pane.dataset.adminPane!==adminView;
@@ -112,15 +88,28 @@ function refreshChoices(){
  }
  choose('membershipForm','user_id',latestUsers,u=>u.username,'Choose user');
  choose('membershipForm','group_id',latestGroups,g=>g.name,'Choose group');
- choose('apiKeyForm','user_id',latestUsers,u=>u.username+' · '+u.kind,'Choose key owner');
+ choose('apiKeyForm','user_id',latestUsers,u=>u.username+' · '+u.kind,'Choose key owner');updateOwnerScopes();
  choose('userGrantForm','identity_id',latestState.identities,identityLabel,'Choose SSH identity');
  const kind=$('userGrantForm').elements.namedItem('subject_type').value;
  choose('userGrantForm','subject_id',kind==='user'?latestUsers:latestGroups,u=>u.username||u.name,'Choose '+kind);
 }
+function updateOwnerScopes(){const id=Number($('apiKeyForm').elements.namedItem('user_id').value);const owner=latestUsers.find(u=>u.id===id);UI.scopes($('apiKeyForm'),UI.scopeList(owner?.role||'viewer'));}
+$('apiKeyForm').addEventListener('change',e=>{if(e.target.name==='user_id'){updateOwnerScopes();const id=Number(e.target.value);if(id)void refreshKeys(id);}});
 $('userGrantForm').elements.namedItem('subject_type').addEventListener('change',()=>{$('userGrantForm').elements.namedItem('subject_id').value='';refreshChoices();});
-function notify(v){$('notice').textContent=typeof v==='string'?v:JSON.stringify(v,null,2);}
+function notify(v,error=false){$('notice').textContent=String(v||'');$('notice').classList.toggle('error',error);}
 async function api(route,data){return GatewayAuth.request(route,data);}
-async function action(route,data){try{const value=await api(route,data);notify(value);await refresh();}catch(e){notify(e.message);}}
+async function action(route,data){
+ try{
+  const value=await api(route,data);await refresh();
+  if(value?.token||value?.password)await UI.secret(value.token||value.password,value.token?'API key created':'Temporary password');
+  if(route==='/api/hosts'&&value.id){$('identityForm').elements.namedItem('host_id').value=String(value.id);$('identityForm').elements.namedItem('username').focus();notify('Host created. Add its SSH account next.');}
+  else if(route==='/api/identities')notify('SSH account created. Enable the host and account in the tables below.');
+  else notify('Saved.');
+  if(route.startsWith('/api/users')||route.startsWith('/api/groups'))await refreshIdentities();
+  if(route==='/api/keys/revoke'&&selectedKeyOwner)await refreshKeys(selectedKeyOwner);
+  return value;
+ }catch(e){notify(e.message,true);return null;}
+}
 const schema={
  hosts:['id','name','address','port','enabled'],
  identities:['id','host_id','username','enabled'],
@@ -153,6 +142,9 @@ function render(state){
    const tr=document.createElement('tr');
    for(const col of cols){
     let value=item[col];
+    if(col==='host_id')value=state.hosts.find(h=>h.id===item.host_id)?.name||item.host_id;
+    if(col==='identity_id')value=state.identities.find(i=>i.id===item.identity_id)?identityLabel(state.identities.find(i=>i.id===item.identity_id)):item.identity_id;
+    if(col==='agent_id')value=state.agents.find(a=>a.id===item.agent_id)?.name||item.agent_id;
     if(col==='enabled'||col==='revoked')value=bool(value);
     if(col==='expires'||col==='ts')value=new Date(value).toLocaleString();
     tr.append(text('td',value));
@@ -162,7 +154,7 @@ function render(state){
     const type=name.slice(0,-1)==='identitie'?'identity':name.slice(0,-1);
     actions.append(button(item.enabled?'Disable':'Enable',()=>action('/api/toggle',{type,id:item.id,enabled:!item.enabled})));
    }
-   if(name==='agents')actions.append(button('Rotate key',()=>action('/api/agents/rotate',{id:item.id})));
+   if(name==='agents')actions.append(button('Rotate key',async()=>{if(await UI.confirm('Rotate agent key?','The previous key and related leases will be revoked.'))await action('/api/agents/rotate',{id:item.id});}));
    if(name==='leases')actions.append(button('Revoke',()=>action('/api/leases/revoke',{id:item.id})));
    if(name==='jobs'&&item.status==='pending'){
     actions.append(button('Approve once',()=>action('/api/approvals',{job_id:item.id,approve:true})));
@@ -244,11 +236,11 @@ async function refreshIdentities(){
   latestUsers=users;latestGroups=groups;refreshChoices();
   createTable('userList',users,['id','username','kind','role','enabled','must_change'],(item,td)=>{
    td.append(button(item.enabled?'Disable':'Enable',()=>action('/api/users/update',{id:item.id,enabled:!item.enabled})));
-   if(item.kind==='human')td.append(button('Reset password',()=>action('/api/users/reset',{id:item.id})));
+   if(item.kind==='human')td.append(button('Reset password',async()=>{if(await UI.confirm('Reset password for '+item.username+'?','Existing sessions and API keys will be revoked.'))await action('/api/users/reset',{id:item.id});}));
    const role=document.createElement('select');role.setAttribute('aria-label','Role for '+item.username);
    for(const name of (item.kind==='service'?['viewer','operator']:['viewer','operator','admin']))role.add(new Option(name,name));
    role.value=item.role;role.addEventListener('change',async()=>{await action('/api/users/update',{id:item.id,role:role.value});await refreshIdentities();});td.append(role);
-   td.append(button('API keys',()=>{$('apiKeyForm').elements.namedItem('user_id').value=String(item.id);void refreshKeys(item.id);$('apiKeyForm').scrollIntoView({block:'nearest'});}));
+   td.append(button('API keys',()=>{$('apiKeyForm').elements.namedItem('user_id').value=String(item.id);updateOwnerScopes();void refreshKeys(item.id);$('apiKeyForm').scrollIntoView({block:'nearest'});}));
   });
   createTable('groupsList',groups.map(g=>({...g,members:members.filter(m=>m.group_id===g.id).map(m=>m.user_id)})),['id','name','description','members']);
   createTable('userGrants',grants,['identity_id','subject_type','subject_id'],(g,td)=>{
@@ -257,10 +249,11 @@ async function refreshIdentities(){
  }catch(e){notify('Identity administration: '+e.message);}
 }
 async function refreshKeys(userId){
+ selectedKeyOwner=userId;
  try{
   const keys=await api('/api/keys?user_id='+encodeURIComponent(userId));
   createTable('keysList',keys,['id','user_id','name','scopes','expires','revoked'],(k,td)=>{
-   if(!k.revoked)td.append(button('Revoke',()=>action('/api/keys/revoke',{id:k.id})));
+   if(!k.revoked)td.append(button('Revoke',async()=>{if(await UI.confirm('Revoke API key?','Applications using this key will lose access.'))await action('/api/keys/revoke',{id:k.id});}));
   });
  }catch(e){notify(e.message);}
 }
@@ -281,10 +274,10 @@ $('apiKeyForm').addEventListener('submit',async e=>{
  e.preventDefault();
  const data=Object.fromEntries(new FormData(e.target));
  data.user_id=Number(data.user_id);data.expires_days=Number(data.expires_days);
- data.scopes=[...e.target.querySelector('[name=scopes]').selectedOptions].map(o=>o.value);
+ data.scopes=[...e.target.querySelectorAll('[name=scope]:checked')].map(o=>o.value);delete data.scope;if(!data.scopes.length)return notify('Choose at least one permission.',true);
  try{
   const created=await api('/api/keys/create',data);
-  notify('ONE-TIME API KEY: '+created.token);
+  await UI.secret(created.token,'API key created');notify('API key created.');
   await refreshKeys(data.user_id);
  }catch(e){notify(e.message);}
 });

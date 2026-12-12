@@ -11,6 +11,8 @@
 !web-features.js
 !app.html
 !login.html
+!ui.css
+!ui-common.js
 !ui.html
 
 # Local secrets and runtime data are never build inputs.
