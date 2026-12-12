@@ -396,7 +396,9 @@ const server=http.createServer(async(req,res)=>{
   if(pathname==='/api/auth/login'){
    if(req.method!=='POST')return send(res,405,{error:'POST required'});
    const data=await readWithLimit(req,4096);
-   return send(res,200,webAuth.login(req,res,data));
+   const outcome=webAuth.login(req,res,data);
+   audit('user:'+outcome.user.id,'web.login',outcome.user.username);
+   return send(res,200,outcome);
   }
   const actor=webAuth.authenticate(req);
   if(pathname==='/mcp'){
@@ -419,12 +421,13 @@ const server=http.createServer(async(req,res)=>{
   if(!actor)return send(res,401,{error:'Login required'});
   if(req.method==='POST'&&pathname!=='/api/auth/login'&&!webAuth.csrf(actor,req))return send(res,403,{error:'Invalid CSRF token'});
   const data=req.method==='POST'?await readWithLimit(req,pathname==='/api/sftp/upload'?12*1024*1024:65536):{};
-  if(pathname==='/api/auth/logout'){webFeatures.revokeUserSessions(actor.id);return send(res,200,webAuth.logout(res,actor));}
+  if(pathname==='/api/auth/logout'){webFeatures.revokeUserSessions(actor.id);audit('user:'+actor.id,'web.logout',actor.id);return send(res,200,webAuth.logout(res,actor));}
   if(pathname==='/api/auth/me')return send(res,200,webAuth.read(actor,pathname));
   if(pathname==='/api/auth/session'&&req.method==='GET')return send(res,200,webAuth.rotateCsrf(actor));
-  if(pathname==='/api/auth/password')return send(res,200,webAuth.api(actor,pathname,data));
+  if(pathname==='/api/auth/password'){const result=webAuth.api(actor,pathname,data);audit('user:'+actor.id,'web.password.change',actor.id);return send(res,200,result);}
   if(pathname.startsWith('/api/users')||pathname.startsWith('/api/groups')||pathname.startsWith('/api/keys')){
    const result=req.method==='GET'?webAuth.read(actor,pathname+url.search):webAuth.api(actor,pathname,data);
+   if(req.method==='POST')audit('user:'+actor.id,'web.identity.'+pathname.slice(5),data.id??data.user_id??data.username??'');
    // Disabling an account or changing its privileges disconnects live SSH sessions.
    if(req.method==='POST'&&['/api/users/update','/api/users/reset'].includes(pathname))webFeatures.revokeUserSessions(data.id);
    if(req.method==='POST'&&['/api/users/grant','/api/groups/member'].includes(pathname))webFeatures.revokeUserSessions(null);
