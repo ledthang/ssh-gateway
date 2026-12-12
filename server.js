@@ -43,6 +43,14 @@ function revoke(a=null,i=null){
 setInterval(()=>{
  for(const [,p] of running)if(!allowed(p.a,p.i)||!leased(p.a,p.i))p.child.kill('SIGKILL');
 },1000).unref();
+// Resume queued jobs when a worker slot becomes available; expire unapproved requests.
+setInterval(()=>{
+ exec("UPDATE jobs SET status='expired' WHERE status='pending' AND expires<=?",Date.now());
+ for(const job of many("SELECT id FROM jobs WHERE status='queued' ORDER BY created LIMIT 4")){
+  if(running.size>=4)break;
+  void execute(job.id);
+ }
+},500).unref();
 function classify(command,user){
  if(user==='root')return 'review';
  if(['uptime','free -h','df -h','hostname','id','date'].includes(command))return 'allow';
@@ -91,6 +99,8 @@ function request(a,i,cmd){
  i=num(i);cmd=str(cmd,4096);
  const t=allowed(a,i);if(!t||!leased(a,i))err('Permission or active lease required',403);
  const cached=one('SELECT expires FROM command_grants WHERE agent_id=? AND identity_id=? AND command_hash=? AND expires>?',a,i,hash(cmd),Date.now());
+ const outstanding=one("SELECT COUNT(*) AS n FROM jobs WHERE agent_id=? AND status IN ('pending','queued','running')",a).n;
+ if(outstanding>=50)err('Too many outstanding requests for this agent',429);
  const id=uuid(),status=(cached||classify(cmd,t.username)==='allow')?'queued':'pending';
  exec('INSERT INTO jobs(id,agent_id,identity_id,command,status,created,expires) VALUES(?,?,?,?,?,?,?)',id,a,i,cmd,status,Date.now(),Date.now()+900000);
  audit('agent:'+a,'command.request',id);
@@ -98,6 +108,7 @@ function request(a,i,cmd){
  return {job_id:id,status:status==='pending'?'pending_approval':status};
 }
 async function execute(id){
+ if(running.size>=4)return;
  const j=one('SELECT * FROM jobs WHERE id=?',id);if(!j||j.status!=='queued')return;
  const t=allowed(j.agent_id,j.identity_id);
  if(!t||!leased(j.agent_id,j.identity_id)){exec("UPDATE jobs SET status='denied' WHERE id=?",id);return;}
