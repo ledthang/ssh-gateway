@@ -15,14 +15,14 @@ function knownHostsFor(dir,keyPath,fallback){
  if(rel.length!==2||!keyIdOK(rel[0])||rel[1]!=='id_ed25519')fail('Invalid managed key location',500);
  return path.join(root,rel[0],'known_hosts');
 }
-function install({db,DIR,one,many,exec,audit,webAuth,revokeIdentity}){
+function install({db,DIR,one,many,exec,audit,webAuth,revokeIdentity,runCommand=runFile}){
  const root=rootFor(DIR);
  fs.mkdirSync(root,{recursive:true,mode:0o700});
  if(fs.lstatSync(root).isSymbolicLink())throw Error('Managed key directory cannot be a symlink');
  fs.chmodSync(root,0o700);
  vault.initialize(DIR);
  db.exec("CREATE TABLE IF NOT EXISTS managed_ssh(identity_id INTEGER PRIMARY KEY REFERENCES identities(id),active_key TEXT NOT NULL,pending_key TEXT,status TEXT NOT NULL DEFAULT 'draft',verified INTEGER NOT NULL DEFAULT 0)");
- const locks=new Set();
+ const locks=new Map();
  function folder(id){if(!keyIdOK(id))fail('Invalid key reference',500);return path.join(root,id);}
  const privatePath=id=>path.join(folder(id),'id_ed25519');
  const knownPath=id=>path.join(folder(id),'known_hosts');
@@ -39,11 +39,18 @@ function install({db,DIR,one,many,exec,audit,webAuth,revokeIdentity}){
   if(!t)fail('Managed account not found',404);return t;
  }
  function assertUnchanged(t,verified=t.verified){
+  if(locks.get(t.id)?.invalidated)fail('SSH setup cancelled by an account or host disable; refresh and retry',409);
   const current=state(t.id);
   for(const field of ['host_id','username','enabled','host_enabled','address','port','active_key','pending_key','status'])if(current[field]!==t[field])fail('SSH account or host changed during setup; refresh and retry',409);
   if(current.verified!==verified)fail('SSH verification changed during setup; refresh and retry',409);
  }
- function assertIdle(id){if(locks.has(id))fail('An SSH setup operation is in progress; retry shortly',409);}
+ function beforeToggle(id,enabled){
+  const operation=locks.get(id);if(!operation)return;
+  if(enabled)fail('An SSH setup operation is in progress; retry shortly',409);
+  // Emergency disable must not wait on a remote handshake. Even a no-op disable
+  // invalidates the in-flight setup intent, preventing delayed reactivation.
+  operation.invalidated=true;
+ }
  function lookup(t){return t.port===22?t.address:'['+t.address+']:'+t.port;}
  function keyDetails(t){
   const id=t.pending_key||t.active_key,pub=publicKey(id);
@@ -64,7 +71,7 @@ function install({db,DIR,one,many,exec,audit,webAuth,revokeIdentity}){
  async function scan(t){
   if(!/^[A-Za-z0-9][A-Za-z0-9.-]*$/.test(t.address)||!Number.isInteger(t.port)||t.port<1||t.port>65535)fail('Invalid host');
   let out;
-  try{out=(await runFile('/usr/bin/ssh-keyscan',['-T','5','-p',String(t.port),'-t','ed25519,ecdsa,rsa',t.address],{timeout:12000,maxBuffer:65536})).stdout;}
+  try{out=(await runCommand('/usr/bin/ssh-keyscan',['-T','5','-p',String(t.port),'-t','ed25519,ecdsa,rsa',t.address],{timeout:12000,maxBuffer:65536})).stdout;}
   catch{fail('Cannot read host keys. Check host address, SSH port and network access.',422);}
   const rows=[];
   for(const line of out.split(/\r?\n/)){
@@ -84,7 +91,7 @@ function install({db,DIR,one,many,exec,audit,webAuth,revokeIdentity}){
   let runtime;
   try{
    runtime=vault.materialize(DIR,privatePath(id));
-   await runFile('/usr/bin/ssh',['-F','/dev/null','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','GlobalKnownHostsFile=/dev/null','-o','UserKnownHostsFile='+knownPath(id),'-o','IdentitiesOnly=yes','-o','PasswordAuthentication=no','-o','KbdInteractiveAuthentication=no','-o','IdentityAgent=none','-o','ConnectTimeout=8','-i',runtime.file,'-p',String(t.port),'--',t.username+'@'+t.address,'true'],{timeout:15000,maxBuffer:65536,env:{PATH:'/usr/bin:/bin',HOME:path.resolve(DIR)}});
+   await runCommand('/usr/bin/ssh',['-F','/dev/null','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','GlobalKnownHostsFile=/dev/null','-o','UserKnownHostsFile='+knownPath(id),'-o','IdentitiesOnly=yes','-o','PasswordAuthentication=no','-o','KbdInteractiveAuthentication=no','-o','IdentityAgent=none','-o','ConnectTimeout=8','-i',runtime.file,'-p',String(t.port),'--',t.username+'@'+t.address,'true'],{timeout:15000,maxBuffer:65536,env:{PATH:'/usr/bin:/bin',HOME:path.resolve(DIR)}});
   }catch(e){
    const msg=String(e.stderr||'');
    if(/HOST IDENTIFICATION HAS CHANGED|Host key verification failed|No .* host key is known/i.test(msg))fail('Host key verification failed; do not bypass the pin.',422);
@@ -108,7 +115,7 @@ function install({db,DIR,one,many,exec,audit,webAuth,revokeIdentity}){
   }
   const id=data.id;if(!Number.isSafeInteger(id)||id<1)fail('Invalid account');
   if(locks.has(id)||locks.size>=4)fail('An SSH setup operation is in progress; retry shortly',409);
-  locks.add(id);
+  locks.set(id,{invalidated:false});
   try{
    let t=state(id),key=t.pending_key||t.active_key;
    if(action==='details')return keyDetails(t);
@@ -143,7 +150,7 @@ function install({db,DIR,one,many,exec,audit,webAuth,revokeIdentity}){
    if(t.status==='revoked')fail('Account has been revoked',409);
    if(t.status==='active'&&!t.pending_key)fail('Account already active; start rotation to change its key',409);
    if(action==='scan'){
-    const rows=await scan(t);ensureActor(actor);return {keys:rows.map(({type,fingerprint})=>({type,fingerprint}))};
+    const rows=await scan(t);ensureActor(actor);assertUnchanged(t);return {keys:rows.map(({type,fingerprint})=>({type,fingerprint}))};
    }
    if(action==='pin'){
     if(fs.existsSync(knownPath(key)))fail('Host key is already pinned. Rotation cannot change host trust.',409);
@@ -173,6 +180,6 @@ function install({db,DIR,one,many,exec,audit,webAuth,revokeIdentity}){
    fail('Unknown managed SSH action',404);
   }finally{locks.delete(id);}
  }
- return {handle,assertEnable,assertIdle,metadata,ensureLegacyPath};
+ return {handle,assertEnable,beforeToggle,metadata,ensureLegacyPath};
 }
 module.exports={install,knownHostsFor};

@@ -59,8 +59,8 @@ function adminAPI(method,route,d,actor='admin',source=null){
   const table={host:'hosts',identity:'identities',agent:'agents'}[d.type];if(!table)err('Invalid type');
   const id=num(d.id),on=d.enabled===true?1:0;
   if(d.type==='agent')err('Manage the owning API key instead',404);
-   if(d.type==='identity'){managed.assertIdle(id);if(on)managed.assertEnable(id);}
-   if(d.type==='host')for(const item of many('SELECT id FROM identities WHERE host_id=?',id))managed.assertIdle(item.id);
+   if(d.type==='identity'){managed.beforeToggle(id,!!on);if(on)managed.assertEnable(id);}
+   if(d.type==='host')for(const item of many('SELECT id FROM identities WHERE host_id=?',id))managed.beforeToggle(item.id,!!on);
   if(!one('SELECT id FROM '+table+' WHERE id=?',id))err('Not found',404);
   exec('UPDATE '+table+' SET enabled=? WHERE id=?',on,id);
   if(!on&&d.type==='host')for(const i of many('SELECT id FROM identities WHERE host_id=?',id)){clearStanding(null,i.id);revoke(null,i.id);revokeConsole(i.id);}

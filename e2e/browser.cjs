@@ -151,7 +151,7 @@ const {chromium}=require('playwright');
   const chooserPromise=page.waitForEvent('filechooser');await page.locator('#upload').click();const chooser=await chooserPromise;
   await page.locator('#toggleFiles').click();await page.locator('#toggleFiles').click();await page.locator('#files table').waitFor();
   await chooser.setFiles({name:'stale-picker-fixture.txt',mimeType:'text/plain',buffer:Buffer.from('fixture')});
-  await page.locator('#toast').getByText(/Connection or directory changed/).waitFor();
+  await page.waitForFunction(()=>document.getElementById('toast').textContent.includes('Connection or directory changed'));
   assert.equal(await page.locator('#files').getByRole('button',{name:'stale-picker-fixture.txt',exact:true}).count(),0);
   await page.locator('#mkdir').click();await page.getByRole('dialog').getByRole('textbox',{name:'Name'}).fill('browser-fixture-dir');await page.getByRole('button',{name:'Save',exact:true}).click();
   await page.locator('#files').getByRole('button',{name:/browser-fixture-dir/}).waitFor();

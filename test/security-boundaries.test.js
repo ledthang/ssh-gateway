@@ -80,3 +80,39 @@ test('browser SFTP fails closed for missing, connecting, foreign, mismatched, cl
  scope=false;await assert.rejects(list(),{status:403});scope=true;active=false;await assert.rejects(list(),{status:403});
  sessions.delete('fixture');active=true;await assert.rejects(list(),{status:403});assert.equal(opens,1);assert.equal(independent,0);
 });
+
+test('host disable cancels in-flight managed SSH pinning and activation even if already disabled',async()=>{
+ const crypto=require('node:crypto'),{hashPassword}=require('../src/auth/identity');
+ const module=require('../src/ssh/managed'),original=module.install;
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'gateway-managed-race-'));let app,service,reply,block=false,publicKey;
+ module.install=options=>{
+  service=original({...options,runCommand:async(binary)=>{
+   if(block)await new Promise(resolve=>{reply=resolve;});
+   return {stdout:binary.endsWith('ssh-keyscan')?'example.com '+publicKey+'\n':''};
+  }});return service;
+ };
+ try{
+  app=createApplication(loadConfig({DATA_DIR:dir}));module.install=original;
+  const {db,server,adminAPI}=app,auth=server.auth;
+  const password='Synthetic_fixture_password_1234';db.prepare("UPDATE web_users SET password=?,must_change=0 WHERE username='admin'").run(hashPassword(password));
+  let cookie;auth.login({headers:{}},{setHeader(_k,value){cookie=value.split(';')[0];}},{username:'admin',password});
+  const actor=auth.authenticate({headers:{cookie}});
+  const host=adminAPI('POST','/api/hosts',{name:'example-host',address:'example.com'}).id;
+  const generated=await service.handle('/api/managed-ssh/generate',{host_id:host,username:'operator'},actor);
+  publicKey=generated.public_key.split(' ').slice(0,2).join(' ');
+  const fingerprint='SHA256:'+crypto.createHash('sha256').update(Buffer.from(publicKey.split(' ')[1],'base64')).digest('base64').replace(/=+$/,'');
+  block=true;
+  const pin=service.handle('/api/managed-ssh/pin',{id:generated.id,fingerprint},actor);
+  assert.throws(()=>adminAPI('POST','/api/toggle',{type:'host',id:host,enabled:true}),/in progress/);
+  assert.deepEqual(adminAPI('POST','/api/toggle',{type:'host',id:host,enabled:false}),{ok:true});
+  reply();await assert.rejects(pin,{status:409});
+  block=false;await service.handle('/api/managed-ssh/pin',{id:generated.id,fingerprint},actor);
+  await service.handle('/api/managed-ssh/test',{id:generated.id},actor);
+  block=true;const activate=service.handle('/api/managed-ssh/activate',{id:generated.id,enable_host:true},actor);
+  assert.deepEqual(adminAPI('POST','/api/toggle',{type:'host',id:host,enabled:false}),{ok:true});
+  reply();await assert.rejects(activate,{status:409});
+  assert.equal(db.prepare('SELECT enabled FROM hosts WHERE id=?').get(host).enabled,0);
+  assert.equal(db.prepare('SELECT enabled FROM identities WHERE id=?').get(generated.id).enabled,0);
+  assert.equal(db.prepare('SELECT status FROM managed_ssh WHERE identity_id=?').get(generated.id).status,'draft');
+ }finally{module.install=original;if(app)await app.close();fs.rmSync(dir,{recursive:true,force:true});}
+});

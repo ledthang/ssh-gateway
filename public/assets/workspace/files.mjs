@@ -54,13 +54,13 @@ async function browse(){
  }catch(error){if(sequence!==state.browseSequence||selected!==connectedTab()?.sessionId||requested!==$('remoteDir').value)return;$('files').replaceChildren(node('p','Could not load directory: '+error.message));notice('SFTP: '+error.message,true);}
 }
 async function download(name){
- try{
-  const context=captureContext();if(!context||!validName(name))return;const data=await sftp('download',{path:remoteJoin(context.dir,name)});if(!currentContext(context))return;
+ const context=captureContext();if(!context||!validName(name))return;
+ try{const data=await sftp('download',{path:remoteJoin(context.dir,name)});if(!currentContext(context))return;
   const binary=atob(data.data),bytes=new Uint8Array(binary.length);
   for(let i=0;i<binary.length;i++)bytes[i]=binary.charCodeAt(i);
   const url=URL.createObjectURL(new Blob([bytes],{type:'application/octet-stream'}));
   const a=node('a');a.href=url;a.download=data.filename;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
- }catch(e){notice(e.message,true);}
+ }catch(e){if(currentContext(context))notice(e.message,true);}
 }
 $('remoteDir').addEventListener('input',()=>{state.browseSequence++;setFileSelection(null);$('files').replaceChildren(node('p','Press Enter or Go to load this directory.'));});
 $('remoteDir').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();void browse();}});
@@ -82,7 +82,7 @@ $('uploadFile').addEventListener('change',async()=>{
   if(!currentContext(context))return notice('Connection or directory changed; retry the upload.',true);
   await sftp('upload',{path:remoteJoin(context.dir,file.name),data:btoa(binary)});
   if(currentContext(context)){notice('Uploaded '+file.name);await browse();}
- }catch(e){notice(e.message,true);}
+ }catch(e){if(currentContext(context))notice(e.message,true);}
 });
 
 export {setFileSelection,browse};
