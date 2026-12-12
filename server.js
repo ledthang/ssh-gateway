@@ -402,7 +402,7 @@ const server=http.createServer(async(req,res)=>{
   if(pathname==='/mcp'){
    // Preserve existing per-agent MCP API tokens; never accept Web administrator sessions.
    const token=(req.headers.authorization||'').replace(/^Bearer /,'');
-   const legacy=one('SELECT id,name FROM agents WHERE hash=? AND enabled=1',hash(token));
+   const legacy=one("SELECT a.id,a.name FROM agents a LEFT JOIN web_keys k ON k.agent_id=a.id LEFT JOIN web_users u ON u.id=k.user_id WHERE a.hash=? AND a.enabled=1 AND (k.id IS NULL OR (k.revoked=0 AND k.expires>? AND u.enabled=1))",hash(token),Date.now());
    if(!legacy)return send(res,401,{error:'MCP agent key required'});
    if(req.method!=='POST')return send(res,405,{error:'POST required'});
    const data=await readWithLimit(req,65536);
