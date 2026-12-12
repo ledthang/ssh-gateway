@@ -419,14 +419,14 @@ const server=http.createServer(async(req,res)=>{
   if(!actor)return send(res,401,{error:'Login required'});
   if(req.method==='POST'&&pathname!=='/api/auth/login'&&!webAuth.csrf(actor,req))return send(res,403,{error:'Invalid CSRF token'});
   const data=req.method==='POST'?await readWithLimit(req,pathname==='/api/sftp/upload'?12*1024*1024:65536):{};
-  if(pathname==='/api/auth/logout')return send(res,200,webAuth.logout(res,actor));
+  if(pathname==='/api/auth/logout'){webFeatures.revokeUserSessions(actor.id);return send(res,200,webAuth.logout(res,actor));}
   if(pathname==='/api/auth/me')return send(res,200,webAuth.read(actor,pathname));
   if(pathname==='/api/auth/session'&&req.method==='GET')return send(res,200,webAuth.rotateCsrf(actor));
   if(pathname==='/api/auth/password')return send(res,200,webAuth.api(actor,pathname,data));
   if(pathname.startsWith('/api/users')||pathname.startsWith('/api/groups')||pathname.startsWith('/api/keys')){
    const result=req.method==='GET'?webAuth.read(actor,pathname+url.search):webAuth.api(actor,pathname,data);
    // Disabling an account or changing its privileges disconnects live SSH sessions.
-   if(req.method==='POST'&&pathname==='/api/users/update')webFeatures.revokeUserSessions(data.id);
+   if(req.method==='POST'&&['/api/users/update','/api/users/reset'].includes(pathname))webFeatures.revokeUserSessions(data.id);
    if(req.method==='POST'&&['/api/users/grant','/api/groups/member'].includes(pathname))webFeatures.revokeUserSessions(null);
    return send(res,200,result);
   }
@@ -437,6 +437,9 @@ const server=http.createServer(async(req,res)=>{
     pathname.startsWith('/api/agents')||pathname.startsWith('/api/leases')||pathname.startsWith('/api/grants')||pathname.startsWith('/api/approvals')||pathname==='/api/jobs/cancel'?'agents:manage':
     'hosts:manage';
   if(!webAuth.scope(actor,scope))return send(res,403,{error:'Permission denied'});
+  // Legacy non-interactive console jobs are not yet owner-scoped.
+  // Until they are, limit their management to administrators.
+  if(pathname.startsWith('/api/console/')&&actor.role!=='admin')return send(res,403,{error:'Admin-only console API'});
   if(req.method==='POST'&&pathname.startsWith('/api/console/')&&data.identity_id!==undefined&&!webAuth.canIdentity(actor,data.identity_id))
    return send(res,403,{error:'SSH identity not granted'});
   if(req.method==='GET'&&pathname.startsWith('/api/console/jobs/')&&actor.role!=='admin')
