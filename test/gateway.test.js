@@ -110,3 +110,35 @@ test('AI auto-approval is scoped to exact bounded read-only commands',async()=>{
   await new Promise(resolve=>ai.close(resolve));
  }
 });
+
+test('lease revocation isolates agent × identity and kills only matching grants',()=>{
+ const h=adminAPI('POST','/api/hosts',{name:'scope-example',address:'192.0.2.50'}).id;
+ const ia=adminAPI('POST','/api/identities',{host_id:h,username:'operator',key_path:'/nonexistent/key'}).id;
+ const ib=adminAPI('POST','/api/identities',{host_id:h,username:'deploy',key_path:'/nonexistent/key'}).id;
+ const a=adminAPI('POST','/api/agents',{name:'scope-agent-one'}).id;
+ const b=adminAPI('POST','/api/agents',{name:'scope-agent-two'}).id;
+ adminAPI('POST','/api/toggle',{type:'host',id:h,enabled:true});
+ for(const identity of [ia,ib])adminAPI('POST','/api/toggle',{type:'identity',id:identity,enabled:true});
+ for(const [agent,identity] of [[a,ia],[a,ib],[b,ia]]){
+  adminAPI('POST','/api/grants',{agent_id:agent,identity_id:identity,enabled:true});
+ }
+ const leases=[[a,ia],[a,ib],[b,ia]].map(([agent,identity])=>adminAPI('POST','/api/leases',{agent_id:agent,identity_id:identity,minutes:5}));
+ const cmd=request(a,ia,'systemctl restart sshd');
+ adminAPI('POST','/api/approvals',{job_id:cmd.job_id,approve:true,minutes:4});
+ assert.equal(request(a,ia,'systemctl restart sshd').status,'queued');
+ // Revoking a single lease MUST NOT remove other agent/user combinations.
+ adminAPI('POST','/api/leases/revoke',{id:leases[0].id});
+ assert.equal(leased(a,ia),false);
+ assert.equal(leased(a,ib),true);
+ assert.equal(leased(b,ia),true);
+ assert.equal(!!allowed(a,ib),true);
+ assert.equal(!!allowed(b,ia),true);
+ const newLease=adminAPI('POST','/api/leases',{agent_id:a,identity_id:ia,minutes:5});
+ assert.ok(newLease.id);
+ assert.equal(request(a,ia,'systemctl restart sshd').status,'pending_approval','old command approval must not survive a new lease');
+ // Revoking the grant for A → ia leaves both A → ib and B → ia untouched.
+ adminAPI('POST','/api/grants',{agent_id:a,identity_id:ia,enabled:false});
+ assert.equal(leased(a,ia),false);
+ assert.equal(leased(a,ib),true);
+ assert.equal(leased(b,ia),true);
+});
