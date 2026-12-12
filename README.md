@@ -117,7 +117,6 @@ When registering an identity, specify the absolute path to an OpenSSH private ke
 Keep credentials in a directory **outside the Git checkout**, with file permissions limited to the gateway container user. The directory should contain the pinned `known_hosts` file plus per-identity private SSH keys.
 
 ```sh
-export ADMIN_TOKEN="$(openssl rand -hex 32)"
 export SSH_SECRETS_DIR="/absolute/private/path/to/ssh-secrets"
 docker compose -f compose.example.yml up -d --build
 ```
