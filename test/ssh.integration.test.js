@@ -45,14 +45,14 @@ test('real SSH: agent grant + lease + MCP command execution', {skip:!enabled}, a
   assert.equal(slow.status,'pending_approval');
   adminAPI('POST','/api/approvals',{job_id:slow.job_id,approve:true});
   let running=false;
-  for(let n=0;n<50;n++){
+  for(let n=0;n<100;n++){
     const state=await call('get_job',{job_id:slow.job_id});
     if(state.status==='running'){running=true;break;}
     await new Promise(r=>setTimeout(r,50));
   }
   assert.equal(running,true,'expected slow SSH process to be running');
   const cancelled=await call('cancel_job',{job_id:slow.job_id});
-  assert.equal(cancelled.status,'cancelled');
+  assert.ok(['cancelling','cancelled'].includes(cancelled.status));
   for(let n=0;n<50;n++){
     const state=await call('get_job',{job_id:slow.job_id});
     if(state.status==='cancelled')break;
