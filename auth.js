@@ -28,6 +28,8 @@ function install(db,log=console.log){
   "CREATE TABLE IF NOT EXISTS web_keys(id INTEGER PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES web_users(id) ON DELETE CASCADE,name TEXT NOT NULL,hash TEXT NOT NULL UNIQUE,scopes TEXT NOT NULL,expires INTEGER NOT NULL,revoked INTEGER DEFAULT 0,last_used INTEGER)",
   "CREATE TABLE IF NOT EXISTS web_attempts(username TEXT PRIMARY KEY,count INTEGER NOT NULL,since INTEGER NOT NULL)"
  ].join(';')+';');
+ if(!db.prepare('PRAGMA table_info(web_keys)').all().some(c=>c.name==='agent_id'))
+  db.exec('ALTER TABLE web_keys ADD COLUMN agent_id INTEGER');
  if(!get('SELECT id FROM web_users LIMIT 1')){
   const p=random().slice(0,32);
   run("INSERT INTO web_users(username,password,kind,role,enabled,must_change) VALUES('admin',?,'human','admin',1,1)",hashPassword(p));
@@ -115,7 +117,15 @@ function install(db,log=console.log){
    if(u.role==='admin'&&(!enabled||role!=='admin')&&get("SELECT COUNT(*) n FROM web_users WHERE role='admin' AND enabled=1").n<=1)fail('Last administrator',403);
    run('UPDATE web_users SET role=?,enabled=? WHERE id=?',role,enabled,id);
    run('DELETE FROM web_sessions WHERE user_id=?',id);
-   if(!enabled)run('UPDATE web_keys SET revoked=1 WHERE user_id=?',id);
+   if(!enabled){
+    run('UPDATE web_keys SET revoked=1 WHERE user_id=?',id);
+    for(const entry of all('SELECT agent_id FROM web_keys WHERE user_id=? AND agent_id IS NOT NULL',id)){
+     run('UPDATE agents SET enabled=0 WHERE id=?',entry.agent_id);
+     run('UPDATE leases SET revoked=1 WHERE agent_id=?',entry.agent_id);
+     run('DELETE FROM command_grants WHERE agent_id=?',entry.agent_id);
+     run("UPDATE jobs SET status='denied' WHERE agent_id=? AND status IN ('pending','queued')",entry.agent_id);
+    }
+   }
    return user(id);
   }
   if(route==='/api/users/reset'){
@@ -155,12 +165,27 @@ function install(db,log=console.log){
    const days=b.expires_days??90;if(!Number.isInteger(days)||days<1||days>365)fail('Invalid expiration');
    const name=str(b.name,'key name'),token='sgk_'+random(),expires=N()+days*86400000;
    const result=run('INSERT INTO web_keys(user_id,name,hash,scopes,expires) VALUES(?,?,?,?,?)',uid,name,digest(token),JSON.stringify(scopes),expires);
-   return {id:Number(result.lastInsertRowid),token,expires};
+   const keyId=Number(result.lastInsertRowid);
+   let agentId=null;
+   if(scopes.includes('mcp:call')){
+    const agent=run('INSERT INTO agents(name,hash,enabled) VALUES(?,?,1)','user-'+uid+'-key-'+keyId,digest(token));
+    agentId=Number(agent.lastInsertRowid);
+    run('UPDATE web_keys SET agent_id=? WHERE id=?',agentId,keyId);
+   }
+   return {id:keyId,token,expires,agent_id:agentId};
   }
   if(route==='/api/keys/revoke'){
    const id=requireId(b.id),k=get('SELECT user_id FROM web_keys WHERE id=?',id);if(!k)fail('Not found',404);
    if(k.user_id!==a.id)mustAdmin(a);
-   run('UPDATE web_keys SET revoked=1 WHERE id=?',id);return{ok:true};
+   run('UPDATE web_keys SET revoked=1 WHERE id=?',id);
+   const key=get('SELECT agent_id FROM web_keys WHERE id=?',id);
+   if(key?.agent_id!==null&&key?.agent_id!==undefined){
+    run('UPDATE agents SET enabled=0 WHERE id=?',key.agent_id);
+    run('UPDATE leases SET revoked=1 WHERE agent_id=?',key.agent_id);
+    run('DELETE FROM command_grants WHERE agent_id=?',key.agent_id);
+    run("UPDATE jobs SET status='denied' WHERE agent_id=? AND status IN ('pending','queued')",key.agent_id);
+   }
+   return{ok:true};
   }
   fail('Unknown identity API endpoint',404);
  };
@@ -173,7 +198,7 @@ function install(db,log=console.log){
   if(route==='/api/keys'||route.startsWith('/api/keys?')){
    const id=Number(new URL('http://localhost'+route).searchParams.get('user_id'))||a.id;
    if(id!==a.id)mustAdmin(a);
-   return all('SELECT id,user_id,name,scopes,expires,revoked,last_used FROM web_keys WHERE user_id=?',id).map(k=>({...k,scopes:JSON.parse(k.scopes)}));
+   return all('SELECT id,user_id,name,scopes,expires,revoked,last_used,agent_id FROM web_keys WHERE user_id=?',id).map(k=>({...k,scopes:JSON.parse(k.scopes)}));
   }
   fail('Unknown identity API endpoint',404);
  };
