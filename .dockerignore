@@ -6,6 +6,7 @@
 !server.js
 !bin/
 !bin/reset-admin.js
+!bin/audit-retention.js
 !app.html
 !login.html
 !ui.html

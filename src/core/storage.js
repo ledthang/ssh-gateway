@@ -45,7 +45,7 @@ try{
   db.exec('ALTER TABLE jobs ADD COLUMN result_revoked INTEGER NOT NULL DEFAULT 0');
  db.exec('COMMIT');
 }catch(e){db.exec('ROLLBACK');throw e;}
-db.exec('CREATE INDEX IF NOT EXISTS jobs_lease_id ON jobs(lease_id);');
+db.exec('CREATE INDEX IF NOT EXISTS jobs_lease_id ON jobs(lease_id); CREATE INDEX IF NOT EXISTS jobs_status_agent ON jobs(status,agent_id); CREATE INDEX IF NOT EXISTS audit_action_ts ON audit(action,ts); CREATE INDEX IF NOT EXISTS audit_ts ON audit(ts);');
 db.exec('CREATE TABLE IF NOT EXISTS command_reviews(job_id TEXT PRIMARY KEY REFERENCES jobs(id),policy_revision TEXT NOT NULL,settings_revision INTEGER NOT NULL,binding TEXT NOT NULL,classification TEXT NOT NULL,risk_score INTEGER,reason TEXT NOT NULL,auto_approved INTEGER NOT NULL DEFAULT 0)');
 db.exec('CREATE TABLE IF NOT EXISTS discord_decisions(job_id TEXT PRIMARY KEY REFERENCES jobs(id),revision INTEGER NOT NULL,user_id INTEGER NOT NULL,discord_id TEXT NOT NULL,channel_id TEXT NOT NULL,binding TEXT NOT NULL)');
 db.exec("CREATE TABLE IF NOT EXISTS console_jobs(id TEXT PRIMARY KEY,identity_id INTEGER,command TEXT,status TEXT,created INTEGER,stdout TEXT,stderr TEXT,exit_code INTEGER,completed INTEGER)");

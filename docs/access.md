@@ -55,3 +55,5 @@ Use a human administrator session to create/promote/reset administrator accounts
 The inventory endpoint `/api/state` gives administrator API keys with `web:read` the host/account inventory, but additionally requires `agents:manage` for jobs, leases, key-linked execution policy and audit data, and `hosts:manage` for managed SSH metadata. Browser administrator sessions retain the full administrative view.
 
 Human WebUI approval of a command issued by the approver's own linked API key is rejected for both temporary and standing access. Use a separate service account or a distinct administrator for human decisions. Denial remains available to administrators.
+
+Command admission is limited to 50 outstanding jobs and 60 requests/minute per agent, plus 500 outstanding jobs and 300 requests/minute across the gateway. These are engineering guardrails, not throughput guarantees.

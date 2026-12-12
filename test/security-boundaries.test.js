@@ -166,3 +166,22 @@ test('temporary WebUI approval rejects the owner of the requesting API key',asyn
   assert.equal(response.status,403);assert.equal(db.prepare('SELECT status FROM jobs WHERE id=?').get(job.job_id).status,'pending');
  }finally{if(app)await app.close();fs.rmSync(dir,{recursive:true,force:true});}
 });
+
+test('global outstanding job cap prevents aggregate pressure across keys',async()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'gateway-aggregate-cap-'));let app;
+ try{
+  app=createApplication(loadConfig({DATA_DIR:dir}));const {db,server,adminAPI}=app;
+  db.prepare("UPDATE web_users SET must_change=0 WHERE username='admin'").run();
+  const admin={id:1,role:'admin',kind:'human',enabled:1,must_change:0,source:'session'};
+  const owner=server.auth.api(admin,'/api/users',{username:'fixture-service',kind:'service',role:'operator'}).user;
+  const key=server.auth.api(admin,'/api/keys/create',{name:'fixture-key',user_id:owner.id,scopes:['mcp:call']});
+  const host=adminAPI('POST','/api/hosts',{name:'fixture-host',address:'example.com'}).id;
+  const identity=adminAPI('POST','/api/identities',{host_id:host,username:'operator',key_path:'/fixture/key'}).id;
+  adminAPI('POST','/api/toggle',{type:'host',id:host,enabled:true});adminAPI('POST','/api/toggle',{type:'identity',id:identity,enabled:true});
+  server.auth.api(admin,'/api/users/grant',{identity_id:identity,subject_type:'user',subject_id:owner.id,enabled:true});
+  adminAPI('POST','/api/leases',{agent_id:key.agent_id,identity_id:identity,minutes:5});
+  const insert=db.prepare("INSERT INTO jobs(id,agent_id,identity_id,command,status,created,expires) VALUES(?,?,?,'fixture','pending',?,?)");
+  for(let n=0;n<500;n++)insert.run('fixture-'+n,1000+n,identity,Date.now(),Date.now()+60000);
+  assert.throws(()=>app.request(key.agent_id,identity,'uptime'),{status:429,message:'Gateway outstanding command limit reached'});
+ }finally{if(app)await app.close();fs.rmSync(dir,{recursive:true,force:true});}
+});

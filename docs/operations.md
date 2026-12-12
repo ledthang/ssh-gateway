@@ -57,3 +57,14 @@ For production, apply reverse proxy request/rate limits and resource quotas as w
 Edit host names and groups without touching credentials. An address/port can change only before any account exists and while disabled. For a different destination, enroll a new host; never retarget existing approvals or host-key pins. Rename a group to move its member hosts together. Mounted key replacement requires a disabled account and removes grants, leases, cached approvals and prior result access; verify the mounted key/pin before enabling and reassign permissions explicitly. Managed keys use rotation/revocation instead.
 
 Archive is irreversible, not physical deletion: disable each account and revoke managed keys first, remove remote authorized_keys entries, then archive the account or disabled host. Archived rows reserve IDs and names/usernames to retain job history. Use a new host record for a replacement destination. The archived records are hidden from normal inventory. Mounted private key files are operator-owned and never deleted by the gateway.
+
+## Audit retention and export
+
+Audit data may contain sensitive operational details. Choose a retention period according to local policy; there is no automatic deletion. Stop the gateway, take an offline backup, and run the local maintenance script with the same data volume and an operator-controlled private export directory. Example native commands (replace DATA_DIR with the actual volume path):
+
+```sh
+DATA_DIR=/data node bin/audit-retention.js --days 90
+DATA_DIR=/data node bin/audit-retention.js --days 90 --apply --export /data/audit-archive.jsonl
+```
+
+For Compose, use a one-off container with the same volume, e.g. `docker compose -f compose.example.yml run --rm --no-deps ssh-gateway node bin/audit-retention.js --days 90` while the service is stopped. Apply requires a new absolute export path and refuses overwrite; it writes a mode-0600 JSONL archive and syncs it before deleting matching rows in one transaction. Minimum retention is 30 days to preserve recent rate-limit evidence. A failed export leaves all records unchanged; a durable export can remain if database commit fails. Move the archive to protected external storage and verify it. The operation logs only counts, not record contents. This is retention, not tamper-evident logging; job outputs and database pages are not pruned by this script. Monitor storage and plan separate job-history retention.
