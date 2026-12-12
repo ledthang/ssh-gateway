@@ -1,6 +1,6 @@
 {
   "name": "ssh-gateway",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "description": "Browser SSH manager with multi-tab PTY terminal, host explorer, SFTP and optional MCP",
   "engines": {
@@ -9,7 +9,7 @@
   "scripts": {
     "start": "node server.js",
     "test": "node --test",
-    "check": "node --check server.js && node --check web-features.js && node --check test/gateway.test.js && node --check test/web-features.test.js"
+    "check": "node --check server.js && node --check auth.js && node --check web-features.js && node --check web-login.js && node --check test/gateway.test.js && node --check test/web-features.test.js"
   },
   "dependencies": {
     "ssh2": "1.17.0",
