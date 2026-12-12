@@ -4,6 +4,8 @@
 !package.json
 !package-lock.json
 !server.js
+!auth.js
+!web-login.js
 !web-features.js
 !app.html
 !ui.html
