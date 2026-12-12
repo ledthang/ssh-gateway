@@ -1,14 +1,14 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>SSH Gateway</title><link rel="stylesheet" href="/ui.css?v=6"></head><body class="admin-page"><div id="sessionLoading" role="status">Opening administration…</div>
+<title>SSH Gateway</title><link rel="stylesheet" href="/ui.css?v=7"></head><body class="admin-page"><div id="sessionLoading" role="status">Opening administration…</div>
 <header><a class="brand" href="/"><span class="brand-mark">&gt;_</span><h1>SSH Gateway</h1></a><span class="muted">/ Administration</span><span class="grow"></span><div class="controls"><span id="whoami"></span><button id="signout" type="button">Log out</button><button id="refresh">Refresh</button></div></header>
 <div class="admin-layout"><nav class="admin-nav view-nav" aria-label="Administration">
  <a class="workspace-link" href="/">Open workspace <span aria-hidden="true">↗</span></a>
  <label class="mobile-nav">Administration<select id="mobileNav" aria-label="Administration section"></select></label>
- <div class="nav-group"><span class="nav-label">Connections</span><button data-admin-view="hosts">Hosts</button><button data-admin-view="identities">SSH accounts</button></div>
- <div class="nav-group"><span class="nav-label">Access control</span><button data-admin-view="users">Users</button><button data-admin-view="groups">Groups</button><button data-admin-view="user-access">User permissions</button><button data-admin-view="keys">API keys</button></div>
- <div class="nav-group"><span class="nav-label">MCP</span><button data-admin-view="agents">Agents</button><button data-admin-view="grants">Agent permissions</button><button data-admin-view="leases">Access leases</button><button data-admin-view="jobs">Jobs & approvals <span id="pendingCount" hidden></span></button></div>
- <div class="nav-group"><span class="nav-label">Operations</span><button data-admin-view="audit">Audit log</button><button data-admin-view="console">Command console</button></div>
+ <div class="nav-group"><h3 class="nav-label">Connections</h3><button data-admin-view="hosts">Hosts</button><button data-admin-view="identities">SSH accounts</button></div>
+ <div class="nav-group"><h3 class="nav-label">Access control</h3><button data-admin-view="users">Users</button><button data-admin-view="groups">Groups</button><button data-admin-view="user-access">User permissions</button><button data-admin-view="keys">API keys</button></div>
+ <div class="nav-group"><h3 class="nav-label">MCP</h3><button data-admin-view="agents">Agents</button><button data-admin-view="grants">Agent permissions</button><button data-admin-view="leases">Access leases</button><button data-admin-view="jobs">Jobs & approvals <span id="pendingCount" hidden></span></button></div>
+ <div class="nav-group"><h3 class="nav-label">Operations</h3><button data-admin-view="audit">Audit log</button><button data-admin-view="console">Command console</button></div>
  </nav><main class="admin-content">
  <div class="page-heading"><div><h2 id="adminTitle" tabindex="-1">Hosts</h2><p id="adminDescription" class="description"></p></div><div id="pageActions" class="line"></div></div>
  <div id="notice" class="notice" role="status" aria-live="polite"></div>

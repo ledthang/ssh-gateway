@@ -2,25 +2,36 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>SSH Gateway — Web SSH Manager</title>
 <link rel="stylesheet" href="/vendor/xterm.css">
-<link rel="stylesheet" href="/ui.css?v=4"></head><body class="workspace-page"><div id="sessionLoading" role="status">Opening workspace…</div>
+<link rel="stylesheet" href="/ui.css?v=7"></head><body class="workspace-page"><div id="sessionLoading" role="status">Opening workspace…</div>
 <header>
  <a class="brand" href="/"><span class="brand-mark">&gt;_</span><h1>SSH Gateway</h1></a>
- <nav class="view-nav" aria-label="Workspace views"><button data-view="terminal" class="active">Terminal</button><button data-view="files">Files</button><button data-view="account">Account</button></nav>
- <div class="grow"></div><a id="adminLink" href="/admin" hidden>Administration</a>
- <span id="signedIn" class="muted"></span><button id="logout">Log out</button>
+ <span class="workspace-label">Workspace</span>
+ <div class="grow"></div><a id="adminLink" class="header-link" href="/admin" hidden>Administration</a>
+ <button id="accountButton" class="quiet" data-view="account" aria-label="Account"><span id="signedIn">Account</span></button><button id="logout" class="quiet">Log out</button>
 </header>
-<div class="app"><aside aria-label="Connections"><div class="explorer-head"><div class="line"><strong class="grow">Connections</strong><a id="addHost" href="/admin#hosts" hidden>New</a><button id="reload" class="quiet" aria-label="Refresh connections">Refresh</button></div><input type="search" id="filter" placeholder="Search connections" aria-label="Search connections"><div class="line"><select id="groups" class="grow" aria-label="Filter folder"><option value="">All folders</option></select><label><input type="checkbox" id="favorites">Favorites</label></div></div><div id="hostList" aria-label="SSH connections"><p class="muted" style="padding:10px">Loading connections…</p></div><details class="explorer-footer" id="organizePanel" hidden><summary>Organize selected host</summary><div class="line"><input id="folderName" class="grow" maxlength="80" placeholder="Folder name" aria-label="Folder name"><button id="saveFolder">Save</button></div></details></aside>
-<main><section class="section" data-pane="terminal"><div class="pane-toolbar"><strong>Terminal</strong><span id="selectedHost" class="selection">No connection selected</span><span class="grow"></span><button id="newTab" class="primary" disabled>Connect</button></div><div id="tabs" class="tabs" aria-label="Terminal sessions"></div><div id="terminalArea"><div id="emptyTerminal"><div><h2>No terminal sessions</h2><p>Select an SSH account in Connections and choose Connect. Double-click or press Enter on an account to connect immediately.</p><a id="emptyAddHost" href="/admin#hosts" hidden>Set up a connection</a></div></div></div><div class="pane-hint">Closing a tab disconnects its SSH session. Idle timeout: 15 minutes.</div></section>
-<section class="section" data-pane="files" hidden><div class="pane-toolbar"><strong>Files</strong><span id="fileConnection" class="selection">No connection selected</span><span class="grow"></span><button id="sftpReload">Refresh</button><button id="sftpParent">Parent directory</button></div><div class="file-toolbar"><input id="remoteDir" class="grow" value="." aria-label="Remote directory"><button id="sftpGo">Go</button></div><div class="file-toolbar"><input id="uploadFile" type="file" aria-label="File to upload"><button id="upload">Upload</button><button id="mkdir">New folder</button><small>8 MiB max per file</small></div><div id="files"><p>Select a connection to browse files.</p></div></section>
-<section class="section" data-pane="account" hidden><div class="line" style="margin-bottom:18px"><h2 class="grow">Account</h2><span id="accountIdentity" class="muted"></span></div><div class="block"><div class="line"><h3 class="grow">API keys</h3><button id="accountReload">Refresh</button></div><p class="description">Keys inherit your account permissions. Save a new key when it is created.</p><form id="selfKeyForm"><div class="form-grid"><label class="field">Name<input name="name" required placeholder="Key name"></label><label class="field">Expires after (days)<input name="expires_days" type="number" value="30" min="1" max="365" required></label></div><fieldset class="scope-options" data-scopes></fieldset><button type="submit" class="primary">Create API key</button></form><div id="myKeys"></div></div><div class="block"><h3>Change password</h3><form id="selfPasswordForm"><div class="form-grid"><label class="field">Current password<input type="password" name="current_password" autocomplete="current-password" required></label><label class="field">New password<input type="password" name="new_password" autocomplete="new-password" minlength="12" required></label><label class="field">Confirm password<input type="password" name="confirm_password" autocomplete="new-password" minlength="12" required></label></div><button class="primary" type="submit">Update password</button></form></div></section></main></div>
+<div class="app"><aside aria-label="Connections">
+ <div class="explorer-head"><div class="explorer-title"><h2>Connections</h2><span id="connectionCount" class="muted"></span><a id="addHost" class="header-link" href="/admin#hosts" hidden>Add host</a></div>
+ <input type="search" id="filter" placeholder="Search hosts or accounts" aria-label="Search connections">
+ <div class="line explorer-filters"><select id="groups" class="grow" aria-label="Filter folder"><option value="">All folders</option></select><button id="reload" class="quiet" aria-label="Refresh connections">Refresh</button></div>
+ <div class="line explorer-filters"><label><input type="checkbox" id="favorites">Favorites only</label><span class="grow"></span><button id="toggleFolders" class="quiet" type="button">Collapse all</button></div></div>
+ <div id="hostList" aria-label="SSH connections"><p class="muted" style="padding:10px">Loading connections…</p></div>
+ <div class="connection-detail"><div class="connection-detail-label">Selected connection</div><strong id="connectionName">No account selected</strong><span id="connectionAddress" class="muted">Choose an SSH account.</span>
+ <button id="newTab" class="primary" disabled>Connect</button>
+ <details class="explorer-footer" id="organizePanel" hidden><summary>Move to folder</summary><div class="line"><input id="folderName" class="grow" maxlength="80" placeholder="Folder name" aria-label="Folder name"><button id="saveFolder">Save</button></div></details></div>
+ </aside>
+ <main><div class="workspace-toolbar"><nav class="view-nav" aria-label="Workspace views"><button data-view="terminal" class="active">Terminal</button><button data-view="files">Files</button></nav><span class="grow"></span><span id="workspaceTarget" class="selection">No connection selected</span><button id="toggleExplorer" type="button" class="quiet" aria-expanded="true" aria-label="Hide connections">Hide connections</button></div>
+ <section class="section" data-pane="terminal"><div id="tabs" class="tabs" aria-label="Terminal sessions" hidden></div><div id="terminalArea"><div id="emptyTerminal"><div><div class="empty-terminal-mark" aria-hidden="true">&gt;_</div><h2>Open a terminal</h2><p>Select an SSH account in Connections and press Connect.</p><p class="muted shortcut-hint">Double-click or press Enter on an account to open a session.</p><a id="emptyAddHost" href="/admin#hosts" hidden>Set up a connection</a></div></div></div><div id="terminalInfo" class="pane-hint"><span id="activeSessionInfo">No active session</span><span class="grow"></span><span>Idle timeout: 15 min</span></div></section>
+<section class="section" data-pane="files" hidden><div class="file-toolbar file-pathbar"><button id="sftpParent">Up</button><input id="remoteDir" class="grow" value="." aria-label="Remote directory"><button id="sftpGo">Go</button><button id="sftpReload">Refresh</button></div><div class="file-toolbar file-operations"><span id="fileConnection" class="selection">No connection selected</span><span class="grow"></span><input id="uploadFile" type="file" aria-label="File to upload"><button id="upload">Upload</button><button id="mkdir">New folder</button><small>8 MiB max per file</small></div><div id="files"><p>Select a connection to browse files.</p></div></section>
+<section class="section" data-pane="account" hidden><div class="page-heading"><div><h2>Account</h2><p id="accountIdentity" class="description"></p></div><button id="passwordEditorButton" type="button">Change password</button></div><div class="block"><div class="line"><h3 class="grow">API keys</h3><button id="accountReload">Refresh</button><button id="keyEditorButton" type="button" class="primary">Create API key</button></div><p class="description">Keys inherit your account permissions. Save a new key when it is created.</p><dialog id="keyEditor" class="admin-editor" aria-labelledby="keyEditorTitle"><div class="dialog-heading"><h2 id="keyEditorTitle">Create API key</h2><button type="button" data-close-editor="keyEditor" class="quiet">Close</button></div><p id="keyEditorError" role="alert" class="notice error"></p><form id="selfKeyForm"><div class="form-grid"><label class="field">Name<input name="name" required placeholder="Key name"></label><label class="field">Expires after (days)<input name="expires_days" type="number" value="30" min="1" max="365" required></label></div><fieldset class="scope-options" data-scopes></fieldset><button type="submit" class="primary">Create API key</button></form></dialog><div id="myKeys"></div></div><dialog id="passwordEditor" class="admin-editor" aria-labelledby="passwordEditorTitle"><div class="dialog-heading"><h2 id="passwordEditorTitle">Change password</h2><button type="button" data-close-editor="passwordEditor" class="quiet">Close</button></div><p id="passwordEditorError" role="alert" class="notice error"></p><form id="selfPasswordForm"><div class="form-grid"><label class="field">Current password<input type="password" name="current_password" autocomplete="current-password" required></label><label class="field">New password<input type="password" name="new_password" autocomplete="new-password" minlength="12" required></label><label class="field">Confirm password<input type="password" name="confirm_password" autocomplete="new-password" minlength="12" required></label></div><button class="primary" type="submit">Update password</button></form></dialog></section></main></div>
 <footer class="statusbar"><span id="toast" role="status" aria-live="polite">Ready</span><span id="sessionCount">0 sessions</span></footer>
 <script src="/vendor/xterm.js"></script><script src="/vendor/fit.js"></script><script src="/web-login.js?v=4"></script><script src="/ui-common.js?v=4"></script>
 <script>
 'use strict';
 const $=id=>document.getElementById(id);
-const state={hosts:[],identities:[],selected:null,tabs:new Map(),current:null,view:'terminal',role:null,collapsed:new Set(),browseSequence:0};
+const state={hosts:[],identities:[],selected:null,tabs:new Map(),current:null,view:'terminal',role:null,collapsed:new Set(),collapsedAll:false,browseSequence:0};
 function showView(view){
  state.view=view;
+ document.querySelector('.app').classList.toggle('account-view',view==='account');
  for(const pane of document.querySelectorAll('[data-pane]'))pane.hidden=pane.dataset.pane!==view;
  for(const btn of document.querySelectorAll('[data-view]')){btn.classList.toggle('active',btn.dataset.view===view);btn.setAttribute('aria-pressed',String(btn.dataset.view===view));}
  if(view==='files'&&state.selected)void browse();
@@ -46,7 +57,9 @@ async function load(){
 function updateSelection(){
  const user=state.identities.find(i=>i.id===state.selected),host=user&&hostFor(user.host_id);
  const label=host?host.name+' / '+user.username:'No connection selected';
- $('selectedHost').textContent=label;$('fileConnection').textContent=label;
+ $('workspaceTarget').textContent=label;$('fileConnection').textContent=label;
+ $('connectionName').textContent=host?user.username+'@'+host.name:'No account selected';
+ $('connectionAddress').textContent=host?host.address+':'+host.port:'Choose an SSH account.';
  const unavailable=!host||!host.enabled||!user.enabled||state.role==='viewer';
  $('newTab').disabled=unavailable;$('folderName').value=host?.folder||'';
  $('organizePanel').hidden=!host||state.role!=='admin';
@@ -66,23 +79,31 @@ function renderHosts(){
   if(!matches.length)continue;const name=h.folder||'Ungrouped';if(!folders.has(name))folders.set(name,[]);
   folders.get(name).push(...matches.map(i=>({h,i})));
  }
+ $('connectionCount').textContent=[...folders.values()].reduce((n,items)=>n+items.length,0)+' accounts';
+ $('toggleFolders').disabled=!!query||!folders.size;
  if(!folders.size){const p=node('p',state.hosts.length?'No matching SSH accounts.':'No connections configured.');p.className='muted';p.style.padding='12px';wrap.append(p);return;}
  for(const [folder,items] of [...folders].sort((a,b)=>a[0].localeCompare(b[0]))){
-  const details=node('details');details.className='folder';details.open=!!query||!state.collapsed.has(folder);details.append(node('summary',folder+' ('+items.length+')'));
-  details.addEventListener('toggle',()=>{if(query||!details.isConnected)return;if(details.open)state.collapsed.delete(folder);else state.collapsed.add(folder);});
+  const details=node('details');details.className='folder';details.dataset.folder=folder;details.open=!!query||!state.collapsed.has(folder);const summary=node('summary');const name=node('span',folder),count=node('span',items.length);name.className='folder-name';count.className='folder-count';summary.append(name,count);details.append(summary);
+  details.addEventListener('toggle',()=>{if(query||!details.isConnected)return;if(details.open)state.collapsed.delete(folder);else state.collapsed.add(folder);updateFolderButton();});
+  let lastHost=null,hostGroup=null;
   for(const {h,i} of items){
+   if(lastHost!==h.id){lastHost=h.id;hostGroup=node('div');hostGroup.className='host-group';const header=node('div');header.className='host-group-heading';const title=node('strong',h.name),address=node('span',h.address+':'+h.port);address.className='muted';header.append(title,address);hostGroup.append(header);details.append(hostGroup);}
    const row=node('div');row.className='host-row'+(state.selected===i.id?' selected':'');row.dataset.identity=String(i.id);
    const select=node('button');select.className='identity';select.type='button';select.setAttribute('aria-pressed',String(state.selected===i.id));select.disabled=!h.enabled||!i.enabled||state.role==='viewer';
    const dot=node('span');dot.className='identity-dot'+(h.enabled&&i.enabled?' enabled':'');dot.setAttribute('aria-hidden','true');
-   const label=node('span');label.className='label';label.append(node('span',h.name),node('small',i.username+' · '+h.address+':'+h.port));select.append(dot,label);select.title=h.name+' / '+i.username;
+   const label=node('span');label.className='label';label.append(node('span',i.username));select.append(dot,label);select.title=h.name+' / '+i.username;
    select.addEventListener('click',()=>selectIdentity(i.id));
    select.addEventListener('dblclick',()=>{selectIdentity(i.id);void createTab();});
    select.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();selectIdentity(i.id);void createTab();}});
    const star=node('button',h.favorite?'★':'☆');star.type='button';star.className='star';star.disabled=state.role!=='admin';star.setAttribute('aria-label','Favorite '+h.name);star.setAttribute('aria-pressed',String(!!h.favorite));star.addEventListener('click',()=>void organize(h,!h.favorite,h.folder||''));
-   row.append(select,star);details.append(row);
+   row.append(select,star);hostGroup.append(row);
   }wrap.append(details);
  }
+ updateFolderButton();
 }
+function updateFolderButton(){const groups=[...$('hostList').querySelectorAll('.folder')];$('toggleFolders').textContent=groups.some(g=>g.open)?'Collapse all':'Expand all';}
+$('toggleFolders').onclick=()=>{const groups=[...$('hostList').querySelectorAll('.folder')],open=!groups.some(g=>g.open);for(const group of groups){group.open=open;if(open)state.collapsed.delete(group.dataset.folder);else state.collapsed.add(group.dataset.folder);}updateFolderButton();};
+$('toggleExplorer').onclick=()=>{const app=document.querySelector('.app'),hidden=app.classList.toggle('explorer-hidden');$('toggleExplorer').textContent=hidden?'Show connections':'Hide connections';$('toggleExplorer').setAttribute('aria-label',$('toggleExplorer').textContent);$('toggleExplorer').setAttribute('aria-expanded',String(!hidden));};
 async function organize(host,favorite,folder){
  try{await api('/api/hosts/organize',{id:host.id,favorite,folder});await load();notice('Host organization saved.')}
  catch(error){notice(error.message,true);}
@@ -99,13 +120,13 @@ GatewayAuth.ready.then(u=>{
 }).catch(e=>notice(e.message));
 function makeTabLabel(id,label){
  const wrapper=node('div');wrapper.className='tab'+(state.current===id?' active':'');
- const tab=state.tabs.get(id),button=node('button',label+' · '+tab.status);button.className='quiet';button.title=label+' ('+tab.status+')';button.addEventListener('click',()=>activate(id));
+ const tab=state.tabs.get(id),button=node('button');button.className='quiet tab-label';const dot=node('span');dot.className='session-dot '+tab.status.toLowerCase();dot.setAttribute('aria-hidden','true');const title=node('span',label);title.className='tab-title';const status=node('span',tab.status);status.className='tab-status';button.append(dot,title,status);button.setAttribute('aria-pressed',String(state.current===id));button.title=label+' ('+tab.status+')';button.addEventListener('click',()=>activate(id));
  const close=node('button','×');close.className='close-tab';close.title='Close SSH session';close.setAttribute('aria-label','Close '+label);
  close.addEventListener('click',()=>closeTab(id));wrapper.append(button,close);return wrapper;
 }
 function renderTabs(){
  $('tabs').replaceChildren();for(const [id,tab] of state.tabs)$('tabs').append(makeTabLabel(id,tab.label));
- $('emptyTerminal').hidden=state.tabs.size>0;$('sessionCount').textContent=state.tabs.size+' session'+(state.tabs.size===1?'':'s');
+ $('emptyTerminal').hidden=state.tabs.size>0;$('tabs').hidden=state.tabs.size===0;$('sessionCount').textContent=state.tabs.size+' session'+(state.tabs.size===1?'':'s');const active=state.tabs.get(state.current);$('activeSessionInfo').textContent=active?active.label+' · '+active.status:'No active session';
 }
 function activate(id){
  if(!state.tabs.has(id))return;
@@ -245,23 +266,25 @@ async function refreshMyKeys(){
  }catch(e){notice('API keys: '+e.message);}
 }
 $('accountReload').addEventListener('click',()=>void refreshMyKeys());
+for(const [button,id,form,error] of [['keyEditorButton','keyEditor','selfKeyForm','keyEditorError'],['passwordEditorButton','passwordEditor','selfPasswordForm','passwordEditorError']]){$(button).onclick=()=>{$(form).reset();$(error).textContent='';$(id).showModal();};}
+for(const b of document.querySelectorAll('[data-close-editor]'))b.onclick=()=>$(b.dataset.closeEditor).close();
 $('selfKeyForm').addEventListener('submit',async e=>{
  e.preventDefault();
  const form=e.target,data=Object.fromEntries(new FormData(form));
- data.scopes=[...form.querySelectorAll('[name=scope]:checked')].map(x=>x.value);delete data.scope;if(!data.scopes.length)return notice('Choose at least one permission.',true);
+ data.scopes=[...form.querySelectorAll('[name=scope]:checked')].map(x=>x.value);delete data.scope;if(!data.scopes.length)return $('keyEditorError').textContent='Choose at least one permission.';
  data.expires_days=Number(data.expires_days);
  try{
   const created=await api('/api/keys/create',data);
-  await UI.secret(created.token,'API key created');notice('API key created.');
+  $('keyEditor').close();await UI.secret(created.token,'API key created');notice('API key created.');
   await refreshMyKeys();
- }catch(err){notice(err.message);}
+ }catch(err){$('keyEditorError').textContent=err.message;}
 });
 $('selfPasswordForm').addEventListener('submit',async e=>{
  e.preventDefault();
  const data=Object.fromEntries(new FormData(e.target));
- if(data.new_password!==data.confirm_password)return notice('Passwords do not match.',true);delete data.confirm_password;
- try{await api('/api/auth/password',data);e.target.reset();notice('Password changed. Other Web sessions have been signed out.');}
- catch(err){notice(err.message);}
+ if(data.new_password!==data.confirm_password)return $('passwordEditorError').textContent='Passwords do not match.';delete data.confirm_password;
+ try{await api('/api/auth/password',data);e.target.reset();$('passwordEditor').close();notice('Password changed. Other Web sessions have been signed out.');}
+ catch(err){$('passwordEditorError').textContent=err.message;}
 });
 
 </script></body></html>
