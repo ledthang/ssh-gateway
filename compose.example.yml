@@ -6,7 +6,12 @@ services:
       DATA_DIR: /data
       WEB_SECURE_COOKIE: "${WEB_SECURE_COOKIE:-false}"
       SSH_KNOWN_HOSTS: /secrets/known_hosts
-      # Optional AI_REVIEW_URL / AI_REVIEW_MODEL / AI_REVIEW_KEY
+      # Optional reviewer config from the deployment environment.
+      AI_REVIEW_URL:
+      AI_REVIEW_MODEL:
+      AI_REVIEW_ALLOWED_URLS:
+      AI_REVIEW_KEY:
+      AI_REVIEW_SETTINGS_KEY:
     volumes:
       - gateway-data:/data
       - ${SSH_SECRETS_DIR:?Point to a private, host-mounted secrets directory}:/secrets:ro

@@ -115,7 +115,9 @@ test('AI auto-approval is scoped to exact bounded read-only commands',async()=>{
   assert.notEqual(tool({id:a.id},'get_job',{job_id:candidate.job_id}).status,'pending');
   decision='review';
   const conservative=request(a.id,i,'journalctl -u sshd.service -n 10 --no-pager');
-  await new Promise(resolve=>setTimeout(resolve,80));
+  const verdict=()=>db.prepare('SELECT actor,action,target FROM audit WHERE actor=? AND action=? AND target=?').get('ai-reviewer','approval.review',conservative.job_id);
+  for(let n=0;n<30&&!verdict();n++)await new Promise(resolve=>setTimeout(resolve,20));
+  assert.deepEqual({...verdict()},{actor:'ai-reviewer',action:'approval.review',target:conservative.job_id});
   assert.equal(tool({id:a.id},'get_job',{job_id:conservative.job_id}).status,'pending');
   const harmful=request(a.id,i,'systemctl restart sshd.service');
   await new Promise(resolve=>setTimeout(resolve,80));

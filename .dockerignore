@@ -6,6 +6,7 @@
 !server.js
 !access-requests.js
 !ai-review-response.js
+!ai-review-settings.js
 !managed-ssh.js
 !auth.js
 !web-login.js
