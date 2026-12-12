@@ -69,3 +69,7 @@ This is not a shell parser or a portable blocklist for equivalent commands. It
 applies only to MCP execution; constrain SSH identities on the remote host for
 enforcement across command spellings and interactive sessions. Killing a local
 SSH connection cannot guarantee that a detached remote process stopped.
+
+## Command approval provider boundary
+
+Only authenticated human administrators can configure the provider; saved credentials are encrypted and redacted. Public DNS results must all be public IPv4; private addresses require an explicit pin and are connected directly with normal TLS verification. Special-use destinations, redirects and HTTP credentials are prohibited. This limits accidental SSRF but is not a substitute for deployment network egress restrictions: an administrator can intentionally authorize a trusted private endpoint. IPv6 is not supported. The default generated encryption key and database share the private data volume; protect and back up both, and use a separately managed root-of-trust when required. Legacy configuration is disabled on migration and stale provider results cannot approve jobs after a settings revision changes.

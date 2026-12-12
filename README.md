@@ -115,14 +115,11 @@ When registering an identity, specify the absolute path to an OpenSSH private ke
 
 ### Docker Compose (experimental)
 
-Keep credentials in a directory **outside the Git checkout**, with file permissions limited to the gateway container user. The directory should contain the pinned `known_hosts` file plus per-identity private SSH keys.
-
 ```sh
-export SSH_SECRETS_DIR="/absolute/private/path/to/ssh-secrets"
 docker compose -f compose.example.yml up -d --build
 ```
 
-The example binds Web UI to `127.0.0.1:3000` and MCP to `127.0.0.1:3001`, uses a named data volume and mounts SSH credentials read-only. `ssh` keys must be readable by the unprivileged container process. Never commit or copy the secrets directory into the repository.
+The example binds both listeners to loopback and persists the private data volume. Use the first-run password from the logs, change it, then create managed SSH accounts in WebUI. No external secrets mount is required for managed SSH. If using manually mounted SSH keys, add a private read-only mount and configure `SSH_KNOWN_HOSTS` explicitly. Use a trusted TLS reverse proxy and set `WEB_SECURE_COOKIE=true` when accessed over HTTPS.
 
 ### End-to-end access setup
 
@@ -185,15 +182,14 @@ Use a dedicated non-privileged remote account. Standing denies the `root` SSH us
 
 The MCP `get_access_status` result reports the effective mode and a lease expiration in Unix milliseconds when present; `allowed` describes the effective grant, not a green light to execute. Back up the SQLite database before upgrading. Existing disabled grants stay denied; older code sees standing grants as disabled.
 
-### Optional AI reviewer (experimental)
+### Command approval (experimental)
 
-Set `AI_REVIEW_URL` to an OpenAI-compatible chat completions URL, `AI_REVIEW_MODEL` to the model ID, and optionally `AI_REVIEW_KEY` as an environment secret. The gateway never allows the model to expand permissions, grant SSH leases, or approve root commands. Only commands submitted under a temporary lease with standard approval policy and matching an exact pre-approved read-only **shape** are eligible for model-assisted auto-approval; all other commands go to human approval. Missing endpoint, redirects, malformed or oversized responses, errors, and timeouts leave the request pending for human review. The provider must return one completed assistant choice with an exact JSON decision (`allow` or `review`); extra fields or incomplete output are not accepted. The gateway sends only the candidate command, not the SSH username, destination or SSH credentials. Command text can still contain operational metadata such as service names; use a trusted provider.
+After first login and password change, open **Administration → Settings → Command approval**. The provider starts disabled. Enter an OpenAI-compatible chat completions URL, model, timeout (500–4000 ms), optional API key and destination IPv4 pin, then enable and save. Test saved connection sends a fixed synthetic prompt and creates no jobs. Disabling retains configuration and encrypted credentials. Remove or replace a saved key explicitly before changing the destination. A disabled provider exposes a separate Remove saved key action.
 
-To manage it without restarting, open **Administration → Command approval** as a human administrator. The default mode uses the deployment environment. **Disabled** overrides it; **Use saved settings** replaces it with the selected endpoint, model and timeout (500–4000 ms). Switching out of saved mode removes the saved credential. The connection test sends a fixed synthetic prompt, accepts only a bounded structured response, and does not create or approve jobs.
-
-- Set `AI_REVIEW_ALLOWED_URLS` on deployment to a comma-separated list of up to eight exact, operator-trusted chat-completions URLs. A valid `AI_REVIEW_URL` is also an eligible destination. URLs cannot contain credentials, query strings or fragments; requests never follow redirects. Allow only destinations you intend to reach, and enforce production network egress restrictions independently. Use HTTPS for authenticated providers; legacy environment HTTP configuration remains deployment-controlled.
-- Set `AI_REVIEW_SETTINGS_KEY` to a securely generated 32-byte key encoded in standard Base64. Administrators may save a provider key only for HTTPS endpoints. It is encrypted with AES-256-GCM in SQLite, bound to the exact endpoint, and never returned by the API. Save the encryption key separately from the database backup. Losing or replacing it leaves the reviewer inactive until you save a new provider key. Backups may retain historical encrypted records.
-- At most two provider requests can be active; excess requests, unavailable settings, and unsuccessful decisions leave requests for human review. The test uses the same bound. Changing settings causes results from older settings to be ignored. The audit log records the reviewer decision and job ID, not the provider response or API key. This does not change the eligible command classes or grant SSH access.
+- Public HTTPS DNS names resolve to public IPv4 only; every connection is pinned to a validated address, retaining hostname and normal TLS verification. Private RFC1918 or carrier-grade NAT providers require an explicit trusted IPv4 pin. Loopback, link-local, metadata and other special-use addresses are rejected; IPv6 is not supported. HTTP is only allowed for explicitly pinned private destinations without API keys. No redirects or proxies. Restrict network egress independently: an administrator can deliberately authorize a private destination, so this is not a network isolation boundary.
+- A random 32-byte settings encryption key is generated in the private data volume as `approval-settings.key` (0600). API keys are encrypted with AES-256-GCM in SQLite and bound to the exact endpoint. The API never returns the key. Back up the encryption key securely alongside the database, preferably separately; a stolen complete volume can contain both. A previously configured `AI_REVIEW_SETTINGS_KEY` remains an optional external root-of-trust, not a provider setting. Losing the key makes stored credentials unusable until replaced.
+- Upgrades disable old provider configurations, preserve saved encrypted credentials and show a migration notice. Legacy `AI_REVIEW_URL`, `AI_REVIEW_MODEL`, `AI_REVIEW_KEY` and `AI_REVIEW_ALLOWED_URLS` no longer control requests. Re-enter environment-backed provider settings in WebUI; review and explicitly enable saved settings. Keep the old encryption key available if using existing encrypted records, and remove the retired environment variables after migration. Never copy old credentials into logs or issues.
+- Only a human administrator session can read, save or test settings; mutations require CSRF and a matching configuration revision. Provider calls are bounded to two concurrent requests, and stale decisions are ignored after configuration changes. Errors and unavailable providers leave requests pending. Existing deterministic guardrails, leases, root/standing restrictions and hard denials are unchanged. The model receives only the eligible command, not the SSH username, destination or credentials. Use a trusted provider.
 
 ## Security limitations — must resolve before production
 

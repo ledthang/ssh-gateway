@@ -57,7 +57,7 @@ function transaction(work){
  catch(e){db.exec('ROLLBACK');throw e;}
 }
 const webAuth=require('./auth').install(db,console.log,id=>{clearStanding(id,null);revoke(id,null);},revokeLostAccountAccess);
-const reviewer=reviewerSettings.install(db);
+const reviewer=reviewerSettings.install(db,process.env,undefined,DIR);
 db.exec('CREATE INDEX IF NOT EXISTS web_keys_agent_id ON web_keys(agent_id)');
  // Development breaking change: retire all standalone MCP credentials. Keep
  // history, but disable orphan principals and invalidate their execution state.
@@ -654,7 +654,12 @@ const server=http.createServer(async(req,res)=>{
    if(req.method==='GET'&&pathname==='/api/settings/reviewer')return send(res,200,reviewer.summary());
    if(req.method!=='POST')return send(res,405,{error:'POST required'});
    if(pathname==='/api/settings/reviewer/test'){
+    const revision=reviewer.summary().revision;
+    if(data.revision!==revision)return send(res,409,{error:'Settings changed. Refresh before testing.'});
     const result=await reviewer.test();
+    const after=webAuth.authenticate(req);
+    if(!after||after.source!=='session'||after.id!==current.id||after.role!=='admin'||!webAuth.stillActive(after))return send(res,403,{error:'Administrator session expired'});
+    if(reviewer.summary().revision!==revision)return send(res,409,{error:'Settings changed during test. Refresh before testing.'});
     audit('user:'+current.id,'reviewer.connection.'+(result.ok?'passed':'failed'),'reviewer');
     return send(res,200,result);
    }

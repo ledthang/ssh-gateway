@@ -4,22 +4,21 @@ const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'reviewer-api-test-'));
 const provider='https://review.example.com/v1/chat/completions';
 process.env.DATA_DIR=dir;
-process.env.AI_REVIEW_ALLOWED_URLS=provider;
-process.env.AI_REVIEW_SETTINGS_KEY=Buffer.alloc(32,9).toString('base64');
 let networkCalls=0;
 const fetchHttp=globalThis.fetch;
-globalThis.fetch=async (url,options)=>{
+const settingsModule=require('../ai-review-settings'),originalInstall=settingsModule.install;
+settingsModule.install=(db,env,_fetch,dir)=>originalInstall(db,env,async (url,options)=>{
  networkCalls++;
  assert.equal(url,provider);
  assert.match(JSON.parse(options.body).messages[0].content,/Connection test/);
  return Response.json({choices:[{finish_reason:'stop',message:{role:'assistant',content:'{"decision":"review"}'}}]});
-};
+},dir);
 const log=console.log;
 let bootstrap;
 console.log=(...values)=>{const line=values.join(' ');if(line.startsWith('Password: '))bootstrap=line.slice(10);};
 const {server,db}=require('../server');
 console.log=log;
-globalThis.fetch=fetchHttp;
+settingsModule.install=originalInstall;
 
 test('reviewer read, save and test require a human admin session; mutations also require CSRF',async()=>{
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
@@ -42,12 +41,14 @@ test('reviewer read, save and test require a human admin session; mutations also
   assert.equal((await post(path,{mode:'disabled'},{cookie})).status,403);
   assert.equal((await post(path+'/test',{},{cookie})).status,403);
   const secret='synthetic-provider-credential';
-  const save=await post(path,{mode:'custom',endpoint:provider,model:'test-model',secret,timeout_ms:1400},headers);
+  const save=await post(path,{mode:'custom',endpoint:provider,model:'test-model',secret,timeout_ms:1400,revision:0},headers);
   assert.equal(save.status,200);
   const state=await save.json();assert.equal(state.mode,'custom');assert.equal(state.has_secret,true);
   assert.equal(Object.hasOwn(state,'secret'),false);
   const read=await get(path,{cookie});assert.equal((await read.text()).includes(secret),false);
-  const check=await post(path+'/test',{},headers);assert.deepEqual(await check.json(),{ok:true});
+  assert.equal((await post(path,{mode:'disabled',revision:0},headers)).status,409);
+  assert.equal((await post(path+'/test',{revision:0},headers)).status,409);
+  const check=await post(path+'/test',{revision:state.revision},headers);assert.deepEqual(await check.json(),{ok:true});
   assert.equal(networkCalls,1);
   assert.equal(db.prepare('SELECT count(*) AS n FROM jobs').get().n,0);
   const audit=JSON.stringify(db.prepare("SELECT action,target FROM audit WHERE action LIKE 'reviewer.%'").all());
@@ -55,7 +56,7 @@ test('reviewer read, save and test require a human admin session; mutations also
   assert.equal(audit.includes(secret),false);
   // Unavailable audit storage must roll back the new settings.
   db.exec("CREATE TRIGGER simulate_audit_failure BEFORE INSERT ON audit WHEN NEW.action='reviewer.settings.update' BEGIN SELECT RAISE(ABORT,'synthetic audit failure'); END;");
-  const unsaved=await post(path,{mode:'disabled'},headers);
+  const unsaved=await post(path,{mode:'disabled',revision:state.revision},headers);
   assert.equal(unsaved.status,500);
   const persisted=await (await get(path,headers)).json();
   assert.equal(persisted.mode,'custom');
