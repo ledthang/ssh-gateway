@@ -73,6 +73,16 @@ process.env.TEST_ADMIN_API_KEY=server.auth.api(adminAccount,'/api/keys/create',{
    }
    assert.fail('SSH fixture job did not reach a terminal state');
   }
+  // A hard denial stops a matching local SSH process already in flight.
+  const policyCommand='sleep 19';
+  const beforePolicy=await call('execute',{identity_id:i,command:policyCommand});
+  adminAPI('POST','/api/approvals',{job_id:beforePolicy.job_id,approve:true});
+  assert.equal((await call('get_job',{job_id:beforePolicy.job_id})).status,'running');
+  adminAPI('POST','/api/command-policy/deny',{agent_id:a.id,identity_id:i,command:policyCommand,enabled:true});
+  assert.equal((await terminal(beforePolicy.job_id)).status,'revoked');
+  const requestDenied=await fetch(url,{method:'POST',headers:{Authorization:'Bearer '+a.token,'Content-Type':'application/json'},
+   body:JSON.stringify({jsonrpc:'2.0',id:++rid,method:'tools/call',params:{name:'execute',arguments:{identity_id:i,command:policyCommand}}})});
+  assert.match(JSON.stringify((await requestDenied.json()).result),/Command denied by policy/);
   // Strict verification must reject an unpinned loopback fixture host.
   const emptyPins=path.join(dataDir,'empty-known-hosts');
   fs.writeFileSync(emptyPins,'',{mode:0o600});

@@ -20,6 +20,8 @@ db.exec('CREATE TABLE IF NOT EXISTS leases(id TEXT PRIMARY KEY,agent_id INTEGER,
 db.exec('CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY,agent_id INTEGER,identity_id INTEGER,command TEXT,status TEXT,created INTEGER,expires INTEGER,stdout TEXT,stderr TEXT,exit_code INTEGER);');
 db.exec('CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY,ts INTEGER,actor TEXT,action TEXT,target TEXT);');
 db.exec('CREATE TABLE IF NOT EXISTS command_grants(agent_id INTEGER,identity_id INTEGER,command_hash TEXT,expires INTEGER,PRIMARY KEY(agent_id,identity_id,command_hash));');
+db.exec('CREATE TABLE IF NOT EXISTS command_denials(agent_id INTEGER REFERENCES agents(id),identity_id INTEGER REFERENCES identities(id),command_hash TEXT NOT NULL,PRIMARY KEY(agent_id,identity_id,command_hash));');
+db.exec('CREATE TABLE IF NOT EXISTS manual_command_approval(agent_id INTEGER REFERENCES agents(id),identity_id INTEGER REFERENCES identities(id),PRIMARY KEY(agent_id,identity_id));');
 db.exec('CREATE INDEX IF NOT EXISTS audit_actor_action_ts ON audit(actor,action,ts);');
 // Legacy records intentionally retain NULL lease_id and cannot obtain or reuse approvals.
 for(const [table,column] of [['jobs','lease_id'],['command_grants','lease_id']]){
@@ -34,6 +36,11 @@ db.exec("UPDATE console_jobs SET status='interrupted' WHERE status IN ('queued',
 const one=(s,...a)=>db.prepare(s).get(...a),many=(s,...a)=>db.prepare(s).all(...a),exec=(s,...a)=>db.prepare(s).run(...a);
 const uuid=()=>crypto.randomUUID(),hash=s=>crypto.createHash('sha256').update(s).digest('hex');
 const audit=(actor,action,target)=>exec('INSERT INTO audit(ts,actor,action,target) VALUES(?,?,?,?)',Date.now(),actor,action,String(target));
+function transaction(work){
+ db.exec('BEGIN IMMEDIATE');
+ try{const value=work();db.exec('COMMIT');return value;}
+ catch(e){db.exec('ROLLBACK');throw e;}
+}
 const webAuth=require('./auth').install(db);
 db.exec('CREATE INDEX IF NOT EXISTS web_keys_agent_id ON web_keys(agent_id)');
 const managedSSH=require('./managed-ssh');
@@ -107,19 +114,35 @@ const queueMonitor=setInterval(()=>{
  }
 },500);
 queueMonitor.unref();
+// SSH hands this string to the user's shell. Only explicit, bounded read-only
+// forms are automatically approved; exact deny rules are not a shell sandbox.
+function invalidCommand(command){
+ for(let i=0;i<command.length;i++){
+  const code=command.charCodeAt(i);
+  if(code<32||code===127)return true;
+ }
+ return false;
+}
+function hardDenied(agent,identity,command){
+ return invalidCommand(command)||!!one('SELECT 1 FROM command_denials WHERE agent_id=? AND identity_id=? AND command_hash=?',agent,identity,hash(command));
+}
+function manualApproval(agent,identity){
+ return !!one('SELECT 1 FROM manual_command_approval WHERE agent_id=? AND identity_id=?',agent,identity);
+}
 function classify(command,user){
+ if(invalidCommand(command))return 'deny';
  if(user==='root')return 'review';
  if(['uptime','free -h','df -h','hostname','id','date'].includes(command))return 'allow';
- if(/^systemctl is-active [A-Za-z0-9_.@-]{1,64}$/.test(command))return 'allow';
+ if(/^systemctl is-active [A-Za-z0-9][A-Za-z0-9_.@-]{0,63}$/.test(command))return 'allow';
  return 'review';
 }
 
 // AI can only classify a deterministic subset of read-only commands for non-root users.
 // Anything else needs human review. A model response is never an authorization grant.
 function aiCandidate(command,user) {
- if(user==='root')return false;
- return /^systemctl status [A-Za-z0-9_.@-]{1,64} --no-pager$/.test(command)||
-   /^journalctl -u [A-Za-z0-9_.@-]{1,64} -n (?:[1-9]|[1-9][0-9]|100) --no-pager$/.test(command);
+ if(user==='root'||invalidCommand(command))return false;
+ return /^systemctl status [A-Za-z0-9][A-Za-z0-9_.@-]{0,63} --no-pager$/.test(command)||
+   /^journalctl -u [A-Za-z0-9][A-Za-z0-9_.@-]{0,63} -n (?:[1-9]|[1-9][0-9]|100) --no-pager$/.test(command);
 }
 async function aiReview(id) {
  const endpoint=process.env.AI_REVIEW_URL,model=process.env.AI_REVIEW_MODEL;
@@ -127,7 +150,7 @@ async function aiReview(id) {
  const j=one("SELECT * FROM jobs WHERE id=? AND status='pending'",id);
  if(!j)return;
  const t=allowed(j.agent_id,j.identity_id);
- if(!t||!leaseValid(j.lease_id,j.agent_id,j.identity_id)||!aiCandidate(j.command,t.username))return;
+ if(!t||!leaseValid(j.lease_id,j.agent_id,j.identity_id)||hardDenied(j.agent_id,j.identity_id,j.command)||manualApproval(j.agent_id,j.identity_id)||!aiCandidate(j.command,t.username))return;
  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),4000);
  try {
   const response=await fetch(endpoint,{method:'POST',redirect:'error',signal:controller.signal,
@@ -137,27 +160,38 @@ async function aiReview(id) {
     {role:'user',content:JSON.stringify({command:j.command})}
    ],temperature:0,max_tokens:50})});
   if(!await readReviewAllow(response))return;
-  if(!allowed(j.agent_id,j.identity_id)||!leaseValid(j.lease_id,j.agent_id,j.identity_id))return;
+  if(!allowed(j.agent_id,j.identity_id)||!leaseValid(j.lease_id,j.agent_id,j.identity_id)||hardDenied(j.agent_id,j.identity_id,j.command)||manualApproval(j.agent_id,j.identity_id))return;
   // Compare-and-set blocks races against revocation or human decisions.
-  const updated=exec("UPDATE jobs SET status='queued' WHERE id=? AND status='pending' AND expires>?",id,Date.now());
-  if(updated.changes!==1)return;
-  audit('ai-reviewer','approval.allow',id);
+  const queued=transaction(()=>{
+   const updated=exec("UPDATE jobs SET status='queued' WHERE id=? AND status='pending' AND expires>?",id,Date.now());
+   if(updated.changes!==1)return false;
+   audit('ai-reviewer','approval.allow',id);
+   return true;
+  });
+  if(!queued)return;
   void execute(id);
  }catch{}finally{clearTimeout(timer);}
 }
 
 function request(a,i,cmd){
- i=num(i);cmd=str(cmd,4096);
+ i=num(i);
+ // Validate without normalizing: the stored command, rule and SSH invocation
+ // must all use exactly the same bytes.
+ str(cmd,4096);
  const t=allowed(a,i),lease=activeLease(a,i);if(!t||!lease)err('Permission or active lease required',403);
- const cached=one('SELECT g.expires FROM command_grants g JOIN leases l ON l.id=g.lease_id WHERE g.agent_id=? AND g.identity_id=? AND g.lease_id=? AND g.command_hash=? AND g.expires>? AND l.revoked=0 AND l.expires>? AND l.agent_id=? AND l.identity_id=? LIMIT 1',a,i,lease.id,hash(cmd),Date.now(),Date.now(),a,i);
+ if(hardDenied(a,i,cmd))err('Command denied by policy',403);
+ const manual=manualApproval(a,i);
+ const cached=!manual&&one('SELECT g.expires FROM command_grants g JOIN leases l ON l.id=g.lease_id WHERE g.agent_id=? AND g.identity_id=? AND g.lease_id=? AND g.command_hash=? AND g.expires>? AND l.revoked=0 AND l.expires>? AND l.agent_id=? AND l.identity_id=? LIMIT 1',a,i,lease.id,hash(cmd),Date.now(),Date.now(),a,i);
  const recent=one("SELECT COUNT(*) AS n FROM audit WHERE actor=? AND action='command.request' AND ts>?",'agent:'+a,Date.now()-60000).n;
  if(recent>=60)err('Agent rate limit exceeded',429);
  const outstanding=one("SELECT COUNT(*) AS n FROM jobs WHERE agent_id=? AND status IN ('pending','queued','running')",a).n;
  if(outstanding>=50)err('Too many outstanding requests for this agent',429);
- const id=uuid(),status=(cached||classify(cmd,t.username)==='allow')?'queued':'pending';
- exec('INSERT INTO jobs(id,agent_id,identity_id,command,status,created,expires,lease_id) VALUES(?,?,?,?,?,?,?,?)',id,a,i,cmd,status,Date.now(),Date.now()+900000,lease.id);
- audit('agent:'+a,'command.request',id);
- if(status==='queued')void execute(id);else if(aiCandidate(cmd,t.username))void aiReview(id);
+ const id=uuid(),status=(!manual&&(cached||classify(cmd,t.username)==='allow'))?'queued':'pending';
+ transaction(()=>{
+  exec('INSERT INTO jobs(id,agent_id,identity_id,command,status,created,expires,lease_id) VALUES(?,?,?,?,?,?,?,?)',id,a,i,cmd,status,Date.now(),Date.now()+900000,lease.id);
+  audit('agent:'+a,'command.request',id);
+ });
+ if(status==='queued')void execute(id);else if(!manual&&aiCandidate(cmd,t.username))void aiReview(id);
  return {job_id:id,status:status==='pending'?'pending_approval':status};
 }
 async function execute(id){
@@ -165,13 +199,15 @@ async function execute(id){
  const j=one('SELECT * FROM jobs WHERE id=?',id);if(!j||j.status!=='queued')return;
  const t=allowed(j.agent_id,j.identity_id);
  if(!t||!leaseValid(j.lease_id,j.agent_id,j.identity_id)){exec("UPDATE jobs SET status='denied' WHERE id=?",id);return;}
+ if(hardDenied(j.agent_id,j.identity_id,j.command)){exec("UPDATE jobs SET status='denied' WHERE id=?",id);return;}
+ if(j.expires<=Date.now()){exec("UPDATE jobs SET status='expired' WHERE id=?",id);return;}
  const known=managedSSH.knownHostsFor(DIR,t.key_path,process.env.SSH_KNOWN_HOSTS||path.resolve(DIR,'known_hosts'));
  if(!fs.existsSync(known)||!path.isAbsolute(t.key_path)||!fs.existsSync(t.key_path)||!(/^[a-z_][a-z0-9_-]{0,31}$/.test(t.username))||!(/^[A-Za-z0-9][A-Za-z0-9.-]*$/.test(t.address))){
   exec("UPDATE jobs SET status='failed',stderr='SSH configuration invalid or missing' WHERE id=?",id);return;
  }
  const args=['-F','/dev/null','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','UserKnownHostsFile='+known,'-o','GlobalKnownHostsFile=/dev/null','-o','IdentitiesOnly=yes','-o','PasswordAuthentication=no','-o','ConnectTimeout=8','-i',t.key_path,'-p',String(t.port),'--',t.username+'@'+t.address,j.command];
  const child=spawn('/usr/bin/ssh',args,{env:{PATH:'/usr/bin:/bin',HOME:path.resolve(DIR)},stdio:['ignore','pipe','pipe'],detached:true});
- running.set(id,{child,a:j.agent_id,i:j.identity_id,leaseId:j.lease_id,reason:null});
+ running.set(id,{child,a:j.agent_id,i:j.identity_id,leaseId:j.lease_id,command:j.command,reason:null});
  exec("UPDATE jobs SET status='running' WHERE id=?",id);
  let out='',errors='';
  child.stdout.on('data',b=>out=(out+b.toString()).slice(0,65536));
@@ -183,7 +219,7 @@ async function execute(id){
  running.delete(id);
  const current=one('SELECT status FROM jobs WHERE id=?',id)?.status;
  const status=current==='cancelling'||current==='cancelled'?'cancelled':reason==='timed_out'?'timed_out':
-   (reason==='revoked'||!allowed(j.agent_id,j.identity_id)||!leaseValid(j.lease_id,j.agent_id,j.identity_id))?'revoked':
+   (reason==='revoked'||!allowed(j.agent_id,j.identity_id)||!leaseValid(j.lease_id,j.agent_id,j.identity_id)||hardDenied(j.agent_id,j.identity_id,j.command))?'revoked':
    result.code===0?'completed':'failed';
  // Publish terminal status only after audit is persisted.
  audit('system','command.finish',id);
@@ -280,7 +316,7 @@ function adminAPI(method,route,d,actor='admin'){
  }
  if(method==='GET'&&route==='/api/state')return {
   hosts:many('SELECT * FROM hosts'),identities:many('SELECT id,host_id,username,enabled FROM identities'),
-  agents:many('SELECT a.id,a.name,a.enabled,k.id key_id,k.user_id,k.name key_name,k.expires key_expires,k.revoked key_revoked,u.username owner_name FROM agents a LEFT JOIN web_keys k ON k.agent_id=a.id LEFT JOIN web_users u ON u.id=k.user_id'),grants:many('SELECT * FROM grants'),
+  agents:many('SELECT a.id,a.name,a.enabled,k.id key_id,k.user_id,k.name key_name,k.expires key_expires,k.revoked key_revoked,u.username owner_name FROM agents a LEFT JOIN web_keys k ON k.agent_id=a.id LEFT JOIN web_users u ON u.id=k.user_id'),grants:many("SELECT g.*,CASE WHEN m.agent_id IS NOT NULL THEN 'manual' ELSE 'standard' END approval_mode FROM grants g LEFT JOIN manual_command_approval m ON m.agent_id=g.agent_id AND m.identity_id=g.identity_id"),
   leases:many('SELECT * FROM leases WHERE revoked=0 AND expires>?',Date.now()),
   jobs:many('SELECT id,agent_id,identity_id,command,status,created,expires,exit_code FROM jobs ORDER BY created DESC LIMIT 100'),
   audit:many('SELECT * FROM audit ORDER BY id DESC LIMIT 100'),managed_ssh:managed.metadata()};
@@ -340,17 +376,53 @@ function adminAPI(method,route,d,actor='admin'){
   revokeLease(id);
   audit('admin','lease.revoke',id);return{ok:true};
  }
+ if(route==='/api/command-policy/mode'){
+  const a=num(d.agent_id),i=num(d.identity_id);
+  if(!['manual','standard'].includes(d.mode))err('Invalid approval mode');
+  if(!one('SELECT 1 FROM grants WHERE agent_id=? AND identity_id=?',a,i))err('Grant missing',404);
+  const manual=d.mode==='manual';
+  if(manualApproval(a,i)!==manual)transaction(()=>{
+   if(manual)exec('INSERT INTO manual_command_approval(agent_id,identity_id) VALUES(?,?)',a,i);
+   else exec('DELETE FROM manual_command_approval WHERE agent_id=? AND identity_id=?',a,i);
+   audit(actor,'policy.mode.'+d.mode,a+':'+i);
+   revoke(a,i);
+  });
+  return{ok:true,approval_mode:d.mode};
+ }
+ if(route==='/api/command-policy/deny'){
+  const a=num(d.agent_id),i=num(d.identity_id),command=d.command;
+  str(command,4096);
+  if(invalidCommand(command)||typeof d.enabled!=='boolean')err('Invalid command policy');
+  if(!one('SELECT 1 FROM grants WHERE agent_id=? AND identity_id=?',a,i))err('Grant missing',404);
+  const digest=hash(command);
+  const outstanding=d.enabled?many("SELECT id FROM jobs WHERE agent_id=? AND identity_id=? AND command=? AND status IN ('pending','queued')",a,i,command):[];
+  transaction(()=>{
+   if(d.enabled)exec('INSERT OR IGNORE INTO command_denials(agent_id,identity_id,command_hash) VALUES(?,?,?)',a,i,digest);
+   else exec('DELETE FROM command_denials WHERE agent_id=? AND identity_id=? AND command_hash=?',a,i,digest);
+   exec('DELETE FROM command_grants WHERE agent_id=? AND identity_id=? AND command_hash=?',a,i,digest);
+   for(const j of outstanding)exec("UPDATE jobs SET status='denied' WHERE id=? AND status IN ('pending','queued')",j.id);
+   audit(actor,d.enabled?'policy.deny.add':'policy.deny.remove',a+':'+i);
+  });
+  if(d.enabled)for(const [id,p] of running)if(p.a===a&&p.i===i&&p.command===command)terminate(id,'revoked');
+  return{ok:true};
+ }
  if(route==='/api/approvals'){
   const id=str(d.job_id,80),j=one("SELECT * FROM jobs WHERE id=? AND status='pending'",id);if(!j)err('Pending request not found',404);
-  if(j.expires<Date.now())err('Approval expired',409);
+  if(j.expires<=Date.now())err('Approval expired',409);
   if(d.approve===true&&(!allowed(j.agent_id,j.identity_id)||!leaseValid(j.lease_id,j.agent_id,j.identity_id)))err('Access revoked',403);
+  if(d.approve===true&&hardDenied(j.agent_id,j.identity_id,j.command))err('Command denied by policy',403);
   const status=d.approve===true?'queued':'denied';
-  if(status==='queued'&&d.minutes!==undefined){
-   const minutes=num(d.minutes,1,240);
-   exec('INSERT INTO command_grants(agent_id,identity_id,command_hash,expires,lease_id) VALUES(?,?,?,?,?) ON CONFLICT(agent_id,identity_id,command_hash) DO UPDATE SET expires=excluded.expires,lease_id=excluded.lease_id',j.agent_id,j.identity_id,hash(j.command),Math.min(Date.now()+minutes*60000,one('SELECT expires FROM leases WHERE id=?',j.lease_id).expires),j.lease_id);
-  }
-  exec("UPDATE jobs SET status=? WHERE id=? AND status='pending'",status,id);
-  audit(actor,'approval.'+status,id);if(status==='queued')void execute(id);return{status};
+  transaction(()=>{
+   const changed=exec("UPDATE jobs SET status=? WHERE id=? AND status='pending' AND expires>?",status,id,Date.now());
+   if(changed.changes!==1)err('Pending request not found or expired',409);
+   if(status==='queued'&&d.minutes!==undefined){
+    if(manualApproval(j.agent_id,j.identity_id))err('Manual policy requires a separate approval for each job',409);
+    const minutes=num(d.minutes,1,240);
+    exec('INSERT INTO command_grants(agent_id,identity_id,command_hash,expires,lease_id) VALUES(?,?,?,?,?) ON CONFLICT(agent_id,identity_id,command_hash) DO UPDATE SET expires=excluded.expires,lease_id=excluded.lease_id',j.agent_id,j.identity_id,hash(j.command),Math.min(Date.now()+minutes*60000,one('SELECT expires FROM leases WHERE id=?',j.lease_id).expires),j.lease_id);
+   }
+   audit(actor,'approval.'+status,id);
+  });
+  if(status==='queued')void execute(id);return{status};
  }
  err('Not found',404);
 }
@@ -481,13 +553,13 @@ const server=http.createServer(async(req,res)=>{
     pathname.startsWith('/api/terminal/')?'ssh:connect':
     pathname.startsWith('/api/console/')?'ssh:connect':
     pathname==='/api/state'?'web:read':
-    pathname.startsWith('/api/agents')||pathname.startsWith('/api/leases')||pathname.startsWith('/api/grants')||pathname.startsWith('/api/approvals')||pathname==='/api/jobs/cancel'?'agents:manage':
+    pathname.startsWith('/api/agents')||pathname.startsWith('/api/leases')||pathname.startsWith('/api/grants')||pathname.startsWith('/api/approvals')||pathname.startsWith('/api/command-policy/')||pathname==='/api/jobs/cancel'?'agents:manage':
     'hosts:manage';
   if(!webAuth.scope(actor,scope))return send(res,403,{error:'Permission denied'});
-  if(req.method==='POST'&&pathname==='/api/approvals'){
+  if(req.method==='POST'&&(pathname==='/api/approvals'||['/api/command-policy/deny','/api/command-policy/mode'].includes(pathname))){
    // Approvals must come from a current human browser session, never an API key.
    const approver=actor.source==='session'?webAuth.authenticate(req):null;
-   if(approver?.source!=='session'||approver.kind!=='human'||!webAuth.scope(approver,'agents:manage')||!webAuth.csrf(approver,req))
+   if(approver?.source!=='session'||approver.kind!=='human'||approver.role!=='admin'||!webAuth.scope(approver,'agents:manage')||!webAuth.csrf(approver,req))
     return send(res,403,{error:'Human administrator session required'});
    return send(res,200,adminAPI(req.method,pathname,data,'user:'+approver.id));
   }
