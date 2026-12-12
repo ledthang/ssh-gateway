@@ -1,5 +1,5 @@
 FROM node:22-alpine
-RUN apk add --no-cache openssh-client && addgroup -S gateway && adduser -S -G gateway gateway
+RUN apk add --no-cache openssh-client && addgroup -S -g 10001 gateway && adduser -S -D -u 10001 -G gateway gateway
 WORKDIR /app
 COPY package.json ./
 RUN npm install --omit=dev --ignore-scripts --no-audit --no-fund
