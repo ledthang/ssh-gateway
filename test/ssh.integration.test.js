@@ -59,6 +59,30 @@ test('real SSH: agent grant + lease + MCP command execution', {skip:!enabled}, a
     await new Promise(r=>setTimeout(r,50));
   }
   assert.equal((await call('get_job',{job_id:slow.job_id})).status,'cancelled');
+  // Human Web UI console uses administrator credentials, not an MCP agent key.
+  const apiUrl='http://127.0.0.1:'+server.address().port;
+  const adminAuth={'Authorization':'Bearer '+process.env.ADMIN_TOKEN,'Content-Type':'application/json'};
+  const run=await fetch(apiUrl+'/api/console/execute',{method:'POST',headers:adminAuth,
+    body:JSON.stringify({identity_id:i,command:'id'})});
+  assert.equal(run.status,200);
+  const consoleRun=await run.json();
+  assert.ok(consoleRun.job_id);
+  let consoleResult;
+  for(let n=0;n<100;n++){
+   const response=await fetch(apiUrl+'/api/console/jobs/'+consoleRun.job_id,{headers:adminAuth});
+   assert.equal(response.status,200);
+   consoleResult=await response.json();
+   if(!['queued','running'].includes(consoleResult.status))break;
+   await new Promise(r=>setTimeout(r,80));
+  }
+  assert.equal(consoleResult.status,'completed',JSON.stringify(consoleResult));
+  assert.match(consoleResult.stdout,/uid=/);
+  const consoleAudit=db.prepare("SELECT COUNT(*) n FROM audit WHERE action='console.finish' AND target=?").get(consoleRun.job_id).n;
+  assert.equal(consoleAudit,1);
+  const blocked=await fetch(apiUrl+'/api/console/execute',{method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({identity_id:i,command:'id'})});
+  assert.equal(blocked.status,401);
   const rootAttempt=await call('get_access_status',{identity_id:i});
   assert.equal(rootAttempt.allowed,true);
   adminAPI('POST','/api/toggle',{type:'identity',id:i,enabled:false});
