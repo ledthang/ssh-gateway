@@ -3,6 +3,7 @@ const http=require('node:http'),fs=require('node:fs'),path=require('node:path'),
 const {spawn}=require('node:child_process');
 const reviewerSettings=require('./ai-review-settings');
 const approval=require('./command-approval');
+const discordApproval=require('./discord-approval');
 const {DatabaseSync}=require('node:sqlite');
 const DIR=process.env.DATA_DIR||'./data',PORT=Number(process.env.PORT||3000),BIND=process.env.BIND||'127.0.0.1';
 const MCP_PORT=Number(process.env.MCP_PORT||3001),MCP_BIND=process.env.MCP_BIND||'127.0.0.1';
@@ -384,7 +385,7 @@ function revokeConsole(identityId=null){
  }
 }
 
-function adminAPI(method,route,d,actor='admin'){
+function adminAPI(method,route,d,actor='admin',source=null){
  if(method==='POST'&&route==='/api/console/execute'){
   const identity=num(d.identity_id),command=str(d.command,4096);
   if(!consoleTarget(identity))err('Host or SSH identity disabled',403);
@@ -517,6 +518,7 @@ function adminAPI(method,route,d,actor='admin'){
     exec('INSERT INTO command_grants(agent_id,identity_id,command_hash,expires,lease_id) VALUES(?,?,?,?,?) ON CONFLICT(agent_id,identity_id,command_hash) DO UPDATE SET expires=excluded.expires,lease_id=excluded.lease_id',j.agent_id,j.identity_id,hash(j.command),Math.min(Date.now()+minutes*60000,one('SELECT expires FROM leases WHERE id=?',j.lease_id).expires),j.lease_id);
    }
    audit(actor,'approval.'+status,id);
+   if(source)audit(actor,'approval.discord',JSON.stringify({job:id,decision:status,discord_id:source.discord_id,channel_id:source.channel_id}));
   });
   if(status==='queued')void execute(id);return{status};
  }
@@ -654,6 +656,18 @@ const server=http.createServer(async(req,res)=>{
   if(pathname==='/api/auth/me')return send(res,200,webAuth.read(actor,pathname));
   if(pathname==='/api/auth/session'&&req.method==='GET')return send(res,200,webAuth.rotateCsrf(actor));
   if(pathname==='/api/auth/password'){if(req.method!=='POST')return send(res,405,{error:'POST required'});const result=webAuth.api(actor,pathname,data);audit('user:'+actor.id,'web.password.change',actor.id);return send(res,200,result);}
+  if(pathname==='/api/settings/discord'||pathname==='/api/settings/discord/test'){
+   if(actor.source!=='session'||actor.kind!=='human'||actor.role!=='admin'||!webAuth.stillActive(actor)||!webAuth.scope(actor,'agents:manage'))return send(res,403,{error:'Human administrator session required'});
+   if(req.method==='GET'&&pathname==='/api/settings/discord')return send(res,200,discord.summary());
+   if(req.method!=='POST')return send(res,405,{error:'POST required'});
+   if(pathname.endsWith('/test')){
+    if(data.revision!==discord.summary().revision)return send(res,409,{error:'Discord settings changed'});
+    const result=await discord.test();
+    if(!webAuth.stillActive(actor)||data.revision!==discord.summary().revision)return send(res,409,{error:'Session or settings changed'});
+    audit('user:'+actor.id,'discord.connection.'+(result.ok?'passed':'failed'),'discord');return send(res,200,result);
+   }
+   transaction(()=>{discord.save(data);audit('user:'+actor.id,'discord.settings.update','discord');});discord.changed();return send(res,200,discord.summary());
+  }
   if(pathname==='/api/settings/reviewer'||pathname==='/api/settings/reviewer/test'){
    const current=actor.source==='session'?webAuth.authenticate(req):null;
    if(current?.source!=='session'||current.kind!=='human'||current.role!=='admin'||!webAuth.scope(current,'agents:manage')||
@@ -743,11 +757,20 @@ const server=http.createServer(async(req,res)=>{
 webFeatures=require('./web-features').installWebFeatures(server,{db,DIR,one,many,exec,audit,webAuth});
 server.webFeatures=webFeatures;
 server.auth=webAuth;
+const discord=discordApproval.install({db,dir:DIR,transaction,audit,
+ adminId:name=>one("SELECT id FROM web_users WHERE username=? AND kind='human' AND role='admin' AND enabled=1 AND must_change=0",name)?.id,
+ inspect:id=>{const j=one('SELECT * FROM jobs WHERE id=?',id);if(!j)return null;const t=allowed(j.agent_id,j.identity_id),principal=activeAgent('id',j.agent_id);return {...j,binding:validJob(j,t,false)&&!hardDenied(j.agent_id,j.identity_id,j.command)?reviewBinding(j,t):null,owner_id:principal?.user_id,target:t?t.username+'@'+t.address+':'+t.port:'Unavailable',requester:principal?.name,reason:one('SELECT reason FROM command_reviews WHERE job_id=?',id)?.reason};},
+ decide:({job_id,binding,user_id,approve,discord_id,channel_id})=>{
+  const j=one("SELECT * FROM jobs WHERE id=? AND status='pending'",job_id),t=j&&allowed(j.agent_id,j.identity_id);
+  if(!j||j.expires<=Date.now()||!standingReviewer(j.agent_id,user_id)||!validJob(j,t,false)||hardDenied(j.agent_id,j.identity_id,j.command)||reviewBinding(j,t)!==binding)err('Request unavailable',403);
+  return adminAPI('POST','/api/approvals',{job_id,approve},'user:'+user_id,{discord_id,channel_id});
+ }});
 // Explicit shutdown is required before closing SQLite (in tests and service
 // lifecycle), because unref'd maintenance timers still fire while sockets live.
 server.shutdown=async()=>{
  clearInterval(leaseMonitor);
  clearInterval(queueMonitor);
+ await discord.shutdown();
  await webFeatures.shutdown();
  if(mcpServer.listening)await new Promise(resolve=>mcpServer.close(resolve));
 };

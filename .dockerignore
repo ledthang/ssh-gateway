@@ -39,3 +39,5 @@ known_hosts
 
 !COMMAND_APPROVAL.md
 !command-approval.js
+
+!discord-approval.js
