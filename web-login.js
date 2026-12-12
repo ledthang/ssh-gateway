@@ -1,96 +1,68 @@
 'use strict';
-/* Shared Web login for SSH Gateway. Session cookies are HttpOnly and never kept in JS. */
 const GatewayAuth=(()=>{
- let csrf='',current=null,readyResolve;
- const ready=new Promise(resolve=>{readyResolve=resolve;});
- const make=(tag,content)=>{const el=document.createElement(tag);if(content!==undefined)el.textContent=content;return el;};
- const overlay=make('div');overlay.id='gateway-login';
- overlay.style.cssText='position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#080f1d;z-index:10000;font:15px system-ui;color:#e2e8f0';
- const panel=make('div');panel.style.cssText='width:min(430px,95vw);background:#131e2f;border:1px solid #3b4f6f;border-radius:12px;padding:24px;box-shadow:0 20px 70px #0008;';
- const title=make('h2','SSH Gateway · Login');
- const details=make('p','Sign in with your Web user account.');
- const form=make('form');
- const user=make('input'),password=make('input'),currentPassword=make('input'),newPassword=make('input');
- user.placeholder='Username';user.autocomplete='username';user.required=true;user.value='admin';
- password.type='password';password.placeholder='Password';password.autocomplete='current-password';password.required=true;
- currentPassword.type='password';currentPassword.placeholder='Current password';currentPassword.autocomplete='current-password';
- newPassword.type='password';newPassword.placeholder='New password (12+ characters)';newPassword.autocomplete='new-password';
- const button=make('button','Sign in');button.type='submit';
- const error=make('div');error.style.cssText='color:#fca5a5;margin-top:12px;white-space:pre-wrap';
- for(const el of [user,password,currentPassword,newPassword])el.style.cssText='display:block;width:100%;padding:11px;margin:10px 0;background:#1e293b;border:1px solid #64748b;border-radius:7px;color:white;box-sizing:border-box';
- form.append(user,password,currentPassword,newPassword,button,error);panel.append(title,details,form);overlay.append(panel);
- // Hidden required controls prevent HTML form submission, even when not visible.
- // Switch both visibility and validation as one atomic mode transition.
- function mode(change){
-  changing=change;
-  user.style.display=change?'none':'block';
-  password.style.display=change?'none':'block';
-  user.required=!change;
-  password.required=!change;
-  currentPassword.style.display=change?'block':'none';
-  newPassword.style.display=change?'block':'none';
-  currentPassword.required=change;
-  newPassword.required=change;
-  if(change){
-   newPassword.minLength=12;
-   currentPassword.focus();
-  }else user.focus();
-  title.textContent=change?'Change initial password':'SSH Gateway · Login';
-  button.textContent=change?'Change password':'Sign in';
- }
- let changing=false;
- mode(false);
+ let csrf='',current=null,resolveReady,navigating=false;
+ const ready=new Promise(resolve=>{resolveReady=resolve;});
+ const $=id=>document.getElementById(id);
+ const loginPage=location.pathname==='/login';
+ const destination=new URLSearchParams(location.search).get('next')==='/admin'?'/admin':'/';
+ function go(path){if(!navigating){navigating=true;location.replace(path);}}
+ function signIn(){document.documentElement.classList.remove('gateway-authenticated');go('/login?next='+encodeURIComponent(location.pathname==='/admin'?'/admin':'/'));}
  async function json(url,options={}){
-  const response=await fetch(url,{credentials:'same-origin',...options});
-  const value=await response.json();
-  if(!response.ok)throw Error(value.error||'HTTP '+response.status);
+  let response;
+  try{response=await fetch(url,{credentials:'same-origin',cache:'no-store',...options});}
+  catch{throw Error('Cannot reach SSH Gateway. Check your connection and retry.');}
+  const value=await response.json().catch(()=>({}));
+  if(!response.ok)throw Object.assign(Error(value.error||'HTTP '+response.status),{status:response.status});
   return value;
  }
- function authenticated(u){
-  current=u;overlay.style.display='none';document.documentElement.classList.add('gateway-authenticated');readyResolve(u);
-  window.dispatchEvent(new CustomEvent('gateway-authenticated',{detail:u}));
- }
- function show(){document.documentElement.classList.remove('gateway-authenticated');overlay.style.display='flex';}
- async function establish(){
-  try{
-   const session=await json('/api/auth/session');
-   csrf=session.csrf;
-   if(session.user.must_change){mode(true);details.textContent='Enter your current password and choose a new one (12+ characters).';show();return;}
-   authenticated(session.user);
-  }catch{show();}
- }
- form.addEventListener('submit',async e=>{
-  e.preventDefault();error.textContent='';button.disabled=true;
-  try{
-   if(changing){
-    await request('/api/auth/password',{current_password:currentPassword.value,new_password:newPassword.value});
-    currentPassword.value='';newPassword.value='';
-    mode(false);
-    const session=await json('/api/auth/session');csrf=session.csrf;authenticated(session.user);
-   }else{
-    const result=await json('/api/auth/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({username:user.value,password:password.value})});
-    password.value='';csrf=result.csrf;
-    if(result.user.must_change){
-     mode(true);details.textContent='Re-enter the temporary password and set a new one (12+ characters).';
-    }else authenticated(result.user);
-   }
-  }catch(err){error.textContent=err.message;}finally{button.disabled=false;}
- });
+ async function session(){const result=await json('/api/auth/session');csrf=result.csrf;current=result.user;return current;}
  async function request(url,payload){
-  const result=await json(url,{method:payload===undefined?'GET':'POST',
-    headers:payload===undefined?{}:{'content-type':'application/json','x-csrf-token':csrf},
-    body:payload===undefined?undefined:JSON.stringify(payload)});
-  return result;
+  try{return await json(url,{method:payload===undefined?'GET':'POST',headers:payload===undefined?{}:{'content-type':'application/json','x-csrf-token':csrf},body:payload===undefined?undefined:JSON.stringify(payload)});}
+  catch(e){if(e.status===401&&!loginPage)signIn();throw e;}
  }
  async function logout(){
-  try{await request('/api/auth/logout',{});}catch{}
-  csrf='';current=null;show();location.reload();
+  try{await request('/api/auth/logout',{});csrf='';current=null;signIn();}
+  catch(e){if(e.status===401)signIn();else alert(e.message);}
  }
- function init(){
-  document.body.append(overlay);
-  show();
-  establish();
+ async function initWorkspace(){
+  try{const user=await session();if(user.must_change)return signIn();document.documentElement.classList.add('gateway-authenticated');resolveReady(user);window.dispatchEvent(new CustomEvent('gateway-authenticated',{detail:user}));}
+  catch(e){if(e.status===401||e.status===403)return signIn();const status=$('sessionLoading');if(status)status.textContent=e.message+' Refresh to retry.';}
  }
+ async function initLogin(){
+  const login=$('loginForm'),change=$('passwordForm'),error=$('authError'),loading=$('authLoading');
+  const showError=msg=>{error.hidden=!msg;error.textContent=msg||'';};
+  function mode(changing,temporary=''){
+   login.hidden=changing;change.hidden=!changing;loading.hidden=true;
+   $('loginTitle').textContent=changing?'Choose a new password':'Sign in';
+   $('loginSubtitle').textContent=changing?'Complete your first-time account setup.':'Connect to your remote systems.';
+   if(changing){$('currentPassword').value=temporary;$('newPassword').focus();}else $('username').focus();
+  }
+  async function busy(form,fn){
+   const submit=form.querySelector('button[type=submit]');if(submit.disabled)return;
+   submit.disabled=true;showError('');
+   try{await fn();}catch(e){showError(e.message);}finally{submit.disabled=false;}
+  }
+  login.addEventListener('submit',e=>{e.preventDefault();void busy(login,async()=>{
+   const temporary=$('loginPassword').value;
+   const result=await json('/api/auth/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({username:$('username').value,password:temporary})});
+   csrf=result.csrf;
+   let user;try{user=await session();}catch(e){if(e.status===401)throw Error('Session cookie was not retained. Check HTTPS and WEB_SECURE_COOKIE.');throw e;}
+   $('loginPassword').value='';if(user.must_change)mode(true,temporary);else go(destination);
+  });});
+  change.addEventListener('submit',e=>{e.preventDefault();void busy(change,async()=>{
+   const password=$('newPassword').value;
+   if(password!==$('confirmPassword').value)throw Error('New passwords do not match.');
+   if(password.length<12)throw Error('Use at least 12 characters.');
+   if(password===$('currentPassword').value)throw Error('Choose a different password.');
+   try{await request('/api/auth/password',{current_password:$('currentPassword').value,new_password:password});}
+   catch(e){try{if(!(await session()).must_change){go(destination);return;}}catch{}throw e;}
+   change.reset();go(destination);
+  });});
+  $('cancelPassword').addEventListener('click',async()=>{try{await request('/api/auth/logout',{});csrf='';current=null;change.reset();mode(false);}catch(e){if(e.status===401){mode(false);return;}showError(e.message);}});
+  try{const user=await session();if(user.must_change)mode(true);else go(destination);}
+  catch(e){mode(false);if(e.status!==401)showError(e.message);}
+ }
+ function init(){if(loginPage)void initLogin();else void initWorkspace();}
  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init,{once:true});else init();
- return {request,ready,logout,user:()=>current,show};
+ return {request,ready,logout,user:()=>current,show:signIn};
 })();

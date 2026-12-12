@@ -1,6 +1,7 @@
 'use strict';
 const crypto=require('node:crypto');
 const N=Date.now,random=()=>crypto.randomBytes(32).toString('base64url'),digest=s=>crypto.createHash('sha256').update(s).digest('hex');
+const csrfFor=token=>digest('ssh-gateway/csrf/v2:'+token);
 const SCOPES=['web:read','ssh:connect','sftp:read','sftp:write','hosts:manage','users:manage','agents:manage','mcp:call'];
 const fail=(msg,status=400)=>{const e=Error(msg);e.status=status;throw e};
 function hashPassword(p){
@@ -53,7 +54,7 @@ function install(db,log=console.log){
   const cookie=(req.headers.cookie||'').match(/(?:^|;\s*)sg_session=([A-Za-z0-9_-]{32,})/);
   if(!cookie)return null;
   const row=get('SELECT u.*,s.csrf FROM web_sessions s JOIN web_users u ON u.id=s.user_id WHERE s.hash=? AND s.expires>? AND u.enabled=1',digest(cookie[1]),N());
-  return row?{...row,source:'session',sessionHash:digest(cookie[1])}:null;
+  return row?{...row,source:'session',sessionHash:digest(cookie[1]),csrfToken:csrfFor(cookie[1])}:null;
  };
  const scope=(actor,permission)=>{
   if(!actor?.enabled)return false;
@@ -84,7 +85,7 @@ function install(db,log=console.log){
    fail('Invalid username or password',401);
   }
   run('DELETE FROM web_attempts WHERE username=?',name);
-  const id=random(),c=random();
+  const id=random(),c=csrfFor(id);
   run('INSERT INTO web_sessions(hash,user_id,csrf,expires) VALUES(?,?,?,?)',digest(id),row.id,digest(c),N()+12*3600000);
   cookie(res,id,false);
   return {user:user(row.id),csrf:c,expires:N()+12*3600000};
@@ -92,8 +93,9 @@ function install(db,log=console.log){
  const logout=(res,a)=>{if(a.source==='session')run('DELETE FROM web_sessions WHERE hash=?',a.sessionHash);cookie(res,'',true);return{ok:true}};
  const rotateCsrf=a=>{
   if(a.source!=='session')fail('Browser session required',403);
-  const csrf=random();
-  run('UPDATE web_sessions SET csrf=? WHERE hash=?',digest(csrf),a.sessionHash);
+  const csrf=a.csrfToken;
+  // Migrate legacy sessions once; concurrent tabs now share the same CSRF token.
+  if(a.csrf!==digest(csrf))run('UPDATE web_sessions SET csrf=? WHERE hash=?',digest(csrf),a.sessionHash);
   return {user:user(a.id),csrf};
  };
  const mustAdmin=a=>{if(!scope(a,'users:manage'))fail('Admin permission required',403)};

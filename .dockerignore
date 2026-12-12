@@ -10,6 +10,7 @@
 !bin/reset-admin.js
 !web-features.js
 !app.html
+!login.html
 !ui.html
 
 # Local secrets and runtime data are never build inputs.

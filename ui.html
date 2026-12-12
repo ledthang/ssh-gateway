@@ -16,10 +16,12 @@ input{min-width:120px}input[type=number]{width:80px;min-width:40px}
 @media(max-width:760px){.sidebar{grid-template-columns:1fr}}
 .terminal-input{width:75%;flex:1}.console-options{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 code{font-family:monospace}
-</style><style>html:not(.gateway-authenticated) body > :not(#gateway-login){display:none!important}</style></head><body>
-<header><h1>SSH Gateway</h1><div class="controls"><span id="whoami"></span><button id="signout" type="button">Log out</button><button id="refresh">Refresh</button></div></header>
-<p>Web-based SSH host manager and command console. MCP is an optional agent integration.</p>
-<section>
+</style><style>[hidden]{display:none!important}#sessionLoading{position:fixed;inset:0;display:grid;place-items:center;background:#0d1117;color:#a0aec1;z-index:1000}html.gateway-authenticated #sessionLoading{display:none}html:not(.gateway-authenticated) body > :not(#sessionLoading){visibility:hidden}button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible{outline:2px solid #80b5ff;outline-offset:2px}.brand{display:flex;align-items:center;gap:10px;color:#e4ebf4;text-decoration:none;white-space:nowrap}.brand-mark{display:grid;place-items:center;background:#233d63;color:#a3caff;font:bold 17px monospace;width:34px;height:34px;border-radius:7px}.view-nav{display:flex;gap:5px;flex-wrap:wrap}.view-nav button{border-color:transparent;background:transparent;color:#9eacc1}.view-nav button.active{background:#243650;border-color:#405779;color:#e9f1ff}.quiet{background:transparent;border:0}.workspace-page header,.admin-page header{position:sticky;top:0;z-index:10;background:#131b27;border-bottom:1px solid #2a3546;padding:12px 18px;gap:13px}table{font-size:13px}th{font-size:11px;text-transform:uppercase;color:#a0aec1;letter-spacing:.5px}button{white-space:nowrap}a{color:#9ec5ff}h2{letter-spacing:-.15px}
+body.admin-page{max-width:none;padding:0;background:#0d1117}.admin-page .admin-layout{display:grid;grid-template-columns:220px minmax(0,1fr);min-height:calc(100dvh - 62px)}.admin-page .admin-nav{position:sticky;top:62px;align-self:start;display:flex;flex-direction:column;gap:6px;padding:20px 12px}.admin-page .admin-nav button{text-align:left}.admin-content{max-width:1500px;padding:20px 24px;min-width:0}.admin-content h2{margin:0 0 14px;font-size:16px}.admin-content section{background:#151e2b;border:1px solid #2b3747;margin:0 0 14px;padding:18px}.admin-content .controls{gap:10px;align-items:center}.admin-content .controls input,.admin-content .controls select{flex:1;min-width:140px;max-width:100%}.admin-content .controls button{flex:0 0 auto}.admin-content .table-scroll,.admin-content #userList,.admin-content #groupsList,.admin-content #userGrants,.admin-content #keysList{overflow:auto;max-width:100%;margin-top:12px}.admin-content td button{margin:2px;padding:5px 8px;font-size:12px}.notice{overflow-wrap:anywhere;margin-bottom:14px}.admin-content label{font-size:12px}@media(max-width:800px){.admin-page .admin-layout{grid-template-columns:1fr}.admin-page .admin-nav{position:static;flex-direction:row;flex-wrap:wrap}.admin-content{padding:12px}.admin-page header{flex-wrap:wrap}}
+</style></head><body class="admin-page"><div id="sessionLoading" role="status">Opening administration…</div>
+<header><a class="brand" href="/"><span class="brand-mark">&gt;_</span><h1>SSH Gateway</h1></a><span class="muted">/ Administration</span><div class="controls"><span id="whoami"></span><button id="signout" type="button">Log out</button><button id="refresh">Refresh</button></div></header>
+<div class="admin-layout"><nav class="admin-nav view-nav" aria-label="Administration"><a href="/" style="padding:8px 12px">← Workspace</a><button data-admin-view="hosts" class="active">Hosts & identities</button><button data-admin-view="users">Users & groups</button><button data-admin-view="agents">MCP agents & access</button><button data-admin-view="activity">Activity & audit</button><button data-admin-view="console">Command console</button></nav><main class="admin-content"><h2 id="adminTitle">Hosts & identities</h2>
+<section data-admin-pane="console" hidden>
 <h2>SSH Command Console <small>(non-interactive, experimental)</small></h2>
 <div class="sidebar"><div><label for="consoleIdentity">Host / SSH user</label>
 <select id="consoleIdentity" style="width:100%"></select>
@@ -31,15 +33,15 @@ code{font-family:monospace}
 <form id="consoleForm" class="console-options" style="margin-top:10px"><span>$</span><input class="terminal-input" id="consoleCommand" autocomplete="off" required placeholder="uptime"><button>Run</button></form>
 <small>Each command is a separate SSH execution. No persistent shell, interactive prompts, SFTP, or port forwarding yet.</small>
 </div></div></section>
-<p>Human users authenticate using HttpOnly browser sessions. Service users authenticate using individually scoped API keys. Never expose this admin interface directly to the internet.</p>
-<div id="notice" class="notice"></div>
-<section><h2>Register host</h2><form id="hostForm" class="controls"><input name="name" required placeholder="e.g. example-host"><input name="address" required placeholder="192.0.2.10"><input name="port" type="number" value="22" min="1" max="65535"><button>Add disabled host</button></form></section>
-<section><h2>Register SSH identity</h2><form id="identityForm" class="controls"><input name="host_id" type="number" required placeholder="Host ID"><input name="username" required placeholder="e.g. operator"><input name="key_path" required placeholder="/secrets/id_ed25519"><button>Add disabled identity</button></form></section>
-<section><h2>Register agent</h2><form id="agentForm" class="controls"><input name="name" required placeholder="Agent name"><button>Create API key</button></form><small>New API key displayed once. Copy it to your agent secret manager.</small></section>
-<section><h2>Permissions</h2><form id="grantForm" class="controls"><input name="agent_id" type="number" required placeholder="Agent ID"><input name="identity_id" type="number" required placeholder="Identity ID"><select name="enabled"><option value="true">Allow</option><option value="false">Deny</option></select><button>Set grant</button></form></section>
-<section><h2>Temporary access</h2><form id="leaseForm" class="controls"><input name="agent_id" type="number" required placeholder="Agent ID"><input name="identity_id" type="number" required placeholder="Identity ID"><select name="minutes"><option>5</option><option>15</option><option selected>30</option><option>60</option><option>240</option></select><button>Create lease</button></form></section>
 
-<section>
+<div id="notice" class="notice"></div>
+<section data-admin-pane="hosts"><h2>Register host</h2><form id="hostForm" class="controls"><input name="name" required placeholder="e.g. example-host"><input name="address" required placeholder="192.0.2.10"><input name="port" type="number" value="22" min="1" max="65535"><button>Add disabled host</button></form></section>
+<section data-admin-pane="hosts"><h2>Register SSH identity</h2><form id="identityForm" class="controls"><input name="host_id" type="number" required placeholder="Host ID"><input name="username" required placeholder="e.g. operator"><input name="key_path" required placeholder="/secrets/id_ed25519"><button>Add disabled identity</button></form></section>
+<section data-admin-pane="agents" hidden><h2>Register agent</h2><form id="agentForm" class="controls"><input name="name" required placeholder="Agent name"><button>Create API key</button></form><small>New API key displayed once. Copy it to your agent secret manager.</small></section>
+<section data-admin-pane="agents" hidden><h2>Permissions</h2><form id="grantForm" class="controls"><input name="agent_id" type="number" required placeholder="Agent ID"><input name="identity_id" type="number" required placeholder="Identity ID"><select name="enabled"><option value="true">Allow</option><option value="false">Deny</option></select><button>Set grant</button></form></section>
+<section data-admin-pane="agents" hidden><h2>Temporary access</h2><form id="leaseForm" class="controls"><input name="agent_id" type="number" required placeholder="Agent ID"><input name="identity_id" type="number" required placeholder="Identity ID"><select name="minutes"><option>5</option><option>15</option><option selected>30</option><option>60</option><option>240</option></select><button>Create lease</button></form></section>
+
+<section data-admin-pane="users" hidden>
  <h2>Users, Groups & Service Accounts</h2>
  <form id="userForm" class="controls">
   <input name="username" placeholder="username" required>
@@ -79,11 +81,43 @@ code{font-family:monospace}
  <div id="keysList"></div>
 </section>
 
-<div id="tables"></div>
-<script src="/web-login.js"></script><script>
+<div id="tables"></div></main></div>
+<script src="/web-login.js?v=3"></script><script>
 'use strict';
 
 const $=id=>document.getElementById(id),text=(tag,value)=>{const e=document.createElement(tag);e.textContent=String(value??'');return e};
+const titles={hosts:'Hosts & identities',users:'Users & groups',agents:'MCP agents & access',activity:'Activity & audit',console:'Command console'};
+let adminView=titles[location.hash.slice(1)]?location.hash.slice(1):'hosts',latestState={hosts:[],identities:[],agents:[]},latestUsers=[],latestGroups=[];
+function showAdmin(view){
+ adminView=titles[view]?view:'hosts';$('adminTitle').textContent=titles[adminView];
+ for(const pane of document.querySelectorAll('[data-admin-pane]'))pane.hidden=pane.dataset.adminPane!==adminView;
+ for(const b of document.querySelectorAll('[data-admin-view]')){b.classList.toggle('active',b.dataset.adminView===adminView);b.setAttribute('aria-pressed',String(b.dataset.adminView===adminView));}
+}
+for(const b of document.querySelectorAll('[data-admin-view]'))b.addEventListener('click',()=>{history.replaceState(null,'','#'+b.dataset.adminView);showAdmin(b.dataset.adminView);});
+showAdmin(adminView);
+function choose(formId,name,items,label,placeholder){
+ const old=$(formId).elements.namedItem(name),selected=old.value;
+ let select=old;
+ if(old.tagName!=='SELECT'){select=document.createElement('select');select.name=name;select.required=true;select.setAttribute('aria-label',placeholder);old.replaceWith(select);}
+ select.replaceChildren(new Option(placeholder,''));
+ for(const item of items)select.add(new Option(label(item),String(item.id)));
+ if([...select.options].some(o=>o.value===selected))select.value=selected;
+}
+const identityLabel=i=>(latestState.hosts.find(h=>h.id===i.host_id)?.name||'Host')+' / '+i.username;
+function refreshChoices(){
+ choose('identityForm','host_id',latestState.hosts,h=>h.name+' · '+h.address,'Choose host');
+ for(const f of ['grantForm','leaseForm']){
+  choose(f,'agent_id',latestState.agents,a=>a.name,'Choose agent');
+  choose(f,'identity_id',latestState.identities,identityLabel,'Choose SSH identity');
+ }
+ choose('membershipForm','user_id',latestUsers,u=>u.username,'Choose user');
+ choose('membershipForm','group_id',latestGroups,g=>g.name,'Choose group');
+ choose('apiKeyForm','user_id',latestUsers,u=>u.username+' · '+u.kind,'Choose key owner');
+ choose('userGrantForm','identity_id',latestState.identities,identityLabel,'Choose SSH identity');
+ const kind=$('userGrantForm').elements.namedItem('subject_type').value;
+ choose('userGrantForm','subject_id',kind==='user'?latestUsers:latestGroups,u=>u.username||u.name,'Choose '+kind);
+}
+$('userGrantForm').elements.namedItem('subject_type').addEventListener('change',()=>{$('userGrantForm').elements.namedItem('subject_id').value='';refreshChoices();});
 function notify(v){$('notice').textContent=typeof v==='string'?v:JSON.stringify(v,null,2);}
 async function api(route,data){return GatewayAuth.request(route,data);}
 async function action(route,data){try{const value=await api(route,data);notify(value);await refresh();}catch(e){notify(e.message);}}
@@ -101,6 +135,7 @@ function button(label,onClick){
  const b=text('button',label);b.type='button';b.addEventListener('click',onClick);return b;
 }
 function render(state){
+ latestState=state;refreshChoices();
  const choices=$('consoleIdentity');const previous=choices.value;choices.replaceChildren();
  const enabledHosts=new Map(state.hosts.filter(h=>h.enabled).map(h=>[h.id,h]));
  for(const identity of state.identities.filter(i=>i.enabled&&enabledHosts.has(i.host_id))){
@@ -111,7 +146,7 @@ function render(state){
 
  const root=$('tables');root.replaceChildren();
  for(const [name,cols] of Object.entries(schema)){
-  const section=document.createElement('section'),heading=text('h2',name[0].toUpperCase()+name.slice(1));section.append(heading);
+  const section=document.createElement('section'),heading=text('h2',name[0].toUpperCase()+name.slice(1));section.dataset.adminPane=['hosts','identities'].includes(name)?'hosts':['agents','grants','leases'].includes(name)?'agents':'activity';section.hidden=section.dataset.adminPane!==adminView;section.append(heading);
   const table=document.createElement('table'),head=document.createElement('tr');
   for(const col of cols)head.append(text('th',col));head.append(text('th','Actions'));table.append(head);
   for(const item of state[name]||[]){
@@ -139,7 +174,7 @@ function render(state){
    }
    tr.append(actions);table.append(tr);
   }
-  section.append(table);root.append(section);
+  const wrap=document.createElement('div');wrap.className='table-scroll';wrap.append(table);section.append(wrap);root.append(section);
  }
 }
 async function refresh(){try{render(await api('/api/state'));}catch(e){notify(e.message);}}
@@ -206,14 +241,14 @@ async function refreshIdentities(){
  try{
   const [users,groups,members,grants]=await Promise.all([
    api('/api/users'),api('/api/groups'),api('/api/groups/members'),api('/api/users/grants')]);
+  latestUsers=users;latestGroups=groups;refreshChoices();
   createTable('userList',users,['id','username','kind','role','enabled','must_change'],(item,td)=>{
    td.append(button(item.enabled?'Disable':'Enable',()=>action('/api/users/update',{id:item.id,enabled:!item.enabled})));
    if(item.kind==='human')td.append(button('Reset password',()=>action('/api/users/reset',{id:item.id})));
-   td.append(button('Role',async()=>{
-    const role=prompt('Role: admin / operator / viewer',item.role);
-    if(role)await action('/api/users/update',{id:item.id,role});
-   }));
-   td.append(button('API keys',()=>void refreshKeys(item.id)));
+   const role=document.createElement('select');role.setAttribute('aria-label','Role for '+item.username);
+   for(const name of (item.kind==='service'?['viewer','operator']:['viewer','operator','admin']))role.add(new Option(name,name));
+   role.value=item.role;role.addEventListener('change',async()=>{await action('/api/users/update',{id:item.id,role:role.value});await refreshIdentities();});td.append(role);
+   td.append(button('API keys',()=>{$('apiKeyForm').elements.namedItem('user_id').value=String(item.id);void refreshKeys(item.id);$('apiKeyForm').scrollIntoView({block:'nearest'});}));
   });
   createTable('groupsList',groups.map(g=>({...g,members:members.filter(m=>m.group_id===g.id).map(m=>m.user_id)})),['id','name','description','members']);
   createTable('userGrants',grants,['identity_id','subject_type','subject_id'],(g,td)=>{

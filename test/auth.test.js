@@ -32,6 +32,12 @@ test('login, session/csrf, human and service users, groups and scoped keys',asyn
  const header={'cookie':cookie,'x-csrf-token':csrf};
  const denied=await post('/api/users',{username:'new-operator'},header);
  assert.equal(denied.status,403,'bootstrap password must be changed first');
+ const bootstrapPage=await fetch(base()+'/',{headers:{cookie},redirect:'manual'});
+ assert.equal(bootstrapPage.status,303);
+ const sessionA=await fetch(base()+'/api/auth/session',{headers:{cookie}}).then(r=>r.json());
+ const sessionB=await fetch(base()+'/api/auth/session',{headers:{cookie}}).then(r=>r.json());
+ assert.equal(sessionA.csrf,csrf,'refresh must not invalidate the original login CSRF token');
+ assert.equal(sessionB.csrf,csrf,'concurrent tabs share a stable CSRF token');
  const wrongCsrf=await post('/api/auth/password',{current_password:bootstrap,new_password:'A_New_Secure_Password_0123'},{cookie});
  assert.equal(wrongCsrf.status,403);
  const changed=await post('/api/auth/password',{current_password:bootstrap,new_password:'A_New_Secure_Password_0123'},header);

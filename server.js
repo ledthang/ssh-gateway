@@ -367,6 +367,7 @@ function tool(a,name,args){
 async function read(req){let s='';for await(const b of req){s+=b;if(s.length>65536)err('Payload too large',413);}try{return s?JSON.parse(s):{}}catch{err('Invalid JSON');}}
 async function readWithLimit(req,limit){let raw='';for await(const chunk of req){raw+=chunk;if(Buffer.byteLength(raw)>limit)err('Payload too large',413);}try{return raw?JSON.parse(raw):{}}catch{err('Invalid JSON',400);}}
 function send(res,status,obj){res.writeHead(status,{'content-type':'application/json','cache-control':'no-store','x-content-type-options':'nosniff'});res.end(JSON.stringify(obj));}
+const LOGIN_UI=fs.readFileSync(path.join(__dirname,'login.html'),'utf8');
 const ADMIN_UI=fs.readFileSync(path.join(__dirname,'ui.html'),'utf8');
 const APP_UI=fs.readFileSync(path.join(__dirname,'app.html'),'utf8');
 let webFeatures;
@@ -385,10 +386,21 @@ const server=http.createServer(async(req,res)=>{
     'x-content-type-options':'nosniff','cache-control':pathname==='/web-login.js'?'no-store':'public,max-age=3600'});
    return fs.createReadStream(publicAssets[pathname]).pipe(res);
   }
-  if(req.method==='GET'&&(pathname==='/'||pathname==='/admin')){
+  if(req.method==='GET'&&['/','/admin','/login'].includes(pathname)){
+   const browser=webAuth.authenticate(req),signedIn=browser?.source==='session'&&!browser.must_change;
+   const next=url.searchParams.get('next')==='/admin'?'/admin':'/';
+   if(pathname!=='/login'&&!signedIn){
+    res.writeHead(303,{location:'/login?next='+encodeURIComponent(pathname),'cache-control':'no-store'});return res.end();
+   }
+   if(pathname==='/login'&&signedIn){
+    res.writeHead(303,{location:next,'cache-control':'no-store'});return res.end();
+   }
+   if(pathname==='/admin'&&browser.role!=='admin'){
+    res.writeHead(303,{location:'/','cache-control':'no-store'});return res.end();
+   }
    res.writeHead(200,{'content-type':'text/html; charset=utf-8','cache-control':'no-store','x-frame-options':'DENY',
-    'content-security-policy':"default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self' ws: wss:; font-src 'self'; base-uri 'none'; frame-ancestors 'none'"});
-   return res.end(pathname==='/'?APP_UI:ADMIN_UI);
+    'content-security-policy':"default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self' ws: wss:; font-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"});
+   return res.end(pathname==='/login'?LOGIN_UI:pathname==='/'?APP_UI:ADMIN_UI);
   }
   if(!pathname.startsWith('/api/')&&pathname!=='/mcp')return send(res,404,{error:'Not found'});
   if(req.method!=='GET'&&req.method!=='POST')return send(res,405,{error:'Method not allowed'});
@@ -424,7 +436,7 @@ const server=http.createServer(async(req,res)=>{
   if(pathname==='/api/auth/logout'){webFeatures.revokeUserSessions(actor.id);audit('user:'+actor.id,'web.logout',actor.id);return send(res,200,webAuth.logout(res,actor));}
   if(pathname==='/api/auth/me')return send(res,200,webAuth.read(actor,pathname));
   if(pathname==='/api/auth/session'&&req.method==='GET')return send(res,200,webAuth.rotateCsrf(actor));
-  if(pathname==='/api/auth/password'){const result=webAuth.api(actor,pathname,data);audit('user:'+actor.id,'web.password.change',actor.id);return send(res,200,result);}
+  if(pathname==='/api/auth/password'){if(req.method!=='POST')return send(res,405,{error:'POST required'});const result=webAuth.api(actor,pathname,data);audit('user:'+actor.id,'web.password.change',actor.id);return send(res,200,result);}
   if(pathname.startsWith('/api/users')||pathname.startsWith('/api/groups')||pathname.startsWith('/api/keys')){
    const result=req.method==='GET'?webAuth.read(actor,pathname+url.search):webAuth.api(actor,pathname,data);
    if(req.method==='POST')audit('user:'+actor.id,'web.identity.'+pathname.slice(5),data.id??data.user_id??data.username??'');

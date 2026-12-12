@@ -30,14 +30,18 @@ td,th{border-bottom:1px solid #29374d;padding:8px;text-align:left}tr:hover td{ba
 #toast{color:#f1c787;white-space:pre-wrap;overflow-wrap:anywhere}
 .pill{padding:3px 7px;border:1px solid #40536e;border-radius:14px;color:#a5b3c7;font-size:11px}
 @media(max-width:820px){.app{grid-template-columns:1fr}aside{border-right:none;border-bottom:1px solid #33425c}#terminalArea{height:330px}}
-</style><style>html:not(.gateway-authenticated) body > :not(#gateway-login){display:none!important}</style></head><body>
+</style><style>[hidden]{display:none!important}#sessionLoading{position:fixed;inset:0;display:grid;place-items:center;background:#0d1117;color:#a0aec1;z-index:1000}html.gateway-authenticated #sessionLoading{display:none}html:not(.gateway-authenticated) body > :not(#sessionLoading){visibility:hidden}button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible{outline:2px solid #80b5ff;outline-offset:2px}.brand{display:flex;align-items:center;gap:10px;color:#e4ebf4;text-decoration:none;white-space:nowrap}.brand-mark{display:grid;place-items:center;background:#233d63;color:#a3caff;font:bold 17px monospace;width:34px;height:34px;border-radius:7px}.view-nav{display:flex;gap:5px;flex-wrap:wrap}.view-nav button{border-color:transparent;background:transparent;color:#9eacc1}.view-nav button.active{background:#243650;border-color:#405779;color:#e9f1ff}.quiet{background:transparent;border:0}.workspace-page header,.admin-page header{position:sticky;top:0;z-index:10;background:#131b27;border-bottom:1px solid #2a3546;padding:12px 18px;gap:13px}table{font-size:13px}th{font-size:11px;text-transform:uppercase;color:#a0aec1;letter-spacing:.5px}button{white-space:nowrap}a{color:#9ec5ff}h2{letter-spacing:-.15px}
+.workspace-page .app{grid-template-columns:275px minmax(0,1fr)}.workspace-page aside{background:#101722;padding:16px 12px}.workspace-page main{padding:16px 18px}.workspace-page .section{padding:16px;border-color:#2c394b;background:#151e2b}.workspace-page #terminalArea{height:max(300px,calc(100dvh - 222px));background:#090e14}.workspace-page #files{min-height:260px;max-height:calc(100dvh - 250px)}.workspace-page .host{padding:3px}.workspace-page .host button.grow{border:0;background:none;text-align:left;white-space:normal}.workspace-page .group{text-transform:uppercase;font-size:11px;letter-spacing:.7px}.workspace-page .tab{display:flex;align-items:center}.workspace-page #toast{min-height:24px;font-size:12px}@media(max-width:800px){.workspace-page .app{grid-template-columns:1fr}.workspace-page aside{max-height:300px;overflow:auto}.workspace-page header{flex-wrap:wrap}.workspace-page #terminalArea{height:420px}}
+</style></head><body class="workspace-page"><div id="sessionLoading" role="status">Opening workspace…</div>
 <header>
- <div><h1>SSH Gateway</h1><div class="sub">Browser SSH manager · Terminal · SFTP · Optional MCP</div></div>
- <div class="grow"></div><a href="/admin">Administration / MCP settings</a>
+ <a class="brand" href="/"><span class="brand-mark">&gt;_</span><h1>SSH Gateway</h1></a>
+ <nav class="view-nav" aria-label="Workspace views"><button data-view="terminal" class="active">Terminal</button><button data-view="files">Files</button><button data-view="account">Account</button></nav>
+ <div class="grow"></div><a id="adminLink" href="/admin" hidden>Administration</a>
  <span id="signedIn" class="muted"></span><button id="logout">Log out</button>
 </header>
 <div class="app">
 <aside>
+ <div class="line" style="margin-bottom:12px"><strong class="grow">Connections</strong><a id="addHost" href="/admin#hosts" hidden>+ Add host</a></div>
  <div class="line"><input id="filter" class="grow" placeholder="Search hosts, groups, users"><button id="reload">↻</button></div>
  <div class="line" style="margin-top:10px"><select id="groups" class="grow"><option value="">All groups</option></select>
  <label class="muted"><input type="checkbox" id="favorites"> Favorites</label></div>
@@ -50,7 +54,7 @@ td,th{border-bottom:1px solid #29374d;padding:8px;text-align:left}tr:hover td{ba
  </div>
 </aside>
 <main>
- <section class="section">
+ <section class="section" data-pane="terminal">
   <div class="tools">
    <strong>Interactive SSH terminal</strong><span id="selectedHost" class="pill">No SSH identity selected</span>
    <div class="grow"></div><button id="newTab">+ New tab</button>
@@ -59,7 +63,7 @@ td,th{border-bottom:1px solid #29374d;padding:8px;text-align:left}tr:hover td{ba
   <div id="terminalArea"><div class="muted" id="emptyTerminal">Select a host and SSH account, then click New tab. SSH sessions use PTY, support interactive input and terminal resize.</div></div>
   <div class="muted" style="margin-top:7px">Each tab has an independent SSH session. Closing a tab disconnects it. Sessions have a 15-minute idle timeout.</div>
  </section>
- <section class="section">
+ <section class="section" data-pane="files" hidden>
   <div class="tools"><strong>SFTP file browser</strong><span class="grow"></span>
   <button id="sftpReload">Refresh</button><button id="sftpParent">↑ Parent</button></div>
   <div class="line" style="margin:10px 0">
@@ -73,7 +77,7 @@ td,th{border-bottom:1px solid #29374d;padding:8px;text-align:left}tr:hover td{ba
   </div>
   <div id="files"><span class="muted">Choose a host/user to browse SFTP.</span></div>
  </section>
- <section class="section">
+ <section class="section" data-pane="account" hidden>
   <div class="tools"><strong>My account · API keys</strong><span class="grow"></span><button id="accountReload">Refresh keys</button></div>
   <p class="muted">Keys are scoped to your account and expire automatically. New key secrets are displayed once.</p>
   <form id="selfKeyForm" class="tools" style="margin:10px 0">
@@ -98,11 +102,19 @@ td,th{border-bottom:1px solid #29374d;padding:8px;text-align:left}tr:hover td{ba
  </section>
  <div id="toast" role="status"></div>
 </main></div>
-<script src="/vendor/xterm.js"></script><script src="/vendor/fit.js"></script><script src="/web-login.js"></script>
+<script src="/vendor/xterm.js"></script><script src="/vendor/fit.js"></script><script src="/web-login.js?v=3"></script>
 <script>
 'use strict';
 const $=id=>document.getElementById(id);
-const state={hosts:[],identities:[],selected:null,tabs:new Map(),current:null};
+const state={hosts:[],identities:[],selected:null,tabs:new Map(),current:null,view:'terminal',role:null};
+function showView(view){
+ state.view=view;
+ for(const pane of document.querySelectorAll('[data-pane]'))pane.hidden=pane.dataset.pane!==view;
+ for(const btn of document.querySelectorAll('[data-view]')){btn.classList.toggle('active',btn.dataset.view===view);btn.setAttribute('aria-pressed',String(btn.dataset.view===view));}
+ if(view==='files'&&state.selected)void browse();
+ if(view==='terminal'&&state.current)requestAnimationFrame(()=>activate(state.current));
+}
+for(const btn of document.querySelectorAll('[data-view]'))btn.addEventListener('click',()=>showView(btn.dataset.view));
 
 const node=(tag,content)=>{const n=document.createElement(tag);if(content!==undefined)n.textContent=String(content);return n;};
 function notice(message){$('toast').textContent=String(message||'');}
@@ -133,9 +145,10 @@ function renderHosts(){
    const select=node('button',host.name+' / '+user.username);select.className='grow';select.style.textAlign='left';
    select.disabled=!host.enabled||!user.enabled;select.addEventListener('click',()=>{
     state.selected=user.id;$('selectedHost').textContent=host.name+' / '+user.username;$('folderName').value=host.folder||'';
-    $('remoteDir').value='.';renderHosts();void browse();
+    $('remoteDir').value='.';renderHosts();if(state.view==='files')void browse();
    });
-   const star=node('button',host.favorite?'★':'☆');star.className='star';
+   select.addEventListener('dblclick',()=>{showView('terminal');void createTab();});
+   const star=node('button',host.favorite?'★':'☆');star.className='star';star.disabled=state.role!=='admin';
    star.title='Toggle favorite';star.addEventListener('click',()=>void organize(host,!host.favorite,host.folder||''));
    row.append(select,star);item.append(row);wrap.append(item);
   }
@@ -150,14 +163,15 @@ $('filter').addEventListener('input',renderHosts);$('groups').addEventListener('
 $('reload').addEventListener('click',()=>void load().catch(e=>notice(e.message)));
 $('logout').addEventListener('click',()=>void GatewayAuth.logout());
 GatewayAuth.ready.then(u=>{
- $('signedIn').textContent=u.username+' · '+u.role;
+ state.role=u.role;$('signedIn').textContent=u.username+' · '+u.role;
+ $('adminLink').hidden=u.role!=='admin';$('addHost').hidden=u.role!=='admin';$('saveFolder').disabled=u.role!=='admin';
  return load();
 }).catch(e=>notice(e.message));
 function makeTabLabel(id,label){
- const button=node('button',label);button.className='tab'+(state.current===id?' active':'');
- button.addEventListener('click',()=>activate(id));
+ const wrapper=node('div');wrapper.className='tab'+(state.current===id?' active':'');
+ const button=node('button',label);button.className='quiet';button.addEventListener('click',()=>activate(id));
  const close=node('button','×');close.className='close-tab';close.title='Close SSH session';
- close.addEventListener('click',e=>{e.stopPropagation();closeTab(id);});button.append(close);return button;
+ close.addEventListener('click',()=>closeTab(id));wrapper.append(button,close);return wrapper;
 }
 function renderTabs(){
  $('tabs').replaceChildren();for(const [id,tab] of state.tabs)$('tabs').append(makeTabLabel(id,tab.label));
@@ -170,11 +184,12 @@ function activate(id){
  renderTabs();
  const tab=state.tabs.get(id);tab.fit.fit();tab.terminal.focus();resizeTab(tab);
 }
-function resizeTab(tab){if(tab.ws.readyState===WebSocket.OPEN)tab.ws.send(JSON.stringify({type:'resize',cols:tab.terminal.cols,rows:tab.terminal.rows}));}
+function resizeTab(tab){if(state.view==='terminal'&&tab.ws.readyState===WebSocket.OPEN)tab.ws.send(JSON.stringify({type:'resize',cols:tab.terminal.cols,rows:tab.terminal.rows}));}
 async function createTab(){
  try{
   const user=identity(),host=hostFor(user.host_id);
   if(state.tabs.size>=8)throw Error('Maximum eight terminal tabs');
+  showView('terminal');
   const id=String(Date.now())+'-'+String(Math.random());
   const area=node('div');area.className='terminal-instance';$('terminalArea').append(area);
   const terminal=new Terminal({cursorBlink:true,convertEol:false,scrollback:2000,
@@ -183,6 +198,7 @@ async function createTab(){
   const tab={identity:user.id,label:host.name+' / '+user.username,container:area,terminal,fit,ws:{readyState:0,close:()=>{}}};
   state.tabs.set(id,tab);activate(id);terminal.writeln('\x1b[36mConnecting to '+host.name+'...\x1b[0m');
   const ticket=await api('/api/terminal/ticket',{identity_id:user.id,cols:terminal.cols,rows:terminal.rows});
+  if(!state.tabs.has(id))return;
   const protocol=location.protocol==='https:'?'wss:':'ws:';
   const ws=new WebSocket(protocol+'//'+location.host+'/ws/terminal',['ssh-gateway','sgt.'+ticket.ticket]);
   tab.ws=ws;
@@ -219,7 +235,9 @@ async function sftp(action,extra={}){
 }
 async function browse(){
  try{
-  const result=await sftp('list'),root=$('files');root.replaceChildren();
+  const selected=state.selected,requested=$('remoteDir').value;
+  const result=await sftp('list');if(selected!==state.selected||requested!==$('remoteDir').value)return;
+  const root=$('files');root.replaceChildren();
   const table=node('table'),head=node('tr');
   for(const label of ['Name','Size','Actions'])head.append(node('th',label));table.append(head);
   for(const file of result.entries.sort((a,b)=>Number(b.is_dir)-Number(a.is_dir)||a.name.localeCompare(b.name))){
