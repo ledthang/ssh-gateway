@@ -1,37 +1,87 @@
 # SSH Gateway MCP
 
-A self-hosted, multi-agent SSH access gateway with per-host SSH identities, time-limited grants, human approvals, and an MCP interface.
+A self-hosted SSH access gateway with **multi-host**, **multiple SSH identities per host**, **per-agent API keys**, temporary access leases, and an administrative approval UI.
 
-> **Status:** Initial planning. No functional SSH gateway has been implemented yet.
+> **Status: experimental v0.1 implementation. NOT security-audited or production-ready.** Run only in a disposable test environment until the security hardening checklist is completed.
 
-## Goals
+## Features currently implemented
 
-- Multiple hosts, multiple SSH users per host.
-- Separate API credentials and permissions for each agent.
-- A management UI for enabling/disabling hosts and SSH identities.
-- Short-lived identity leases, with independent per-command grants.
-- Deny-by-default, deterministic command policy rules, human approvals, and optional AI-assisted risk assessments.
-- Streamable HTTP MCP; single-binary Go deployment with embedded UI and SQLite.
-- Auditable command requests, approvals and execution outcomes.
+- Node.js 22 server with built-in SQLite (experimental Node API), no npm runtime dependencies.
+- Stateless Streamable HTTP JSON-RPC MCP endpoint at `/mcp` with per-agent bearer API keys.
+- Hosts, SSH identities, agent API tokens, agent-to-identity grants, temporary leases (1–240 minutes).
+- A built-in Web UI to enable/disable hosts, users and agents, manage leases and review commands.
+- Deterministic allow-list for a few strictly bounded read-only commands. All root commands, mutations and unrecognized commands require human approval.
+- SSH via system OpenSSH client with host key verification and independently configured key file per identity.
+- Limited concurrency via OS processes (not a production scheduler), output truncation, command timeout, SQLite audit trail.
+- Tests and GitHub Actions CI.
 
-## Security invariants
+## Quick start (development only)
 
-1. **All content in this repository is public.** Never commit real server names, DNS domains, addresses, subnets, usernames associated with private infrastructure, API keys, credentials, certificates, SSH keys, inventory exports, logs, or other private infrastructure data. Examples must use fictional names and documentation-only IP addresses.
-2. Agents cannot modify policy, issue their own approvals, or elevate their own privileges.
-3. AI review cannot bypass a deterministic denial or grant a missing host/user permission.
-4. SSH host keys must be verified; do not use permissive host-key callbacks.
-5. Access revocation must invalidate pending grants and block new commands; active sessions require termination and remote-process cleanup semantics.
-6. Approval grants must be scoped to agent, host, SSH user, command identity, and an expiration time.
-7. Commands involving shell interpreters, pipelines, redirects, expansion, or other ambiguous side effects must not be automatically approved solely by simplistic string matching.
-8. Secrets belong in runtime-only secure storage, not Git, examples, CI logs, or MCP model context.
+Requires **Node.js 22.13+** and the `ssh` executable. The SQLite binding in Node 22 may print an experimental warning.
 
-## Planned milestones
+```sh
+export ADMIN_TOKEN="$(openssl rand -hex 32)"
+export DATA_DIR="./data"
+export SSH_KNOWN_HOSTS="/absolute/path/to/known_hosts"
+npm start
+```
 
-- **v0.1:** Core Go service, persistence, authentication, identities, ACLs, and SSH execution.
-- **v0.2:** Embedded management UI, enable/disable controls, short-lived leases, and revocation.
-- **v0.3:** Command classification, approval queue, human approvals, and auditing.
-- **v0.4:** Optional lightweight OpenAI-compatible AI reviewer that is subordinate to policy.
-- **v0.5:** Background jobs, batch commands, and notifications.
-- **v1.0:** Hardening, tests, container release, and operator documentation.
+Open `http://127.0.0.1:3000` and paste the admin token into the UI. The application binds to loopback by default. **Do not expose this bare HTTP listener to the internet.** For a multi-user deployment, add a TLS reverse proxy with appropriate access controls.
 
-See [SECURITY.md](SECURITY.md) (to be added) for secure deployment and disclosure guidance.
+When registering an identity, specify the absolute path to an OpenSSH private key that is already securely mounted **outside the repository**. Host key pinning is mandatory. Creation does not automatically enable the host or identity.
+
+### End-to-end access setup
+
+1. Create a disabled host and disabled SSH identity.
+2. Create an agent, then save its returned API key securely — it is shown only once.
+3. Enable the host and identity in the UI.
+4. Create an explicit `agent_id × identity_id` grant.
+5. Issue a time-limited lease. Even an enabled grant is insufficient without a live lease.
+6. Configure the MCP client with `Authorization: Bearer <agent-key>` and `http://127.0.0.1:3000/mcp`.
+7. Agent calls `list_hosts`, then `execute`. Requests requiring human approval appear in the UI. Agent checks results with `get_job`.
+
+The administrator's `ADMIN_TOKEN` **must never** be supplied to an agent or MCP client.
+
+### MCP methods and tools
+
+Supported JSON-RPC methods: `initialize`, `ping`, `tools/list`, `tools/call`, `notifications/initialized`. Tools: `list_hosts`, `get_access_status`, `execute`, `execute_batch`, `get_job`, `get_approval_status`.
+
+Example of a tool invocation:
+
+```sh
+curl -fsS http://127.0.0.1:3000/mcp \
+  -H "Authorization: Bearer $AGENT_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_hosts","arguments":{}}}'
+```
+
+### Test
+
+```sh
+npm test
+npm run check
+```
+
+## Security limitations — must resolve before production
+
+- Current implementation uses a human-review queue, **not yet an AI reviewer**. Model-based review is intentionally disabled until the deterministic authorization, prompt-injection and structured-response tests are implemented.
+- SSH commands execute remotely through the user's shell. Human-approved commands can have arbitrary side effects. Never treat shell command text as a sandbox.
+- Active SSH process cancellation is best effort; descendants already detached on the remote host may survive. Closing local SSH does not guarantee remote process termination.
+- Single administrator bearer token has no separate admin accounts, CSRF-aware cookie login, recovery workflow, or built-in MFA.
+- Current audit trail records events but does not provide tamper evidence, retention policies or centralized export.
+- No production-grade job scheduler, concurrency limits, command policy versioning, rate limiting, key rotation UI or encrypted secret store.
+- `execute_batch` issues independent command requests, **not an atomic transaction**.
+- Container image has no installed credentials; mount the SSH private key and known_hosts from outside this public repository.
+- Authorization and approval code needs independent security review before being given privileged accounts.
+
+## Roadmap
+
+See [issues](https://github.com/ledthang/ssh-gateway-mcp/issues) for planned security and operational work. Preserve the invariants in [AGENTS.md](AGENTS.md) and [SECURITY.md](SECURITY.md).
+
+## Public repository policy
+
+**Everything in this repository is public.** Never add real infrastructure hostnames, network addresses, domains, topologies, SSH identities, credentials, tokens, inventory, logs or other private details. Use fictional examples and documentation-only IP ranges.
+
+## License
+
+No license has been selected yet. Copyright remains with the respective contributors.
