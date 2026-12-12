@@ -40,6 +40,25 @@ test('real SSH: agent grant + lease + MCP command execution', {skip:!enabled}, a
   // including the audit write, has finished before teardown.
   const auditDone=db.prepare("SELECT COUNT(*) AS n FROM audit WHERE action='command.finish' AND target=?").get(command.job_id).n;
   assert.equal(auditDone,1);
+  // Confirm cancellation of a real long-running SSH command.
+  const slow=await call('execute',{identity_id:i,command:'sleep 20'});
+  assert.equal(slow.status,'pending_approval');
+  adminAPI('POST','/api/approvals',{job_id:slow.job_id,approve:true});
+  let running=false;
+  for(let n=0;n<50;n++){
+    const state=await call('get_job',{job_id:slow.job_id});
+    if(state.status==='running'){running=true;break;}
+    await new Promise(r=>setTimeout(r,50));
+  }
+  assert.equal(running,true,'expected slow SSH process to be running');
+  const cancelled=await call('cancel_job',{job_id:slow.job_id});
+  assert.equal(cancelled.status,'cancelled');
+  for(let n=0;n<50;n++){
+    const state=await call('get_job',{job_id:slow.job_id});
+    if(state.status==='cancelled')break;
+    await new Promise(r=>setTimeout(r,50));
+  }
+  assert.equal((await call('get_job',{job_id:slow.job_id})).status,'cancelled');
   const rootAttempt=await call('get_access_status',{identity_id:i});
   assert.equal(rootAttempt.allowed,true);
   adminAPI('POST','/api/toggle',{type:'identity',id:i,enabled:false});
