@@ -35,6 +35,10 @@ function revoke(a=null,i=null){
  else if(a!==null)exec("UPDATE jobs SET status='denied' WHERE agent_id=? AND status='pending'",a);
  else if(i!==null)exec("UPDATE jobs SET status='denied' WHERE identity_id=? AND status='pending'",i);
 }
+// Expiring leases terminate ongoing local SSH sessions on a bounded schedule.
+setInterval(()=>{
+ for(const [,p] of running)if(!allowed(p.a,p.i)||!leased(p.a,p.i))p.child.kill('SIGKILL');
+},1000).unref();
 function classify(command,user){
  if(user==='root')return 'review';
  if(['uptime','free -h','df -h','hostname','id','date'].includes(command))return 'allow';
