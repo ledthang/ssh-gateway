@@ -191,6 +191,7 @@ test('cancel_job is agent-isolated, idempotent, and blocks approvals of cancelle
  assert.throws(()=>tool({id:b},'cancel_job',{job_id:job.job_id}),/Job not found/);
  assert.equal(tool({id:a},'get_job',{job_id:job.job_id}).status,'pending');
  assert.equal(tool({id:a},'cancel_job',{job_id:job.job_id}).status,'cancelled');
+ assert.equal(adminAPI('POST','/api/jobs/cancel',{job_id:job.job_id}).status,'cancelled');
  assert.equal(tool({id:a},'cancel_job',{job_id:job.job_id}).status,'cancelled');
  assert.throws(()=>adminAPI('POST','/api/approvals',{job_id:job.job_id,approve:true}),/Pending request not found/);
 });
