@@ -76,6 +76,6 @@ function prepareCommand(DIR,t,command){
  const known=managed.knownHostsFor(DIR,t.key_path,process.env.SSH_KNOWN_HOSTS||path.resolve(DIR,'known_hosts'));
  if(!fs.existsSync(known)||!path.isAbsolute(t.key_path)||!fs.existsSync(t.key_path)||!/^[a-z_][a-z0-9_-]{0,31}$/.test(t.username)||!/^[A-Za-z0-9][A-Za-z0-9.-]*$/.test(t.address))return null;
  const runtime=vault.materialize(DIR,t.key_path);
- return {cleanup:runtime.cleanup,args:['-F','/dev/null','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','UserKnownHostsFile='+known,'-o','GlobalKnownHostsFile=/dev/null','-o','IdentitiesOnly=yes','-o','PasswordAuthentication=no','-o','ConnectTimeout=8','-i',runtime.file,'-p',String(t.port),'--',t.username+'@'+t.address,command]};
+ return {cleanup:runtime.cleanup,args:['-F','/dev/null','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','UserKnownHostsFile='+known,'-o','GlobalKnownHostsFile=/dev/null','-o','IdentitiesOnly=yes','-o','PasswordAuthentication=no','-o','KbdInteractiveAuthentication=no','-o','IdentityAgent=none','-o','ConnectTimeout=8','-i',runtime.file,'-p',String(t.port),'--',t.username+'@'+t.address,command]};
 }
 module.exports={promiseSSH,parseKnownHostKeys,prepareCommand};

@@ -21,7 +21,7 @@ async function executeConsole(id){
  if(!prepared){
   exec("UPDATE console_jobs SET status='failed',stderr=?,completed=? WHERE id=?",'Invalid SSH credentials or host key configuration',Date.now(),id);return;
  }
- const child=spawn('/usr/bin/ssh',prepared.args,{env:{PATH:'/usr/bin:/bin',HOME:path.resolve(DIR)},stdio:['ignore','pipe','pipe'],detached:true});
+ let child;try{child=spawn('/usr/bin/ssh',prepared.args,{env:{PATH:'/usr/bin:/bin',HOME:path.resolve(DIR)},stdio:['ignore','pipe','pipe'],detached:true});}catch{prepared.cleanup();exec("UPDATE console_jobs SET status='failed',stderr='SSH process could not start',completed=? WHERE id=?",Date.now(),id);return;}
  child.once('close',prepared.cleanup);child.once('error',prepared.cleanup);
  consoleRunning.set(id,child);
  exec("UPDATE console_jobs SET status='running' WHERE id=?",id);

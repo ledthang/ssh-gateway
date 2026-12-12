@@ -175,7 +175,7 @@ async function executeJob(id){
  if(!prepared){
   exec("UPDATE jobs SET status='failed',stderr='SSH configuration invalid or missing' WHERE id=?",id);return;
  }
- const child=spawn('/usr/bin/ssh',prepared.args,{env:{PATH:'/usr/bin:/bin',HOME:path.resolve(DIR)},stdio:['ignore','pipe','pipe'],detached:true});
+ let child;try{child=spawn('/usr/bin/ssh',prepared.args,{env:{PATH:'/usr/bin:/bin',HOME:path.resolve(DIR)},stdio:['ignore','pipe','pipe'],detached:true});}catch{prepared.cleanup();exec("UPDATE jobs SET status='failed',stderr='SSH process could not start' WHERE id=?",id);return;}
  child.once('close',prepared.cleanup);child.once('error',prepared.cleanup);
  running.set(id,{child,a:j.agent_id,i:j.identity_id,leaseId:j.lease_id,command:j.command,job:j,reason:null});
  exec("UPDATE jobs SET status='running' WHERE id=?",id);

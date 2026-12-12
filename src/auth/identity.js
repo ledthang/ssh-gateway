@@ -108,6 +108,7 @@ function install(db,log=console.log,revokeRunning=()=>{},onAccessRemoved=()=>{},
   return {user:user(a.id),csrf};
  };
  const mustAdmin=a=>{if(!scope(a,'users:manage'))fail('Admin permission required',403)};
+ const humanAdmin=a=>{if(a.source!=='session'||a.kind!=='human'||a.role!=='admin'||!scope(a,'users:manage'))fail('Human administrator session required',403);};
  const changePassword=(a,b)=>{
   if(a.source!=='session'||a.kind!=='human')fail('Human session required',403);
   if(!verifyPassword(b.current_password,get('SELECT password FROM web_users WHERE id=?',a.id).password))fail('Current password incorrect',403);
@@ -136,6 +137,7 @@ function install(db,log=console.log,revokeRunning=()=>{},onAccessRemoved=()=>{},
    mustAdmin(a);
    const name=str(b.username,'username').toLowerCase(),kind=b.kind==='service'?'service':'human',role=b.role||'operator';
    if(!/^[a-z][a-z0-9_.-]{2,63}$/.test(name)||!['admin','operator'].includes(role)||kind==='service'&&role==='admin')fail('Invalid user');
+   if(role==='admin')humanAdmin(a);
    const p=kind==='human'?random().slice(0,32):null;
    const result=run('INSERT INTO web_users(username,password,kind,role,must_change) VALUES(?,?,?,?,?)',name,p?hashPassword(p):null,kind,role,p?1:0);
    return {user:user(Number(result.lastInsertRowid)),password:p};
@@ -144,6 +146,7 @@ function install(db,log=console.log,revokeRunning=()=>{},onAccessRemoved=()=>{},
    mustAdmin(a);const id=requireId(b.id),u=user(id);if(!u)fail('User not found',404);
    const role=b.role??u.role,enabled=b.enabled===undefined?u.enabled:b.enabled?1:0;
    if(!['admin','operator'].includes(role)||u.kind==='service'&&role==='admin')fail('Invalid role');
+   if(role==='admin'||u.role==='admin')humanAdmin(a);
    if(id===a.id&&(!enabled||role!=='admin'))fail('Cannot disable yourself',403);
    if(u.role==='admin'&&(!enabled||role!=='admin')&&get("SELECT COUNT(*) n FROM web_users WHERE role='admin' AND enabled=1").n<=1)fail('Last administrator',403);
    run('UPDATE web_users SET role=?,enabled=? WHERE id=?',role,enabled,id);
@@ -171,6 +174,7 @@ function install(db,log=console.log,revokeRunning=()=>{},onAccessRemoved=()=>{},
   }
   if(route==='/api/users/reset'){
    mustAdmin(a);const id=requireId(b.id),u=user(id);if(!u||u.kind!=='human')fail('Human user not found',404);
+   if(u.role==='admin')humanAdmin(a);
    const password=random().slice(0,32);
    run('UPDATE web_users SET password=?,must_change=1 WHERE id=?',hashPassword(password),id);
    run('DELETE FROM web_sessions WHERE user_id=?',id);
@@ -210,6 +214,7 @@ function install(db,log=console.log,revokeRunning=()=>{},onAccessRemoved=()=>{},
    const uid=b.user_id===undefined?a.id:requireId(b.user_id);
    if(uid!==a.id)mustAdmin(a);
    const owner=user(uid);if(!owner?.enabled)fail('User disabled',403);
+   if(owner.role==='admin')humanAdmin(a);
    const scopes=b.scopes;
    if(!Array.isArray(scopes)||!scopes.length||new Set(scopes).size!==scopes.length||scopes.some(x=>!SCOPES.includes(x)))fail('Invalid scopes');
    const eligible=owner.role==='admin'?SCOPES:owner.role==='operator'?['web:read','ssh:connect','sftp:read','sftp:write','mcp:call']:['web:read'];
@@ -263,8 +268,9 @@ function install(db,log=console.log,revokeRunning=()=>{},onAccessRemoved=()=>{},
   fail('Unknown identity API endpoint',404);
  };
  const stillActive=actor=>{
-  const u=user(actor?.id);if(!u?.enabled||u.role!==actor.role||u.kind!==actor.kind||u.must_change!==actor.must_change)return false;
-  if(actor.source==='session')return !!get('SELECT hash FROM web_sessions WHERE hash=? AND expires>?',actor.sessionHash,N());
+  if(!actor)return false;
+  const u=user(actor.id);if(!u?.enabled||u.role!==actor.role||u.kind!==actor.kind||u.must_change!==actor.must_change)return false;
+  if(actor.source==='session')return !!get('SELECT hash FROM web_sessions WHERE hash=? AND user_id=? AND expires>?',actor.sessionHash,actor.id,N());
   if(actor.source==='key')return !mfaRequired(actor.id)&&!!get('SELECT id FROM web_keys WHERE id=? AND user_id=? AND revoked=0 AND expires>?',actor.key_id,actor.id,N());
   return false;
  };

@@ -1,13 +1,15 @@
 'use strict';
 const http=require('node:http'),fs=require('node:fs');
-const {readWithLimit,send}=require('./response');
+const {readWithLimit,send,listenerOptions,gate,configureListener}=require('./response');
 const {LOGIN_UI,ADMIN_UI,APP_UI,publicAssets}=require('./assets');
 function createWeb({one,many,webAuth,audit,managed,accessRequests,adminAPI,getWebFeatures,handleSettings,buildVersion}){
-const server=http.createServer(async(req,res)=>{
+const admit=gate();
+const server=configureListener(http.createServer(listenerOptions,async(req,res)=>{
  try {
   const url=new URL(req.url,'http://localhost'),pathname=url.pathname;
   if(pathname==='/healthz')return send(res,200,{ok:true});
-  if(req.method==='GET'&&publicAssets[pathname]){
+  if(!admit(req,res,req.method==='POST'&&pathname==='/api/sftp/upload'))return;
+  if(req.method==='GET'&&Object.hasOwn(publicAssets,pathname)){
    res.writeHead(200,{'content-type':pathname.endsWith('.svg')?'image/svg+xml':pathname.endsWith('.css')?'text/css':'application/javascript',
     'x-content-type-options':'nosniff','cache-control':pathname.startsWith('/assets/')?'no-store':'public,max-age=3600'});
    return fs.createReadStream(publicAssets[pathname]).pipe(res);
@@ -121,9 +123,9 @@ const server=http.createServer(async(req,res)=>{
   return send(res,200,result);
  }catch(e){
   if(!res.headersSent)send(res,e.status||500,{error:e.status?e.message:'Internal server error'});
-  if(!e.status)console.error('request failed:',e);
+  if(!e.status)console.error('Web request failed:',e.code||e.name||'Error');
  }
-});
+}));
 
  return server;
 }

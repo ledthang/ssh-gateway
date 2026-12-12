@@ -78,7 +78,7 @@ function install({db,DIR,one,many,exec,audit,webAuth,revokeIdentity}){
   let runtime;
   try{
    runtime=vault.materialize(DIR,privatePath(id));
-   await runFile('/usr/bin/ssh',['-F','/dev/null','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','GlobalKnownHostsFile=/dev/null','-o','UserKnownHostsFile='+knownPath(id),'-o','IdentitiesOnly=yes','-o','PasswordAuthentication=no','-o','KbdInteractiveAuthentication=no','-o','ConnectTimeout=8','-i',runtime.file,'-p',String(t.port),'--',t.username+'@'+t.address,'true'],{timeout:15000,maxBuffer:65536,env:{PATH:'/usr/bin:/bin',HOME:path.resolve(DIR)}});
+   await runFile('/usr/bin/ssh',['-F','/dev/null','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','GlobalKnownHostsFile=/dev/null','-o','UserKnownHostsFile='+knownPath(id),'-o','IdentitiesOnly=yes','-o','PasswordAuthentication=no','-o','KbdInteractiveAuthentication=no','-o','IdentityAgent=none','-o','ConnectTimeout=8','-i',runtime.file,'-p',String(t.port),'--',t.username+'@'+t.address,'true'],{timeout:15000,maxBuffer:65536,env:{PATH:'/usr/bin:/bin',HOME:path.resolve(DIR)}});
   }catch(e){
    const msg=String(e.stderr||'');
    if(/HOST IDENTIFICATION HAS CHANGED|Host key verification failed|No .* host key is known/i.test(msg))fail('Host key verification failed; do not bypass the pin.',422);

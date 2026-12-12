@@ -49,3 +49,5 @@ Rotation generates a new managed key, retains old active key and verified pin, a
 Do not attach real logs, credentials, keys, hostnames, addresses or runtime data to public issues.
 
 If an authenticator and all recovery codes are lost, a trusted local operator can run `node bin/reset-admin.js --reset-mfa` in the gateway container. This explicitly clears the built-in administrator's TOTP and recovery codes in addition to password/session/key reset. Without the flag, the authenticator remains enabled. Enroll again locally before restoring remote access. Keep a separate trusted operator recovery path. A normal WebUI password reset does not clear MFA.
+
+For production, apply reverse proxy request/rate limits and resource quotas as well as the gateway's limits. Authentication uses a bounded global request budget plus account failure throttling; a hostile client may still cause denial of service. Restrict reachability and use a private administrative network. Local recovery clears account login throttling and records an audit event.

@@ -89,7 +89,9 @@ function installWebFeatures(server, deps) {
         const session = { ws, conn: null, identity: entry.identity, actor: entry.actor, lastActive: Date.now() };
         sessions.set(sessionId, session);
         const emit = msg => {
-          if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
+          if(ws.readyState!==WebSocket.OPEN)return;
+          if(ws.bufferedAmount>1024*1024){ws.terminate();try{session.conn?.end();}catch{}return;}
+          ws.send(JSON.stringify(msg));
         };
         ws.on('close', () => {
           sessions.delete(sessionId);
