@@ -73,6 +73,9 @@ test('login, session/csrf, human and service users, groups and scoped keys',asyn
  assert.equal(operatorKey.status,200);
  const operatorKeyState=await fetch(base()+'/api/auth/me',{headers:{Authorization:'Bearer '+operatorKey.data.token}});
  assert.equal(operatorKeyState.status,200);
+ const escalationAttempt=await post('/api/keys/create',{name:'illicit-key',scopes:['web:read'],expires_days:1},
+   {Authorization:'Bearer '+operatorKey.data.token});
+ assert.equal(escalationAttempt.status,403,'scoped read key cannot mint another credential');
  const downgrade=await post('/api/users/update',{id:operator.data.user.id,role:'viewer'},header);
  assert.equal(downgrade.status,200);
  assert.equal(server.auth.canIdentity({...server.auth.user(operator.data.user.id),source:'session'},identity),false);
