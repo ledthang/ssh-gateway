@@ -136,6 +136,26 @@ process.env.TEST_ADMIN_API_KEY=server.auth.api(adminAccount,'/api/keys/create',{
     headers:{'Authorization':'Bearer '+a.token,'Content-Type':'application/json'},
     body:JSON.stringify({identity_id:i,command:'id'})});
   assert.equal(agentCannotConsole.status,401,'MCP agent token must not access human console');
+  // Standing access must never start even an ordinarily allow-listed read until a human decides.
+  const reviewer='user:'+adminAccount.id;
+  adminAPI('POST','/api/grants',{agent_id:a.id,identity_id:i,mode:'standing'},reviewer);
+  const standing=await call('execute',{identity_id:i,command:'id'});
+  assert.equal(standing.status,'pending_approval');
+  assert.equal((await call('get_job',{job_id:standing.job_id})).status,'pending');
+  adminAPI('POST','/api/approvals',{job_id:standing.job_id,approve:true},reviewer);
+  const standingResult=await terminal(standing.job_id);
+  assert.equal(standingResult.status,'completed');
+  assert.match(standingResult.stdout,/uid=/);
+  const revokedRun=await call('execute',{identity_id:i,command:'sleep 20'});
+  assert.equal(revokedRun.status,'pending_approval');
+  adminAPI('POST','/api/approvals',{job_id:revokedRun.job_id,approve:true},reviewer);
+  assert.equal((await call('get_job',{job_id:revokedRun.job_id})).status,'running');
+  adminAPI('POST','/api/grants',{agent_id:a.id,identity_id:i,mode:'denied'},reviewer);
+  assert.equal((await terminal(revokedRun.job_id)).status,'revoked');
+  assert.deepEqual(await call('get_job',{job_id:standing.job_id}),{
+   id:standing.job_id,status:'completed',stdout:null,stderr:null,exit_code:null
+  });
+  adminAPI('POST','/api/grants',{agent_id:a.id,identity_id:i,mode:'temporary'},reviewer);
   const rootAttempt=await call('get_access_status',{identity_id:i});
   assert.equal(rootAttempt.allowed,true);
   adminAPI('POST','/api/toggle',{type:'identity',id:i,enabled:false});

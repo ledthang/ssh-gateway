@@ -53,5 +53,13 @@ test('reviewer read, save and test require a human admin session; mutations also
   const audit=JSON.stringify(db.prepare("SELECT action,target FROM audit WHERE action LIKE 'reviewer.%'").all());
   assert.match(audit,/reviewer.settings.update/);assert.match(audit,/reviewer.connection.passed/);
   assert.equal(audit.includes(secret),false);
+  // Unavailable audit storage must roll back the new settings.
+  db.exec("CREATE TRIGGER simulate_audit_failure BEFORE INSERT ON audit WHEN NEW.action='reviewer.settings.update' BEGIN SELECT RAISE(ABORT,'synthetic audit failure'); END;");
+  const unsaved=await post(path,{mode:'disabled'},headers);
+  assert.equal(unsaved.status,500);
+  const persisted=await (await get(path,headers)).json();
+  assert.equal(persisted.mode,'custom');
+  assert.equal(persisted.revision,state.revision);
+  assert.equal(persisted.has_secret,true);
  }finally{await server.shutdown();if(server.listening)await new Promise(resolve=>server.close(resolve));db.close();fs.rmSync(dir,{recursive:true,force:true});}
 });

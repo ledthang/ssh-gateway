@@ -10,7 +10,7 @@ A self-hosted **web-based SSH host manager and command console**, designed as a 
 - Browser clients authenticate through a **username/password form** and an HttpOnly, SameSite=Strict session cookie. Mutating endpoints require an in-memory CSRF token and same-origin checks. Set `WEB_SECURE_COOKIE=true` when serving the Web UI over HTTPS (recommended outside localhost).
 - Administrators can manage **users**, **service accounts** (no browser login), roles `admin` / `operator` / `viewer`, groups and membership, and explicit user/group → SSH identity grants.
 - **Operators** can use SSH PTY and SFTP only for SSH identities permitted directly or through their groups. Viewers can inspect their allowed Web state but cannot open SSH sessions. Administrators may manage hosts and identities.
-- Per-user API keys have individually selected scopes, expiration (1–365 days) and revocation. Keys are shown **once** on creation. An API key carrying `mcp:call` gets an independent MCP agent identity; open the owning user's Permissions tab to grant the MCP-enabled API key access to specific SSH accounts and create a temporary lease.
+- Per-user API keys have individually selected scopes, expiration (1–365 days) and revocation. Keys are shown **once** on creation. An API key carrying `mcp:call` gets an independent MCP agent identity; open the owning user's Permissions tab to grant the MCP-enabled API key access to specific SSH accounts.
 - Legacy per-agent MCP API keys remain supported during migration. Human sessions and MCP service credentials are not interchangeable.
 - Disabling an account, changing permissions, or logging out invalidates affected Web sessions; active PTY connections are disconnected when revocation is detected. **No MFA or external identity-provider integration yet.**
 
@@ -57,7 +57,7 @@ The container image's package visibility is controlled in GitHub Packages settin
 SSH Gateway is primarily a browser-based, multi-host SSH workspace. MCP remains an optional integration for automation agents.
 
 **Web application:** `/` — host explorer, favorites/folders/search, interactive SSH terminal tabs, SFTP file manager.
-**Administration:** `/admin` — grouped Hosts and SSH accounts, Users and Groups, per-user API keys and permissions, temporary MCP leases, jobs and approvals.
+**Administration:** `/admin` — grouped Hosts and SSH accounts, Users and Groups, per-user API keys and permissions, MCP access, leases, jobs and approvals.
 **Agent MCP endpoint:** `http://127.0.0.1:3001/mcp` — independent authentication, identity ACLs and command approval.
 
 | Capability | Status |
@@ -91,7 +91,7 @@ The browser terminal and SFTP use the same pinned `SSH_KNOWN_HOSTS` configuratio
 
 - Node.js 22 server with built-in SQLite (experimental Node API), and pinned NPM dependencies for SSH2, WebSockets, and xterm.js.
 - Optional stateless Streamable HTTP JSON-RPC MCP endpoint on the dedicated MCP listener at `/mcp` with per-agent bearer API keys.
-- Hosts, SSH identities, agent API tokens, agent-to-identity grants, temporary leases (1–240 minutes), and per-agent API key rotation.
+- Hosts, SSH identities, agent API tokens, agent-to-identity grants, temporary leases (1–240 minutes), standing eligibility with one-shot human approval, and per-agent API key rotation.
 - Browser-first app at `/` with interactive terminal tabs, host explorer, SFTP file manager, and an administration console at `/admin`.
 - Deterministic allow-list for a few strictly bounded read-only commands. All root commands, mutations and unrecognized commands require human approval.
 - SSH via system OpenSSH client with host key verification and independently configured key file per identity.
@@ -130,11 +130,11 @@ The example binds Web UI to `127.0.0.1:3000` and MCP to `127.0.0.1:3001`, uses a
 2. Create an agent, then save its returned API key securely — it is shown only once.
 3. Enable the host and identity in the UI.
 4. Create an explicit `agent_id × identity_id` grant.
-5. Issue a time-limited lease in the owning user's Permissions tab. Even an enabled key grant is insufficient without a live lease.
+5. Set the access mode for the API key and SSH account in the owning user's Permissions tab. Temporary access requires a separate live lease. For a non-root identity, an administrator in a browser session can opt in to standing eligibility. See [agent access modes](#agent-access-modes).
 6. Configure the MCP client with `Authorization: Bearer <agent-key>` and `http://127.0.0.1:3001/mcp`.
-7. Agent calls `list_hosts`, then `execute`. Requests requiring human approval appear in the UI. An active human administrator session is required to approve or deny; API keys cannot submit the decision. The audit records the administrator who decided. The agent checks results with `get_job`. Human approvals can be one-shot or grant the **exact same command** for up to 15 minutes, capped by the **original identity lease expiry**. Each command request is pinned to one specific lease; approval cannot be reused after that lease is revoked or expires, even if another lease for the same agent and SSH identity is later created. Revoking one lease does not revoke another agent or SSH user account's access. A linked API key must remain active while work is queued or running, even if the lease has not expired.
+7. Agent calls `list_hosts`, then `execute`. Requests requiring human approval appear in the UI. An active human administrator session is required to approve or deny; API keys cannot submit the decision. The audit records the administrator who decided. The agent checks results with `get_job`. Temporary non-root approvals can be one-shot or cached in the UI for 15 minutes for the **exact same command**, capped by the **original identity lease expiry**. Standing and root approvals cannot be cached. Each temporary command request is pinned to one specific lease; approval cannot be reused after that lease is revoked or expires, even if another lease for the same agent and SSH identity is later created. Revoking one lease does not revoke another agent or SSH user account's access. A linked API key must remain active while work is queued or running, even if the lease has not expired.
 
-**Rotate compromised agent credentials:** Use the **Rotate key** action beside the agent in the management UI (or authenticated `POST /api/agents/rotate` with `{"id":AGENT_ID}`). The new key is shown once and replaces the old bearer token immediately. Rotation revokes the agent's leases and cached command approvals, denies its queued approval requests, and initiates cancellation of its running local SSH processes. Other agents are unaffected; the rotated agent's ACL grant configuration is preserved but requires a newly issued lease. Rotation **does not guarantee termination of detached processes on remote hosts**.
+**Rotate compromised agent credentials:** Use the **Rotate key** action beside the agent in the management UI (or authenticated `POST /api/agents/rotate` with `{"id":AGENT_ID}`). The new key is shown once and replaces the old bearer token immediately. Rotation revokes the agent's leases and cached command approvals, denies its queued approval requests, and initiates cancellation of its running local SSH processes. Other agents are unaffected. Temporary grants survive rotation but require new leases; standing grants reset to denied and require explicit re-enrollment. Rotation **does not guarantee termination of detached processes on remote hosts**.
 
 Never reuse a user password or browser session for MCP. Create a scoped API key for a service account, then grant its agent identity the needed SSH access.
 
@@ -151,7 +151,7 @@ The Docker image listens on both container interfaces; publish each port indepen
 
 Supported JSON-RPC methods: `initialize`, `ping`, `tools/list`, `tools/call`, `notifications/initialized`. Tools: `list_hosts`, `get_access_status`, `request_access`, `get_access_request`, `execute`, `execute_batch`, `cancel_job`, `get_job`, `get_approval_status`.
 
-An authenticated MCP key can call `request_access` for an enabled SSH identity it already has a grant for. Supply `identity_id`, a requested duration of 1–240 `minutes`, and a `purpose`: `monitoring`, `diagnostics`, `maintenance` or `other`. Track the returned ID with `get_access_request`. Identical requests for the same agent and identity return the existing pending request; pending requests expire after 15 minutes. Each key is limited to five pending requests and ten submissions per rolling hour.
+An authenticated MCP key can call `request_access` for an enabled SSH identity for which it already has a temporary grant. Supply `identity_id`, a requested duration of 1–240 `minutes`, and a `purpose`: `monitoring`, `diagnostics`, `maintenance` or `other`. Track the returned ID with `get_access_request`. Identical requests for the same agent and identity return the existing pending request; pending requests expire after 15 minutes. Each key is limited to five pending requests and ten submissions per rolling hour.
 
 In **Administration → Jobs & approvals**, a signed-in human administrator can mark a request reviewed or dismiss it. Neither action changes grants, creates a lease, or queues a command. If appropriate, issue a temporary lease separately in the key’s Permissions tab. The MCP key should check `get_access_status` for an effective lease; `reviewed` is not authorization.
 
@@ -171,10 +171,23 @@ npm test
 npm run check
 ```
 
+### Agent access modes
+
+Access mode belongs to one exact API key/agent and SSH identity. It does not control Web SSH, SFTP, or a user's browser grants.
+
+| Mode | Access |
+| --- | --- |
+| Denied | Default, including when no grant exists. Requests are rejected. |
+| Temporary lease | Only while a 1–240 minute lease is active. Existing enabled grants migrate to this mode. For a non-root identity, select a standard or one-shot-only command policy using the grant's **Manage** action. |
+| Standing | A non-root identity can submit one command per request without acquiring a lease. Each exact request still needs a new approval in an authenticated administrator browser session. A human cannot approve a request from their own linked key. Standing has no batch requests, reusable approvals, allow-list auto-approval, or AI auto-approval. |
+
+Use a dedicated non-privileged remote account. Standing denies the `root` SSH username but cannot determine remote UID aliases or privilege escalation rights; do not assign standing access to accounts with those rights. Root remains temporary with one-shot human approval. Changing a mode revokes the pair's leases and prior command approvals, denies pending/queued requests, and initiates cancellation of running local SSH processes. Credential rotation or disabling a grant participant clears standing enrollment. Revoking a standing grant hides its job output from the key even if standing access is later restored; status remains visible to an otherwise active key. Expired credentials prevent queued/running work. Revocation cannot guarantee remote process termination.
+
+The MCP `get_access_status` result reports the effective mode and a lease expiration in Unix milliseconds when present; `allowed` describes the effective grant, not a green light to execute. Back up the SQLite database before upgrading. Existing disabled grants stay denied; older code sees standing grants as disabled.
+
 ### Optional AI reviewer (experimental)
 
-Set `AI_REVIEW_URL` to an OpenAI-compatible chat completions URL, `AI_REVIEW_MODEL` to the model ID, and optionally `AI_REVIEW_KEY` as an environment secret. The gateway never allows the model to expand permissions, grant SSH leases, or approve root commands. Only exact pre-approved read-only command **shapes** are eligible for model-assisted auto-approval; all other commands go to human approval. Missing endpoint, redirects, malformed or oversized responses, errors, and timeouts leave the request pending for human review. The provider must return one completed assistant choice with an exact JSON decision (`allow` or `review`); extra fields or incomplete output are not accepted. The gateway sends only the candidate command, not the SSH username, destination or SSH credentials. Command text can still contain operational metadata such as service names; use a trusted provider.
-
+Set `AI_REVIEW_URL` to an OpenAI-compatible chat completions URL, `AI_REVIEW_MODEL` to the model ID, and optionally `AI_REVIEW_KEY` as an environment secret. The gateway never allows the model to expand permissions, grant SSH leases, or approve root commands. Only commands submitted under a temporary lease with standard approval policy and matching an exact pre-approved read-only **shape** are eligible for model-assisted auto-approval; all other commands go to human approval. Missing endpoint, redirects, malformed or oversized responses, errors, and timeouts leave the request pending for human review. The provider must return one completed assistant choice with an exact JSON decision (`allow` or `review`); extra fields or incomplete output are not accepted. The gateway sends only the candidate command, not the SSH username, destination or SSH credentials. Command text can still contain operational metadata such as service names; use a trusted provider.
 
 To manage it without restarting, open **Administration → AI reviewer** as a human administrator. The default mode uses the deployment environment. **Disabled** overrides it; **Use saved settings** replaces it with the selected endpoint, model and timeout (500–4000 ms). Switching out of saved mode removes the saved credential. The connection test sends a fixed synthetic prompt, accepts only a bounded structured response, and does not create or approve jobs.
 
@@ -191,7 +204,7 @@ To manage it without restarting, open **Administration → AI reviewer** as a hu
 - Users, service accounts and group permissions are available, but MFA, robust account recovery, external SSO and production-grade security hardening are not implemented.
 - Current audit trail records events but does not provide tamper evidence, retention policies or centralized export.
 - No interactive PTY/SFTP/port forwarding yet. No interactive PTY/SFTP/port forwarding yet. No production-grade distributed job scheduler, persistent per-agent rate limiting, command policy versioning, key rotation UI or encrypted secret store. Current concurrency and queue-size limits are fixed and process-local.
-- `execute_batch` issues independent command requests, **not an atomic transaction**.
+- For temporary grants, `execute_batch` issues independent command requests, **not an atomic transaction**. Standing grants accept only one command per request.
 - Container image has no installed credentials; mount the SSH private key and known_hosts from outside this public repository.
 - Authorization and approval code needs independent security review before being given privileged accounts.
 

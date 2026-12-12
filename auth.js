@@ -18,7 +18,7 @@ function verifyPassword(p,encoded){
  const actual=crypto.scryptSync(p,salt,64,{N:16384,r:8,p:1});
  return crypto.timingSafeEqual(actual,expected)&&!!encoded&&parts.length===3;
 }
-function install(db,log=console.log){
+function install(db,log=console.log,revokeRunning=()=>{}){
  const get=(s,...v)=>db.prepare(s).get(...v),all=(s,...v)=>db.prepare(s).all(...v),run=(s,...v)=>db.prepare(s).run(...v);
  db.exec([
   "CREATE TABLE IF NOT EXISTS web_users(id INTEGER PRIMARY KEY,username TEXT NOT NULL UNIQUE,password TEXT,kind TEXT NOT NULL CHECK(kind IN ('human','service')),role TEXT NOT NULL CHECK(role IN ('admin','operator','viewer')),enabled INTEGER NOT NULL DEFAULT 1,must_change INTEGER NOT NULL DEFAULT 0)",
@@ -129,6 +129,7 @@ function install(db,log=console.log){
      run('UPDATE agents SET enabled=0 WHERE id=?',entry.agent_id);
      run('UPDATE leases SET revoked=1 WHERE agent_id=?',entry.agent_id);
      run('DELETE FROM command_grants WHERE agent_id=?',entry.agent_id);
+     revokeRunning(entry.agent_id);
     }
    }
    if(!enabled){
@@ -138,6 +139,7 @@ function install(db,log=console.log){
      run('UPDATE leases SET revoked=1 WHERE agent_id=?',entry.agent_id);
      run('DELETE FROM command_grants WHERE agent_id=?',entry.agent_id);
      run("UPDATE jobs SET status='denied' WHERE agent_id=? AND status IN ('pending','queued')",entry.agent_id);
+     revokeRunning(entry.agent_id);
     }
    }
    return user(id);
@@ -153,6 +155,7 @@ function install(db,log=console.log){
     run('UPDATE leases SET revoked=1 WHERE agent_id=?',entry.agent_id);
     run('DELETE FROM command_grants WHERE agent_id=?',entry.agent_id);
     run("UPDATE jobs SET status='denied' WHERE agent_id=? AND status IN ('pending','queued')",entry.agent_id);
+    revokeRunning(entry.agent_id);
    }
    return {username:u.username,password};
   }
@@ -208,6 +211,7 @@ function install(db,log=console.log){
     run('UPDATE leases SET revoked=1 WHERE agent_id=?',key.agent_id);
     run('DELETE FROM command_grants WHERE agent_id=?',key.agent_id);
     run("UPDATE jobs SET status='denied' WHERE agent_id=? AND status IN ('pending','queued')",key.agent_id);
+    revokeRunning(key.agent_id);
    }
    return{ok:true};
   }

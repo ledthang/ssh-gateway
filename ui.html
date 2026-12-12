@@ -37,7 +37,7 @@
  <p id="setupStatus" role="status" aria-live="polite" class="description"></p>
 </div></section>
 <section data-admin-pane="agents" hidden><h2>Register agent</h2><form id="agentForm" class="controls"><input name="name" required placeholder="Agent name"><button>Create API key</button></form><small>New API key displayed once. Copy it to your agent secret manager.</small></section>
-<section data-admin-pane="agents" hidden><h2>Permissions</h2><form id="grantForm" class="controls"><input name="agent_id" type="number" required placeholder="Agent ID"><input name="identity_id" type="number" required placeholder="Identity ID"><select name="enabled"><option value="true">Allow</option><option value="false">Deny</option></select><button>Set grant</button></form></section>
+<section data-admin-pane="agents" hidden><h2>Permissions</h2><form id="grantForm" class="controls"><input name="agent_id" type="number" required placeholder="Agent ID"><input name="identity_id" type="number" required placeholder="Identity ID"><select name="mode"><option value="temporary">Temporary lease</option><option value="standing">Standing, approve each command</option><option value="denied">Denied</option></select><button>Set grant</button></form></section>
 <section data-admin-pane="agents" hidden><h2>Temporary access</h2><form id="leaseForm" class="controls"><input name="agent_id" type="number" required placeholder="Agent ID"><input name="identity_id" type="number" required placeholder="Identity ID"><select name="minutes"><option>5</option><option>15</option><option selected>30</option><option>60</option><option>240</option></select><button>Create lease</button></form></section>
 
 <section data-admin-pane="users" hidden>
@@ -126,14 +126,14 @@ const forms={
  userGrantForm:['Set user permission','Select a user or group and an SSH account.'],
  apiKeyForm:['Create API key','Choose the owner, expiration and minimum required scopes.'],
  agentForm:['Register agent','A new agent credential is shown once after creation.'],
- grantForm:['Set agent permission','Choose an agent and SSH account. A separate lease is required.'],
+ grantForm:['Set agent permission','Temporary access requires a lease. Standing access requires a separate administrator approval for each command and is unavailable for root.'],
  leaseForm:['Create access lease','Choose the agent, SSH account and duration.']
 };
 let adminView='hosts',latestState={hosts:[],identities:[],agents:[],grants:[],leases:[],jobs:[],audit:[]},latestUsers=[],latestGroups=[],latestMembers=[],latestGrants=[],selectedKeyOwner=null,selectedHostId=null,selectedUserId=null,selectedGroupId=null,selectedKeyId=null,selectedLegacyId=null,detailTab='overview',loaded=false,keysLoadedFor=null,userKeys=[];
 const editor=$('editorDialog'),setupDialog=$('setupDialog'),rowDialog=$('rowDialog');
 let editorForm=null,editorBusy=false;
 function editorData(form){return {...Object.fromEntries(new FormData(form)),...JSON.parse(form.dataset.context||'{}')};}
-const fieldNames={name:'Name',description:'Description',agent_id:'API key',identity_id:'SSH account',enabled:'Permission',minutes:'Duration (minutes)',user_id:'User',group_id:'Group',subject_type:'Subject type',subject_id:'User or group'};
+const fieldNames={name:'Name',description:'Description',agent_id:'API key',identity_id:'SSH account',enabled:'Permission',mode:'Access mode',minutes:'Duration (minutes)',user_id:'User',group_id:'Group',subject_type:'Subject type',subject_id:'User or group'};
 for(const id of Object.keys(forms)){
  const form=$(id);$('formStore').append(form);
  for(const input of Array.from(form.querySelectorAll(':scope > input, :scope > select'))){
@@ -162,6 +162,7 @@ function openEditor(id,initial={}){
  for(const [name,value] of Object.entries(initial)){const field=editorForm.elements.namedItem(name);if(field){field.value=String(value);if(lockable.has(name)&&value!==null&&value!==''){field.disabled=true;field.dataset.contextLocked='true';context[name]=String(value);}}}
  editorForm.dataset.context=JSON.stringify(context);
  if(id==='apiKeyForm')updateOwnerScopes();
+ if(id==='grantForm')updateGrantOptions();
  editor.showModal();
 }
 function userDetail(id,tab='overview',keyId=null){navigate('users/'+id+'/'+tab+(keyId?'/'+keyId:''));}
@@ -257,6 +258,7 @@ function refreshChoices(){
   choose(f,'agent_id',latestState.agents,agentLabel,'Choose API key');
   choose(f,'identity_id',latestState.identities,identityLabel,'Choose SSH account');
  }
+ updateGrantOptions();
  choose('membershipForm','user_id',latestUsers,u=>u.username,'Choose user');
  choose('membershipForm','group_id',latestGroups,g=>g.name,'Choose group');
  choose('apiKeyForm','user_id',latestUsers,u=>u.username+' · '+accountType(u.kind),'Choose key owner');updateOwnerScopes();
@@ -264,6 +266,13 @@ function refreshChoices(){
  const kind=$('userGrantForm').elements.namedItem('subject_type').value;
  choose('userGrantForm','subject_id',kind==='user'?latestUsers:latestGroups,u=>u.username||u.name,'Choose '+kind);
 }
+function updateGrantOptions(){
+ const form=$('grantForm'),identity=latestState.identities.find(i=>i.id===Number(form.elements.namedItem('identity_id').value));
+ const mode=form.elements.namedItem('mode'),standing=[...mode.options].find(o=>o.value==='standing');
+ standing.disabled=!identity||identity.username==='root'||!identity.enabled||!latestState.hosts.find(h=>h.id===identity.host_id)?.enabled;
+ if(standing.disabled&&mode.value==='standing')mode.value='temporary';
+}
+$('grantForm').addEventListener('change',e=>{if(e.target.name==='identity_id')updateGrantOptions();});
 function updateOwnerScopes(){const id=Number($('apiKeyForm').elements.namedItem('user_id').value);const owner=latestUsers.find(u=>u.id===id);UI.scopes($('apiKeyForm'),UI.scopeList(owner?.role||'viewer'));}
 $('apiKeyForm').addEventListener('change',e=>{if(e.target.name==='user_id'){updateOwnerScopes();}});
 $('userGrantForm').elements.namedItem('subject_type').addEventListener('change',()=>{$('userGrantForm').elements.namedItem('subject_id').value='';refreshChoices();});
@@ -282,12 +291,12 @@ async function action(route,data){
   return value;
  }catch(e){notify(e.message,true);return null;}
 }
-const columnLabels={account_state:'Status',group:'Group',account_count:'Accounts',key_status:'Status',account:'SSH account',subject:'User or group',id:'ID',name:'Name',address:'Address',port:'Port',enabled:'Status',host_id:'Host',username:'Username',agent_id:'API key',identity_id:'SSH account',requested:'Requested access',expires:'Expires',revoked:'Revoked',command:'Command',status:'Status',ts:'Time',actor:'Actor',action:'Action',target:'Target',kind:'Type',role:'Role',must_change:'Password change',description:'Description',members:'Members',subject_type:'Type',subject_id:'User or group',scopes:'Permissions',user_id:'Owner'};
+const columnLabels={access_mode:'Access mode',access_state:'Effective access',account_state:'Status',group:'Group',account_count:'Accounts',key_status:'Status',account:'SSH account',subject:'User or group',id:'ID',name:'Name',address:'Address',port:'Port',enabled:'Status',host_id:'Host',username:'Username',agent_id:'API key',identity_id:'SSH account',requested:'Requested access',expires:'Expires',revoked:'Revoked',command:'Command',status:'Status',ts:'Time',actor:'Actor',action:'Action',target:'Target',kind:'Type',role:'Role',must_change:'Password change',description:'Description',members:'Members',subject_type:'Type',subject_id:'User or group',scopes:'Permissions',user_id:'Owner'};
 const schema={
  hosts:['name','address','port','enabled'],
  identities:['host_id','username','enabled'],
  agents:['name','enabled'],
- grants:['agent_id','identity_id','enabled'],
+ grants:['agent_id','identity_id','mode'],
  leases:['agent_id','identity_id','expires'],
  jobs:['agent_id','identity_id','command','status'],
  audit:['ts','actor','action','target']
@@ -333,8 +342,8 @@ function render(state){
    });
   }
   section(root,views[adminView].title,'activityTable');
-  const items=state[adminView].map(j=>({...j,agent_id:agentLabel(state.agents.find(a=>a.id===j.agent_id)),identity_id:state.identities.find(i=>i.id===j.identity_id)?identityLabel(state.identities.find(i=>i.id===j.identity_id)):j.identity_id}));
-  createTable('activityTable',items,schema[adminView],adminView==='jobs'?(j,td)=>{if(j.status==='pending'){td.append(button('Approve once',()=>action('/api/approvals',{job_id:j.id,approve:true})),button('Allow 15m',()=>action('/api/approvals',{job_id:j.id,approve:true,minutes:15})),button('Deny',()=>action('/api/approvals',{job_id:j.id,approve:false})));}if(['pending','queued','running'].includes(j.status))td.append(button('Cancel',()=>action('/api/jobs/cancel',{job_id:j.id})));}:null);
+  const items=state[adminView].map(j=>({...j,oneShot:j.access_mode==='standing'||state.identities.find(i=>i.id===j.identity_id)?.username==='root'||state.grants.some(g=>g.agent_id===j.agent_id&&g.identity_id===j.identity_id&&g.approval_mode==='manual'),agent_id:agentLabel(state.agents.find(a=>a.id===j.agent_id)),identity_id:state.identities.find(i=>i.id===j.identity_id)?identityLabel(state.identities.find(i=>i.id===j.identity_id)):j.identity_id}));
+  createTable('activityTable',items,schema[adminView],adminView==='jobs'?(j,td)=>{if(j.status==='pending'){td.append(button('Approve once',()=>action('/api/approvals',{job_id:j.id,approve:true})));if(!j.oneShot)td.append(button('Allow 15m',()=>action('/api/approvals',{job_id:j.id,approve:true,minutes:15})));td.append(button('Deny',()=>action('/api/approvals',{job_id:j.id,approve:false})));}if(['pending','queued','running'].includes(j.status))td.append(button('Cancel',()=>action('/api/jobs/cancel',{job_id:j.id})));}:null);
  }
  const pending=state.jobs.filter(j=>j.status==='pending').length+(state.access_requests||[]).filter(r=>r.status==='pending').length;$('pendingCount').hidden=!pending;$('pendingCount').textContent=pending;
  applyFilter();
@@ -426,7 +435,7 @@ async function managedAction(action,id,button){await task(button,async()=>{
 });}
 
 form('agentForm','/api/agents',{});
-form('grantForm','/api/grants',{numbers:['agent_id','identity_id'],booleans:['enabled']});
+form('grantForm','/api/grants',{numbers:['agent_id','identity_id']});
 form('leaseForm','/api/leases',{numbers:['agent_id','identity_id','minutes']});
 
 function createTable(target,items,columns,actions,actionLabel=null,linkColumn=null,open=null){
@@ -464,11 +473,38 @@ function renderPermissions(root,type,id){
 function renderKeyAccess(root,agent){
  if(!agent)return;
  const allowed=agent.enabled&&!agent.key_revoked&&(!agent.key_expires||agent.key_expires>Date.now());
- const matching=latestState.grants.filter(g=>g.agent_id===agent.id&&g.enabled);
+ const matching=latestState.grants.filter(g=>g.agent_id===agent.id&&g.mode!=='denied');
  const grantButton=button('Set permission',()=>openEditor('grantForm',{agent_id:agent.id}));grantButton.disabled=!allowed;
- const leaseButton=button('Create lease',()=>openEditor('leaseForm',{agent_id:agent.id}));leaseButton.disabled=!allowed||!matching.length;
+ const temporary=matching.filter(g=>g.effective_mode==='temporary');
+ const leaseButton=button('Create lease',()=>openEditor('leaseForm',{agent_id:agent.id,...(temporary.length===1?{identity_id:temporary[0].identity_id}:{})}));leaseButton.disabled=!allowed||!temporary.length;
  section(root,'MCP SSH access','keyPermissions',[grantButton]);
- createTable('keyPermissions',matching.map(g=>({...g,account:accountName(g.identity_id)})),['account'],(g,td)=>{td.append(button('Revoke',()=>action('/api/grants',{agent_id:agent.id,identity_id:g.identity_id,enabled:false})));if(allowed)td.append(button('Create lease',()=>openEditor('leaseForm',{agent_id:agent.id,identity_id:g.identity_id})));});
+ const rows=matching.map(g=>{
+  const lease=latestState.leases.filter(l=>l.agent_id===agent.id&&l.identity_id===g.identity_id).sort((a,b)=>b.expires-a.expires)[0];
+  const rootAccount=latestState.identities.some(i=>i.id===g.identity_id&&i.username==='root');
+  let access=g.mode==='standing'?'Standing':'Temporary';
+  if(g.effective_mode==='denied')access+=' · unavailable';
+  else if(g.mode==='standing')access+=' · approval required for each command';
+  else{
+   access+=lease?' · expires '+new Date(lease.expires).toLocaleString():' · no active lease';
+   if(rootAccount||g.approval_mode==='manual')access+=' · one-shot approvals only';
+  }
+  return {...g,account:accountName(g.identity_id),rootAccount,access_state:access};
+ });
+ createTable('keyPermissions',rows,['account','access_state'],(g,td)=>{
+  const scope={agent_id:agent.id,identity_id:g.identity_id};
+  if(allowed)td.append(button('Change mode',()=>openEditor('grantForm',{...scope,mode:g.mode})));
+  td.append(button('Revoke',()=>action('/api/grants',{...scope,mode:'denied'})));
+  if(allowed&&g.effective_mode==='temporary'){
+   td.append(button('Create lease',()=>openEditor('leaseForm',scope)));
+   if(!g.rootAccount){
+    const mode=g.approval_mode==='manual'?'standard':'manual';
+    td.append(button(mode==='manual'?'Require approval each time':'Use standard approval policy',async()=>{
+     if(await UI.confirm('Change command approval policy?','Existing leases, reusable approvals and current requests for this account will be revoked. A new temporary lease is required.'))
+      await action('/api/command-policy/mode',{...scope,mode});
+    }));
+   }
+  }
+ });
  section(root,'Active leases','keyLeases',[leaseButton]);
  createTable('keyLeases',latestState.leases.filter(l=>l.agent_id===agent.id).map(l=>({...l,account:accountName(l.identity_id)})),['account','expires'],(l,td)=>td.append(button('Revoke',()=>action('/api/leases/revoke',{id:l.id}))));
 }
@@ -481,13 +517,13 @@ function renderUserMcpAccess(root,user){
  const selector=document.createElement('select');selector.setAttribute('aria-label','MCP API key');
  for(const key of keys)selector.add(new Option(key.key_name+(key.key_expires<=Date.now()?' (Expired)':''),String(key.key_id)));
  selector.value=String(selected.key_id);selector.onchange=()=>userDetail(user.id,'permissions',Number(selector.value));field.append(selector);
- const note=text('p','MCP access is scoped to the API key and requires a lease. User and group grants do not implicitly grant MCP access.');note.className='description';holder.append(field,note);root.append(holder);renderKeyAccess(root,selected);
+ const note=text('p','MCP access is scoped to the API key. Standing access does not auto-approve commands. User and group grants do not imply MCP access.');note.className='description';holder.append(field,note);root.append(holder);renderKeyAccess(root,selected);
 }
 function renderAccess(){
  const root=$('identityTables');root.replaceChildren();if(!['users','groups','legacy'].includes(adminView))return;
  if(adminView==='legacy'){
   const items=latestState.agents.filter(a=>!a.key_id);
-  if(selectedLegacyId){const a=items.find(a=>a.id===selectedLegacyId);if(a){section(root,'Legacy key','legacyDetails');createTable('legacyDetails',[a],['name','enabled'],(item,td)=>{td.append(button(item.enabled?'Disable':'Enable',()=>action('/api/toggle',{type:'agent',id:item.id,enabled:!item.enabled})),button('Rotate key',async()=>{if(await UI.confirm('Rotate legacy key?','Existing leases and the old token will be revoked.'))await action('/api/agents/rotate',{id:item.id});}));});renderKeyAccess(root,a);}}
+  if(selectedLegacyId){const a=items.find(a=>a.id===selectedLegacyId);if(a){section(root,'Legacy key','legacyDetails');createTable('legacyDetails',[a],['name','enabled'],(item,td)=>{td.append(button(item.enabled?'Disable':'Enable',()=>action('/api/toggle',{type:'agent',id:item.id,enabled:!item.enabled})),button('Rotate key',async()=>{if(await UI.confirm('Rotate legacy key?','The old token, active leases and standing access will be revoked.'))await action('/api/agents/rotate',{id:item.id});}));});renderKeyAccess(root,a);}}
   else{section(root,'Legacy API keys','legacyList');createTable('legacyList',items,['name','enabled'],(a,td)=>td.append(button('Open',()=>navigate('legacy/'+a.id))),null,'name',a=>navigate('legacy/'+a.id));}return;
  }
  if(adminView==='users'&&!selectedUserId){section(root,'Users','userList');createTable('userList',latestUsers,['username','kind','role','enabled'],(item,td)=>td.append(button('Open',()=>userDetail(item.id))),null,'username',item=>userDetail(item.id));return;}
