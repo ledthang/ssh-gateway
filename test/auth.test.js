@@ -95,6 +95,21 @@ test('login, session/csrf, human and service users, groups and scoped keys',asyn
  const revokedMcp=await post('/mcp',{jsonrpc:'2.0',id:2,method:'tools/list'},{
   'Authorization':'Bearer '+serviceKey.data.token});
  assert.equal(revokedMcp.status,401);
+ const resetTarget=await post('/api/users',{username:'reset-user',kind:'human',role:'viewer'},header);
+ assert.equal(resetTarget.status,200);
+ const resetKey=await post('/api/keys/create',{
+  user_id:resetTarget.data.user.id,name:'before-password-reset',scopes:['web:read'],expires_days:1
+ },header);
+ assert.equal(resetKey.status,200);
+ assert.equal((await fetch(base()+'/api/auth/me',{
+  headers:{Authorization:'Bearer '+resetKey.data.token}
+ })).status,200);
+ const reset=await post('/api/users/reset',{id:resetTarget.data.user.id},header);
+ assert.equal(reset.status,200);
+ assert.ok(reset.data.password.length>=24);
+ assert.equal((await fetch(base()+'/api/auth/me',{
+  headers:{Authorization:'Bearer '+resetKey.data.token}
+ })).status,401,'admin reset must revoke existing user credentials');
  const logout=await post('/api/auth/logout',{},header);
  assert.equal(logout.status,200);
  const oldSession=await fetch(base()+'/api/auth/me',{headers:{cookie}});
