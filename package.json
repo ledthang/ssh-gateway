@@ -1,8 +1,8 @@
 {
-  "name": "ssh-gateway-mcp",
+  "name": "ssh-gateway",
   "version": "0.1.0",
   "private": true,
-  "description": "Policy-controlled SSH MCP access gateway",
+  "description": "Self-hosted web SSH manager and command console with optional MCP integration",
   "engines": {
     "node": ">=22.13.0"
   },
