@@ -2,8 +2,7 @@
 const http=require('node:http'),fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {spawn}=require('node:child_process');
 const {DatabaseSync}=require('node:sqlite');
-const DIR=process.env.DATA_DIR||'./data',ADMIN=process.env.ADMIN_TOKEN||'',PORT=Number(process.env.PORT||3000),BIND=process.env.BIND||'127.0.0.1';
-if(ADMIN.length<24) throw Error('Set ADMIN_TOKEN to at least 24 characters');
+const DIR=process.env.DATA_DIR||'./data',PORT=Number(process.env.PORT||3000),BIND=process.env.BIND||'127.0.0.1';
 process.umask(0o077);
 fs.mkdirSync(DIR,{recursive:true,mode:0o700});
 if(fs.lstatSync(DIR).isSymbolicLink())throw Error('DATA_DIR must not be a symbolic link');
@@ -33,6 +32,7 @@ db.exec("UPDATE console_jobs SET status='interrupted' WHERE status IN ('queued',
 const one=(s,...a)=>db.prepare(s).get(...a),many=(s,...a)=>db.prepare(s).all(...a),exec=(s,...a)=>db.prepare(s).run(...a);
 const uuid=()=>crypto.randomUUID(),hash=s=>crypto.createHash('sha256').update(s).digest('hex');
 const audit=(actor,action,target)=>exec('INSERT INTO audit(ts,actor,action,target) VALUES(?,?,?,?)',Date.now(),actor,action,String(target));
+const webAuth=require('./auth').install(db);
 function constant(a,b){return crypto.timingSafeEqual(Buffer.from(hash(a)),Buffer.from(hash(b)));}
 function err(message,status=400){const e=Error(message);e.status=status;throw e;}
 function str(s,max=256){if(typeof s!=='string'||!s.trim()||s.length>max)err('Invalid string');return s.trim();}
@@ -376,8 +376,8 @@ const publicAssets={
  '/vendor/fit.js':require.resolve('@xterm/addon-fit/lib/addon-fit.js')
 };
 const server=http.createServer(async(req,res)=>{
- try{
-  const pathname=new URL(req.url,'http://localhost').pathname,token=(req.headers.authorization||'').replace(/^Bearer /,'');
+ try {
+  const url=new URL(req.url,'http://localhost'),pathname=url.pathname;
   if(pathname==='/healthz')return send(res,200,{ok:true});
   if(req.method==='GET'&&publicAssets[pathname]){
    res.writeHead(200,{'content-type':pathname.endsWith('.css')?'text/css':'application/javascript',
@@ -385,43 +385,85 @@ const server=http.createServer(async(req,res)=>{
    return fs.createReadStream(publicAssets[pathname]).pipe(res);
   }
   if(req.method==='GET'&&(pathname==='/'||pathname==='/admin')){
-   res.writeHead(200,{'content-type':'text/html; charset=utf-8',
-     'content-security-policy':"default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self' ws: wss:; font-src 'self'; base-uri 'none'; frame-ancestors 'none'",
-     'x-frame-options':'DENY','cache-control':'no-store'});
+   res.writeHead(200,{'content-type':'text/html; charset=utf-8','cache-control':'no-store','x-frame-options':'DENY',
+    'content-security-policy':"default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self' ws: wss:; font-src 'self'; base-uri 'none'; frame-ancestors 'none'"});
    return res.end(pathname==='/'?APP_UI:ADMIN_UI);
   }
-  if(pathname==='/mcp'){
-   const a=one('SELECT id,name FROM agents WHERE hash=? AND enabled=1',hash(token));
-   if(!a)return send(res,401,{error:'Unauthorized'});
+  if(!pathname.startsWith('/api/')&&pathname!=='/mcp')return send(res,404,{error:'Not found'});
+  if(req.method!=='GET'&&req.method!=='POST')return send(res,405,{error:'Method not allowed'});
+  if(req.method==='POST'&&!webAuth.sameOrigin(req))return send(res,403,{error:'Cross-origin request rejected'});
+  if(pathname==='/api/auth/login'){
    if(req.method!=='POST')return send(res,405,{error:'POST required'});
-   const d=await read(req);
-   if(d.method==='notifications/initialized'){res.writeHead(202);return res.end();}
-   if(!['initialize','ping','tools/list','tools/call'].includes(d.method))return send(res,200,{jsonrpc:'2.0',id:d.id,error:{code:-32601,message:'Method not found'}});
-   let result;
-   if(d.method==='initialize')result={protocolVersion:'2025-03-26',serverInfo:{name:'ssh-gateway-mcp',version:'0.1.0'},capabilities:{tools:{}}};
-   else if(d.method==='tools/list')result={tools:defs};
-   else if(d.method==='ping')result={};
-   else try{result={content:[{type:'text',text:JSON.stringify(tool(a,d.params?.name,d.params?.arguments||{}))}]};}
-   catch(e){result={content:[{type:'text',text:JSON.stringify({error:e.message})}],isError:true};}
-   return send(res,200,{jsonrpc:'2.0',id:d.id,result});
+   const data=await readWithLimit(req,4096);
+   return send(res,200,webAuth.login(req,res,data));
   }
-  if(pathname.startsWith('/api/')){
-   if(!constant(token,ADMIN))return send(res,401,{error:'Unauthorized'});
-   const data=req.method==='POST'?await readWithLimit(req,pathname==='/api/sftp/upload'?12*1024*1024:65536):{};
-   const feature=await webFeatures.handle(req,res,pathname,data);
-   if(feature!==false)return send(res,200,feature);
-   const result=adminAPI(req.method,pathname,data);
-   if(req.method==='POST'&&pathname==='/api/toggle'&&data.enabled===false){
-    if(data.type==='identity')webFeatures.revokeSessions(data.id);
-    if(data.type==='host')for(const item of many('SELECT id FROM identities WHERE host_id=?',data.id))webFeatures.revokeSessions(item.id);
-   }
+  const actor=webAuth.authenticate(req);
+  if(pathname==='/mcp'){
+   // Preserve existing per-agent MCP API tokens; never accept Web administrator sessions.
+   const token=(req.headers.authorization||'').replace(/^Bearer /,'');
+   const legacy=one('SELECT id,name FROM agents WHERE hash=? AND enabled=1',hash(token));
+   if(!legacy)return send(res,401,{error:'MCP agent key required'});
+   if(req.method!=='POST')return send(res,405,{error:'POST required'});
+   const data=await readWithLimit(req,65536);
+   if(data.method==='notifications/initialized'){res.writeHead(202);return res.end();}
+   if(!['initialize','ping','tools/list','tools/call'].includes(data.method))return send(res,200,{jsonrpc:'2.0',id:data.id,error:{code:-32601,message:'Method not found'}});
+   let result;
+   if(data.method==='initialize')result={protocolVersion:'2025-03-26',serverInfo:{name:'ssh-gateway-mcp',version:'0.3.0'},capabilities:{tools:{}}};
+   else if(data.method==='tools/list')result={tools:defs};
+   else if(data.method==='ping')result={};
+   else try{result={content:[{type:'text',text:JSON.stringify(tool(legacy,data.params?.name,data.params?.arguments||{}))}]};}
+   catch(e){result={content:[{type:'text',text:JSON.stringify({error:e.message})}],isError:true};}
+   return send(res,200,{jsonrpc:'2.0',id:data.id,result});
+  }
+  if(!actor)return send(res,401,{error:'Login required'});
+  if(req.method==='POST'&&pathname!=='/api/auth/login'&&!webAuth.csrf(actor,req))return send(res,403,{error:'Invalid CSRF token'});
+  const data=req.method==='POST'?await readWithLimit(req,pathname==='/api/sftp/upload'?12*1024*1024:65536):{};
+  if(pathname==='/api/auth/logout')return send(res,200,webAuth.logout(res,actor));
+  if(pathname==='/api/auth/me')return send(res,200,webAuth.read(actor,pathname));
+  if(pathname==='/api/auth/password')return send(res,200,webAuth.api(actor,pathname,data));
+  if(pathname.startsWith('/api/users')||pathname.startsWith('/api/groups')||pathname.startsWith('/api/keys')){
+   const result=req.method==='GET'?webAuth.read(actor,pathname+url.search):webAuth.api(actor,pathname,data);
+   // Disabling an account or changing its privileges disconnects live SSH sessions.
+   if(req.method==='POST'&&pathname==='/api/users/update')webFeatures.revokeUserSessions(data.id);
+   if(req.method==='POST'&&['/api/users/grant','/api/groups/member'].includes(pathname))webFeatures.revokeUserSessions(null);
    return send(res,200,result);
   }
-  send(res,404,{error:'Not found'});
- }catch(e){send(res,e.status||500,{error:e.status?e.message:'Internal server error'});if(!e.status)console.error(e);}
+  const scope=pathname.startsWith('/api/sftp/')?(pathname==='/api/sftp/list'||pathname==='/api/sftp/stat'||pathname==='/api/sftp/download'?'sftp:read':'sftp:write'):
+    pathname.startsWith('/api/terminal/')?'ssh:connect':
+    pathname.startsWith('/api/console/')?'ssh:connect':
+    pathname==='/api/state'?'web:read':
+    pathname.startsWith('/api/agents')||pathname.startsWith('/api/leases')||pathname.startsWith('/api/grants')||pathname.startsWith('/api/approvals')||pathname==='/api/jobs/cancel'?'agents:manage':
+    'hosts:manage';
+  if(!webAuth.scope(actor,scope))return send(res,403,{error:'Permission denied'});
+  if(req.method==='POST'&&pathname.startsWith('/api/console/')&&data.identity_id!==undefined&&!webAuth.canIdentity(actor,data.identity_id))
+   return send(res,403,{error:'SSH identity not granted'});
+  if(req.method==='GET'&&pathname.startsWith('/api/console/jobs/')&&actor.role!=='admin')
+   return send(res,403,{error:'Admin-only console history'});
+  const feature=await webFeatures.handle(req,res,pathname,data,actor,scope);
+  if(feature!==false)return send(res,200,feature);
+  if(actor.role!=='admin'){
+   if(pathname!=='/api/state')return send(res,403,{error:'Admin-only management API'});
+   const state=adminAPI(req.method,pathname,data);
+   const identities=state.identities.filter(i=>webAuth.canIdentity(actor,i.id));
+   state.identities=identities;
+   state.hosts=state.hosts.filter(h=>identities.some(i=>i.host_id===h.id));
+   state.agents=[];state.grants=[];state.leases=[];state.jobs=[];state.audit=[];
+   return send(res,200,state);
+  }
+  const result=adminAPI(req.method,pathname,data);
+  if(req.method==='POST'&&pathname==='/api/toggle'&&data.enabled===false){
+   if(data.type==='identity')webFeatures.revokeSessions(data.id);
+   if(data.type==='host')for(const item of many('SELECT id FROM identities WHERE host_id=?',data.id))webFeatures.revokeSessions(item.id);
+  }
+  return send(res,200,result);
+ }catch(e){
+  if(!res.headersSent)send(res,e.status||500,{error:e.status?e.message:'Internal server error'});
+  if(!e.status)console.error('request failed:',e);
+ }
 });
-webFeatures=require('./web-features').installWebFeatures(server,{db,DIR,ADMIN,one,many,exec,audit});
+webFeatures=require('./web-features').installWebFeatures(server,{db,DIR,one,many,exec,audit,webAuth});
 server.webFeatures=webFeatures;
+server.auth=webAuth;
 // Explicit shutdown is required before closing SQLite (in tests and service
 // lifecycle), because unref'd maintenance timers still fire while sockets live.
 server.shutdown=async()=>{
