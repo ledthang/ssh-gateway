@@ -124,7 +124,7 @@ async function aiReview(id) {
 function request(a,i,cmd){
  i=num(i);cmd=str(cmd,4096);
  const t=allowed(a,i),lease=activeLease(a,i);if(!t||!lease)err('Permission or active lease required',403);
- const cached=one('SELECT g.expires FROM command_grants g JOIN leases l ON l.id=g.lease_id WHERE g.agent_id=? AND g.identity_id=? AND g.command_hash=? AND g.expires>? AND l.revoked=0 AND l.expires>? AND l.agent_id=? AND l.identity_id=? LIMIT 1',a,i,hash(cmd),Date.now(),Date.now(),a,i);
+ const cached=one('SELECT g.expires FROM command_grants g JOIN leases l ON l.id=g.lease_id WHERE g.agent_id=? AND g.identity_id=? AND g.lease_id=? AND g.command_hash=? AND g.expires>? AND l.revoked=0 AND l.expires>? AND l.agent_id=? AND l.identity_id=? LIMIT 1',a,i,lease.id,hash(cmd),Date.now(),Date.now(),a,i);
  const recent=one("SELECT COUNT(*) AS n FROM audit WHERE actor=? AND action='command.request' AND ts>?",'agent:'+a,Date.now()-60000).n;
  if(recent>=60)err('Agent rate limit exceeded',429);
  const outstanding=one("SELECT COUNT(*) AS n FROM jobs WHERE agent_id=? AND status IN ('pending','queued','running')",a).n;
