@@ -56,7 +56,7 @@ function transaction(work){
  try{const value=work();db.exec('COMMIT');return value;}
  catch(e){db.exec('ROLLBACK');throw e;}
 }
-const webAuth=require('./auth').install(db,console.log,id=>{clearStanding(id,null);revoke(id,null);});
+const webAuth=require('./auth').install(db,console.log,id=>{clearStanding(id,null);revoke(id,null);},revokeLostAccountAccess);
 const reviewer=reviewerSettings.install(db);
 db.exec('CREATE INDEX IF NOT EXISTS web_keys_agent_id ON web_keys(agent_id)');
  // Development breaking change: retire all standalone MCP credentials. Keep
@@ -66,6 +66,10 @@ db.exec('CREATE INDEX IF NOT EXISTS web_keys_agent_id ON web_keys(agent_id)');
   db.exec("UPDATE leases SET revoked=1 WHERE agent_id IN (SELECT id FROM agents WHERE enabled=0);");
   db.exec("DELETE FROM command_grants WHERE agent_id IN (SELECT id FROM agents WHERE enabled=0);");
   db.exec("UPDATE jobs SET status='denied' WHERE status='pending' AND agent_id IN (SELECT id FROM agents WHERE enabled=0);");
+  db.exec('CREATE TABLE IF NOT EXISTS gateway_meta(name TEXT PRIMARY KEY,value TEXT NOT NULL)');
+  if(!one("SELECT 1 FROM gateway_meta WHERE name='account-access-v1'")){
+   db.exec("UPDATE leases SET revoked=1; DELETE FROM command_grants; UPDATE jobs SET status='denied' WHERE status='pending'; UPDATE grants SET enabled=0,mode='denied' WHERE mode='standing'; INSERT INTO gateway_meta VALUES('account-access-v1','1');");
+  }
  });
 const managedSSH=require('./managed-ssh');
 const managed=managedSSH.install({db,DIR,one,many,exec,audit,webAuth,revokeIdentity:id=>{clearStanding(null,id);revoke(null,id);revokeConsole(id);webFeatures.revokeSessions(id);}});
@@ -74,14 +78,14 @@ function err(message,status=400){const e=Error(message);e.status=status;throw e;
 function str(s,max=256){if(typeof s!=='string'||!s.trim()||s.length>max)err('Invalid string');return s.trim();}
 function num(n,min=1,max=2147483647){if(!Number.isSafeInteger(n)||n<min||n>max)err('Invalid integer');return n;}
 function target(agent,identity){
- return one('SELECT i.id,i.username,i.key_path,i.enabled ie,h.address,h.port,h.enabled he,g.enabled ge,g.mode FROM identities i JOIN hosts h ON h.id=i.host_id LEFT JOIN grants g ON g.identity_id=i.id AND g.agent_id=? WHERE i.id=?',agent,identity);
+ return one('SELECT i.id,i.username,i.key_path,i.enabled ie,h.address,h.port,h.enabled he,COALESCE(g.enabled,1) ge,COALESCE(g.mode,\'temporary\') mode FROM identities i JOIN hosts h ON h.id=i.host_id LEFT JOIN grants g ON g.identity_id=i.id AND g.agent_id=? WHERE i.id=?',agent,identity);
 }
 // Use the same live credential check for request admission and the job lifecycle.
 function activeAgent(by,value){
  const column=by==='hash'?'k.hash':'a.id';
- return one(`SELECT a.id,a.name FROM agents a
-  LEFT JOIN web_keys k ON k.agent_id=a.id
-  LEFT JOIN web_users u ON u.id=k.user_id
+ return one(`SELECT a.id,a.name,k.user_id FROM agents a
+  JOIN web_keys k ON k.agent_id=a.id
+  JOIN web_users u ON u.id=k.user_id
   WHERE ${column}=? AND a.enabled=1 AND
    (k.revoked=0 AND k.expires>? AND u.enabled=1 AND u.must_change=0
     AND u.role IN ('admin','operator')
@@ -89,7 +93,8 @@ function activeAgent(by,value){
      WHERE key IS NOT NULL AND typeof(key)='integer' AND value='mcp:call'))`,value,Date.now());
 }
 function allowed(a,i){
- const t=activeAgent('id',a)&&target(a,i);
+ const principal=activeAgent('id',a);
+ const t=principal&&webAuth.hasIdentityPermission(principal.user_id,i)&&target(a,i);
  // Legacy executors see standing as disabled (enabled=0), including after rollback.
  return t&&t.ie===1&&t.he===1&&((t.mode==='temporary'&&t.ge===1)||(t.mode==='standing'&&t.ge===0&&t.username!=='root'))?t:null;
 }
@@ -142,6 +147,28 @@ function revoke(a=null,i=null){
  for(const [jobId,p] of running){
   if((a===null||p.a===a)&&(i===null||p.i===i))terminate(jobId,'revoked');
  }
+}
+// Losing the shared account grant immediately invalidates execution state
+// for that account's keys, without affecting unrelated accounts or identities.
+function revokeLostAccountAccess(uid,identity){
+ const keys=many('SELECT agent_id FROM web_keys WHERE user_id=? AND agent_id IS NOT NULL',uid);
+ const ids=identity===null?many('SELECT id FROM identities').map(i=>i.id):[identity];
+ for(const key of keys)for(const id of ids)if(!webAuth.hasIdentityPermission(uid,id)){
+  exec("UPDATE grants SET enabled=0,mode='denied' WHERE agent_id=? AND identity_id=? AND mode='standing'",key.agent_id,id);
+  exec('UPDATE jobs SET result_revoked=1 WHERE agent_id=? AND identity_id=?',key.agent_id,id);
+  revoke(key.agent_id,id);
+ }
+}
+function executionPolicies(){
+ const pairs=many(`SELECT DISTINCT k.agent_id,p.identity_id,k.user_id
+ FROM web_keys k JOIN web_permissions p ON
+ (p.subject_type='user' AND p.subject_id=k.user_id) OR
+ (p.subject_type='group' AND EXISTS(SELECT 1 FROM web_members m WHERE m.group_id=p.subject_id AND m.user_id=k.user_id))
+ WHERE k.agent_id IS NOT NULL AND k.revoked=0`);
+ return pairs.map(p=>{
+  const t=target(p.agent_id,p.identity_id);
+  return {...p,enabled:t?.ge??0,mode:t?.mode??'denied',approval_mode:manualApproval(p.agent_id,p.identity_id)?'manual':'standard',effective_mode:allowed(p.agent_id,p.identity_id)?.mode??'denied'};
+ });
 }
 function revokeLease(id){
  const lease=one('SELECT * FROM leases WHERE id=?',id);
@@ -371,7 +398,7 @@ function adminAPI(method,route,d,actor='admin'){
  }
  if(method==='GET'&&route==='/api/state')return {
   hosts:many('SELECT * FROM hosts'),identities:many('SELECT id,host_id,username,enabled FROM identities'),
-  agents:many('SELECT a.id,a.name,a.enabled,k.id key_id,k.user_id,k.name key_name,k.expires key_expires,k.revoked key_revoked,u.username owner_name FROM agents a JOIN web_keys k ON k.agent_id=a.id JOIN web_users u ON u.id=k.user_id'),grants:many("SELECT g.*,CASE WHEN m.agent_id IS NOT NULL THEN 'manual' ELSE 'standard' END approval_mode FROM grants g LEFT JOIN manual_command_approval m ON m.agent_id=g.agent_id AND m.identity_id=g.identity_id").map(g=>({...g,effective_mode:allowed(g.agent_id,g.identity_id)?.mode??'denied'})),
+  agents:many('SELECT a.id,a.name,a.enabled,k.id key_id,k.user_id,k.name key_name,k.expires key_expires,k.revoked key_revoked,u.username owner_name FROM agents a JOIN web_keys k ON k.agent_id=a.id JOIN web_users u ON u.id=k.user_id'),grants:executionPolicies(),
   leases:many('SELECT * FROM leases WHERE revoked=0 AND expires>?',Date.now()),
   jobs:many('SELECT id,agent_id,identity_id,command,status,created,expires,exit_code,access_mode FROM jobs ORDER BY created DESC LIMIT 100'),
   audit:many('SELECT * FROM audit ORDER BY id DESC LIMIT 100'),managed_ssh:managed.metadata()};
@@ -392,7 +419,9 @@ function adminAPI(method,route,d,actor='admin'){
   const mode=d.mode===undefined?(d.enabled===true?'temporary':'denied'):d.mode;
   if(!['denied','temporary','standing'].includes(mode)||d.mode!==undefined&&d.enabled!==undefined)err('Invalid access mode');
   const prior=target(a,i);
-  if(!prior||!one('SELECT id FROM agents WHERE id=?',a))err('Agent or SSH identity not found',404);
+  if(!prior||!one('SELECT id FROM agents WHERE id=?',a))err('API key or SSH account not found',404);
+  const principal=activeAgent('id',a);
+  if(mode!=='denied'&&(!principal||!webAuth.hasIdentityPermission(principal.user_id,i)))err('Grant SSH access to the owning account first',403);
   if(mode==='standing'){
    if(!humanAdmin(actor))err('Human administrator session required',403);
    if(prior.username==='root')err('Root requires a temporary lease',403);
@@ -430,7 +459,7 @@ function adminAPI(method,route,d,actor='admin'){
  if(route==='/api/command-policy/mode'){
   const a=num(d.agent_id),i=num(d.identity_id);
   if(!['manual','standard'].includes(d.mode))err('Invalid approval mode');
-  if(!one('SELECT 1 FROM grants WHERE agent_id=? AND identity_id=?',a,i))err('Grant missing',404);
+  if(!allowed(a,i))err('Account access required',403);
   const manual=d.mode==='manual';
   if(manualApproval(a,i)!==manual)transaction(()=>{
    if(manual)exec('INSERT INTO manual_command_approval(agent_id,identity_id) VALUES(?,?)',a,i);
@@ -444,7 +473,7 @@ function adminAPI(method,route,d,actor='admin'){
   const a=num(d.agent_id),i=num(d.identity_id),command=d.command;
   str(command,4096);
   if(invalidCommand(command)||typeof d.enabled!=='boolean')err('Invalid command policy');
-  if(!one('SELECT 1 FROM grants WHERE agent_id=? AND identity_id=?',a,i))err('Grant missing',404);
+  if(!allowed(a,i))err('Account access required',403);
   const digest=hash(command);
   const outstanding=d.enabled?many("SELECT id FROM jobs WHERE agent_id=? AND identity_id=? AND command=? AND status IN ('pending','queued')",a,i,command):[];
   transaction(()=>{
@@ -498,7 +527,7 @@ const defs=[
  ['get_approval_status','Check approval status',{type:'object',properties:{job_id:{type:'string'}},required:['job_id']}]
 ].map(([name,description,inputSchema])=>({name,description,inputSchema}));
 function tool(a,name,args){
- if(name==='list_hosts')return many('SELECT h.name host,i.username,i.id identity_id FROM grants g JOIN identities i ON i.id=g.identity_id JOIN hosts h ON h.id=i.host_id WHERE g.agent_id=?',a.id).filter(i=>allowed(a.id,i.identity_id));
+ if(name==='list_hosts')return many('SELECT h.name host,i.username,i.id identity_id FROM identities i JOIN hosts h ON h.id=i.host_id').filter(i=>allowed(a.id,i.identity_id));
  if(name==='get_access_status'){
   const i=num(args.identity_id),t=allowed(a.id,i),lease=t?.mode==='temporary'?activeLease(a.id,i):null;
   return {allowed:!!t,mode:t?.mode??'denied',active_lease:!!lease,lease_expires:lease?.expires??null,human_approval_each_time:!!t&&(t.mode==='standing'||t.username==='root'||manualApproval(a.id,i))};
@@ -515,7 +544,7 @@ function tool(a,name,args){
  if(name==='get_job'||name==='get_approval_status'){
   const j=one('SELECT id,status,stdout,stderr,exit_code,identity_id,access_mode,result_revoked FROM jobs WHERE id=? AND agent_id=?',str(args.job_id,80),a.id);
   if(!j)err('Job not found',404);
-  const redact=j.access_mode==='standing'&&(j.result_revoked||j.status==='revoked'||allowed(a.id,j.identity_id)?.mode!=='standing');
+  const redact=!!j.result_revoked||!allowed(a.id,j.identity_id)||(j.access_mode==='standing'&&(j.status==='revoked'||allowed(a.id,j.identity_id)?.mode!=='standing'));
   const {id,status,stdout,stderr,exit_code}=j;
   return {id,status,stdout:redact?null:stdout,stderr:redact?null:stderr,exit_code:redact?null:exit_code};
  }

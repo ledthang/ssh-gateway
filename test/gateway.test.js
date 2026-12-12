@@ -9,6 +9,12 @@ db.prepare('UPDATE web_users SET must_change=0 WHERE username=?').run('admin');
 const adminAccount={id:1,role:'admin',kind:'human',enabled:1,must_change:0,source:'session'};
 process.env.TEST_ADMIN_API_KEY=server.auth.api(adminAccount,'/api/keys/create',{name:'synthetic-ci-admin',scopes:['web:read','ssh:connect','sftp:read','sftp:write','hosts:manage','users:manage','agents:manage'],expires_days:1}).token;
 
+function fixtureGrant(data,actor){
+ if(data.enabled===true){const key=db.prepare('SELECT user_id FROM web_keys WHERE agent_id=?').get(data.agent_id);
+  server.auth.api({id:1,role:'admin',kind:'human',enabled:1,must_change:0,source:'session'},'/api/users/grant',{subject_type:'user',subject_id:key.user_id,identity_id:data.identity_id,enabled:true});
+ }
+ return adminAPI('POST','/api/grants',data,actor);
+}
 function fixtureKey(name){
  const actor={id:1,role:'admin',kind:'human',enabled:1,must_change:0,source:'session'};
  const owner=server.auth.api(actor,'/api/users',{username:name,kind:'service',role:'operator'}).user;
@@ -44,7 +50,7 @@ test('default deny, per-agent grants, expiring leases, approvals and revocation'
  assert.equal(allowed(a1.id,identity),null);
  adminAPI('POST','/api/toggle',{type:'host',id:host,enabled:true});
  adminAPI('POST','/api/toggle',{type:'identity',id:identity,enabled:true});
- adminAPI('POST','/api/grants',{agent_id:a1.id,identity_id:identity,enabled:true});
+ fixtureGrant({agent_id:a1.id,identity_id:identity,enabled:true});
  assert.ok(allowed(a1.id,identity));
  assert.equal(allowed(a2.id,identity),null);
  assert.throws(()=>request(a1.id,identity,'uptime'),/lease/);
@@ -61,7 +67,7 @@ test('default deny, per-agent grants, expiring leases, approvals and revocation'
  assert.equal(repeated.status,'queued');
  const newCommand=request(a1.id,identity,'systemctl stop sshd');
  assert.equal(newCommand.status,'pending_approval');
- adminAPI('POST','/api/grants',{agent_id:a1.id,identity_id:identity,enabled:false});
+ fixtureGrant({agent_id:a1.id,identity_id:identity,enabled:false});
  assert.equal(allowed(a1.id,identity),null);
  assert.equal(leased(a1.id,identity),false);
  assert.throws(()=>request(a1.id,identity,'uptime'),/Permission/);
@@ -112,7 +118,7 @@ test('AI auto-approval is scoped to exact bounded read-only commands',async()=>{
   const a=fixtureKey('ai-agent');
   adminAPI('POST','/api/toggle',{type:'host',id:h,enabled:true});
   adminAPI('POST','/api/toggle',{type:'identity',id:i,enabled:true});
-  adminAPI('POST','/api/grants',{agent_id:a.id,identity_id:i,enabled:true});
+  fixtureGrant({agent_id:a.id,identity_id:i,enabled:true});
   adminAPI('POST','/api/leases',{agent_id:a.id,identity_id:i,minutes:5});
   const candidate=request(a.id,i,'systemctl status sshd.service --no-pager');
   for(let n=0;n<30;n++){
@@ -131,7 +137,7 @@ test('AI auto-approval is scoped to exact bounded read-only commands',async()=>{
   await new Promise(resolve=>setTimeout(resolve,80));
   assert.equal(tool({id:a.id},'get_job',{job_id:harmful.job_id}).status,'pending');
   const callsBeforeStanding=providerCalls;
-  adminAPI('POST','/api/grants',{agent_id:a.id,identity_id:i,mode:'standing'},'user:'+adminAccount.id);
+  fixtureGrant({agent_id:a.id,identity_id:i,mode:'standing'},'user:'+adminAccount.id);
   decision='allow';
   const standing=request(a.id,i,'systemctl status sshd.service --no-pager');
   assert.equal(standing.status,'pending_approval');
@@ -154,7 +160,7 @@ test('lease revocation isolates agent × identity and kills only matching grants
  adminAPI('POST','/api/toggle',{type:'host',id:h,enabled:true});
  for(const identity of [ia,ib])adminAPI('POST','/api/toggle',{type:'identity',id:identity,enabled:true});
  for(const [agent,identity] of [[a,ia],[a,ib],[b,ia]]){
-  adminAPI('POST','/api/grants',{agent_id:agent,identity_id:identity,enabled:true});
+  fixtureGrant({agent_id:agent,identity_id:identity,enabled:true});
  }
  const leases=[[a,ia],[a,ib],[b,ia]].map(([agent,identity])=>adminAPI('POST','/api/leases',{agent_id:agent,identity_id:identity,minutes:5}));
  const cmd=request(a,ia,'systemctl restart sshd');
@@ -171,7 +177,7 @@ test('lease revocation isolates agent × identity and kills only matching grants
  assert.ok(newLease.id);
  assert.equal(request(a,ia,'systemctl restart sshd').status,'pending_approval','old command approval must not survive a new lease');
  // Revoking the grant for A → ia leaves both A → ib and B → ia untouched.
- adminAPI('POST','/api/grants',{agent_id:a,identity_id:ia,enabled:false});
+ fixtureGrant({agent_id:a,identity_id:ia,enabled:false});
  assert.equal(leased(a,ia),false);
  assert.equal(leased(a,ib),true);
  assert.equal(leased(b,ia),true);
@@ -183,7 +189,7 @@ test('expired lease cannot authorize old jobs or transfer command grants to rene
  const a=fixtureKey('expiry-agent').id;
  adminAPI('POST','/api/toggle',{type:'host',id:h,enabled:true});
  adminAPI('POST','/api/toggle',{type:'identity',id:i,enabled:true});
- adminAPI('POST','/api/grants',{agent_id:a,identity_id:i,enabled:true});
+ fixtureGrant({agent_id:a,identity_id:i,enabled:true});
  const first=adminAPI('POST','/api/leases',{agent_id:a,identity_id:i,minutes:5});
  const job=request(a,i,'systemctl restart sshd');
  adminAPI('POST','/api/approvals',{job_id:job.job_id,approve:true,minutes:5});
@@ -201,7 +207,7 @@ test('command approval cannot transfer between simultaneously active leases',()=
  const a=fixtureKey('overlap-agent').id;
  adminAPI('POST','/api/toggle',{type:'host',id:h,enabled:true});
  adminAPI('POST','/api/toggle',{type:'identity',id:i,enabled:true});
- adminAPI('POST','/api/grants',{agent_id:a,identity_id:i,enabled:true});
+ fixtureGrant({agent_id:a,identity_id:i,enabled:true});
  adminAPI('POST','/api/leases',{agent_id:a,identity_id:i,minutes:5});
  const original=request(a,i,'systemctl restart sshd');
  adminAPI('POST','/api/approvals',{job_id:original.job_id,approve:true,minutes:5});
@@ -218,7 +224,7 @@ test('cancel_job is agent-isolated, idempotent, and blocks approvals of cancelle
  const b=fixtureKey('cancel-other-agent').id;
  adminAPI('POST','/api/toggle',{type:'host',id:h,enabled:true});
  adminAPI('POST','/api/toggle',{type:'identity',id:i,enabled:true});
- adminAPI('POST','/api/grants',{agent_id:a,identity_id:i,enabled:true});
+ fixtureGrant({agent_id:a,identity_id:i,enabled:true});
  adminAPI('POST','/api/leases',{agent_id:a,identity_id:i,minutes:5});
  const job=request(a,i,'sleep 20');
  assert.equal(job.status,'pending_approval');
@@ -251,7 +257,7 @@ test('API key replacement revokes the old credential and leases without affectin
  adminAPI('POST','/api/toggle',{type:'host',id:h,enabled:true});
  adminAPI('POST','/api/toggle',{type:'identity',id:i,enabled:true});
  for(const agent of [a,b]){
-  adminAPI('POST','/api/grants',{agent_id:agent.id,identity_id:i,enabled:true});
+  fixtureGrant({agent_id:agent.id,identity_id:i,enabled:true});
   adminAPI('POST','/api/leases',{agent_id:agent.id,identity_id:i,minutes:5});
  }
  const pending=request(a.id,i,'systemctl restart sshd');
@@ -264,7 +270,7 @@ test('API key replacement revokes the old credential and leases without affectin
  assert.equal(leased(b.id,i),true);
  assert.equal(tool({id:a.id},'get_job',{job_id:pending.job_id}).status,'denied');
  assert.equal(!!allowed(a.id,i),false,'revoked key cannot access SSH');
- assert.equal(!!allowed(replacement.agent_id,i),false,'replacement key starts without execution grants');
+ assert.equal(allowed(replacement.agent_id,i)?.mode,'temporary','replacement key inherits account access');assert.equal(leased(replacement.agent_id,i),false,'replacement needs its own lease');
  await new Promise(resolve=>mcpServer.listen(0,'127.0.0.1',resolve));
  try{
   const url='http://127.0.0.1:'+mcpServer.address().port+'/mcp';
@@ -285,7 +291,7 @@ test('linked MCP credentials must remain active even while a lease is valid',()=
  const i=adminAPI('POST','/api/identities',{host_id:h,username:'operator',key_path:'/nonexistent/key'}).id;
  adminAPI('POST','/api/toggle',{type:'host',id:h,enabled:true});
  adminAPI('POST','/api/toggle',{type:'identity',id:i,enabled:true});
- adminAPI('POST','/api/grants',{agent_id:key.agent_id,identity_id:i,enabled:true});
+ fixtureGrant({agent_id:key.agent_id,identity_id:i,enabled:true});
  adminAPI('POST','/api/leases',{agent_id:key.agent_id,identity_id:i,minutes:5});
  assert.ok(allowed(key.agent_id,i));
  db.prepare('UPDATE web_keys SET expires=? WHERE id=?').run(Date.now()-1,key.id);
@@ -328,7 +334,7 @@ test('an exact hard deny supersedes built-in allow and removes only its cached a
  const a=fixtureKey('policy-example-agent').id;
  const b=fixtureKey('policy-unaffected-agent').id;
  for(const agent of [a,b]){
-  adminAPI('POST','/api/grants',{agent_id:agent,identity_id:identity,enabled:true});
+  fixtureGrant({agent_id:agent,identity_id:identity,enabled:true});
   adminAPI('POST','/api/leases',{agent_id:agent,identity_id:identity,minutes:5});
  }
  const change=(command,enabled)=>adminAPI('POST','/api/command-policy/deny',{agent_id:a,identity_id:identity,command,enabled},'user:'+adminAccount.id);
@@ -374,7 +380,7 @@ test('hard deny wins even while an AI verdict is pending',async()=>{
   const agent=fixtureKey('policy-race-agent').id;
   adminAPI('POST','/api/toggle',{type:'host',id:host,enabled:true});
   adminAPI('POST','/api/toggle',{type:'identity',id:identity,enabled:true});
-  adminAPI('POST','/api/grants',{agent_id:agent,identity_id:identity,enabled:true});
+  fixtureGrant({agent_id:agent,identity_id:identity,enabled:true});
   adminAPI('POST','/api/leases',{agent_id:agent,identity_id:identity,minutes:5});
   const command='systemctl status example.service --no-pager';
   const job=request(agent,identity,command);
@@ -404,7 +410,7 @@ test('manual command policy can restrict a temporary lease without expanding acc
  const a=fixtureKey('manual-policy-agent').id;
  adminAPI('POST','/api/toggle',{type:'host',id:h,enabled:true});
  adminAPI('POST','/api/toggle',{type:'identity',id:i,enabled:true});
- adminAPI('POST','/api/grants',{agent_id:a,identity_id:i,enabled:true});
+ fixtureGrant({agent_id:a,identity_id:i,enabled:true});
  const lease=()=>adminAPI('POST','/api/leases',{agent_id:a,identity_id:i,minutes:5});
  const mode=value=>adminAPI('POST','/api/command-policy/mode',{agent_id:a,identity_id:i,mode:value});
  lease();
@@ -446,6 +452,7 @@ test('standing access uses a distinct human decision for each exact command',asy
  const post=(route,data,headers)=>fetch('http://127.0.0.1:'+server.address().port+route,{method:'POST',headers:{'Content-Type':'application/json',...headers},body:JSON.stringify(data)});
  try{
   assert.equal(tool({id:key.agent_id},'get_access_status',{identity_id:identity}).mode,'denied');
+  server.auth.api(adminAccount,'/api/users/grant',{subject_type:'user',subject_id:adminAccount.id,identity_id:identity,enabled:true});
   assert.equal((await post('/api/grants',{...named,mode:'standing'},{Authorization:'Bearer '+process.env.TEST_ADMIN_API_KEY})).status,403);
   assert.equal((await post('/api/grants',{...named,identity_id:root,mode:'standing'},reviewSession)).status,403);
   assert.equal((await post('/api/grants',{...named,mode:'permanent'},reviewSession)).status,400);
@@ -488,4 +495,28 @@ test('standing access uses a distinct human decision for each exact command',asy
   assert.equal(db.prepare('SELECT mode FROM grants WHERE agent_id=? AND identity_id=?').get(key.agent_id,identity).mode,'denied');
   assert.throws(()=>request(key.agent_id,identity,'id'),/Permission/);
  }finally{await new Promise(resolve=>server.close(resolve));}
+});
+
+test('one account/group grant authorizes multiple scoped keys without per-key grants; removal revokes execution',()=>{
+ const owner=server.auth.api(adminAccount,'/api/users',{username:'shared-access-fixture',kind:'service',role:'operator'}).user;
+ const make=name=>server.auth.api(adminAccount,'/api/keys/create',{user_id:owner.id,name,scopes:['mcp:call'],expires_days:1});
+ const k1=make('first'),k2=make('second');
+ const host=adminAPI('POST','/api/hosts',{name:'shared-access-host',address:'192.0.2.97'}).id;
+ const i=adminAPI('POST','/api/identities',{host_id:host,username:'operator',key_path:'/nonexistent/key'}).id;
+ adminAPI('POST','/api/toggle',{type:'host',id:host,enabled:true});adminAPI('POST','/api/toggle',{type:'identity',id:i,enabled:true});
+ assert.equal(allowed(k1.agent_id,i),null);
+ assert.throws(()=>adminAPI('POST','/api/grants',{agent_id:k1.agent_id,identity_id:i,mode:'temporary'}),/owning account first/);
+ const group=server.auth.api(adminAccount,'/api/groups',{name:'shared-access-group'});
+ server.auth.api(adminAccount,'/api/groups/member',{user_id:owner.id,group_id:group.id,enabled:true});
+ server.auth.api(adminAccount,'/api/users/grant',{subject_type:'group',subject_id:group.id,identity_id:i,enabled:true});
+ for(const k of [k1,k2]){assert.equal(allowed(k.agent_id,i)?.mode,'temporary');assert.equal(leased(k.agent_id,i),false);adminAPI('POST','/api/leases',{agent_id:k.agent_id,identity_id:i,minutes:5});}
+ assert.equal(db.prepare('SELECT COUNT(*) n FROM grants WHERE agent_id IN (?,?)').get(k1.agent_id,k2.agent_id).n,0);
+ const job=request(k1.agent_id,i,'systemctl restart example.service');assert.equal(job.status,'pending_approval');
+ server.auth.api(adminAccount,'/api/groups/member',{user_id:owner.id,group_id:group.id,enabled:false});
+ for(const k of [k1,k2]){assert.equal(allowed(k.agent_id,i),null);assert.equal(leased(k.agent_id,i),false);}
+ assert.equal(tool({id:k1.agent_id},'get_job',{job_id:job.job_id}).status,'denied');
+ server.auth.api(adminAccount,'/api/groups/member',{user_id:owner.id,group_id:group.id,enabled:true});
+ assert.equal(allowed(k1.agent_id,i)?.mode,'temporary');assert.equal(leased(k1.agent_id,i),false);
+ adminAPI('POST','/api/grants',{agent_id:k1.agent_id,identity_id:i,mode:'denied'});
+ assert.equal(allowed(k1.agent_id,i),null);assert.equal(allowed(k2.agent_id,i)?.mode,'temporary');
 });

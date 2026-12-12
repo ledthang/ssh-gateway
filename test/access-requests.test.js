@@ -6,6 +6,12 @@ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'ssh-access-request-'));
 process.env.DATA_DIR=dir;
 const {server,mcpServer,db,adminAPI}=require('../server');
 const {hashPassword}=require('../auth');
+function fixtureGrant(data,actor){
+ if(data.enabled===true){const key=db.prepare('SELECT user_id FROM web_keys WHERE agent_id=?').get(data.agent_id);
+  server.auth.api({id:1,role:'admin',kind:'human',enabled:1,must_change:0,source:'session'},'/api/users/grant',{subject_type:'user',subject_id:key.user_id,identity_id:data.identity_id,enabled:true});
+ }
+ return adminAPI('POST','/api/grants',data,actor);
+}
 function fixtureKey(name){
  const actor={id:1,role:'admin',kind:'human',enabled:1,must_change:0,source:'session'};
  const owner=server.auth.api(actor,'/api/users',{username:name,kind:'service',role:'operator'}).user;
@@ -28,7 +34,7 @@ test('access requests are bounded and isolated; only a human can resolve, and no
  const identity=adminAPI('POST','/api/identities',{host_id:host,username:'operator',key_path:'/nonexistent/example-key'}).id;
  adminAPI('POST','/api/toggle',{type:'host',id:host,enabled:true});
  adminAPI('POST','/api/toggle',{type:'identity',id:identity,enabled:true});
- const setGrant=enabled=>adminAPI('POST','/api/grants',{agent_id:agent.id,identity_id:identity,enabled});
+ const setGrant=enabled=>fixtureGrant({agent_id:agent.id,identity_id:identity,enabled});
  setGrant(true);
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  await new Promise(resolve=>mcpServer.listen(0,'127.0.0.1',resolve));

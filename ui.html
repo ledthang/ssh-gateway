@@ -37,7 +37,7 @@
  <p id="setupStatus" role="status" aria-live="polite" class="description"></p>
 </div></section>
 
-<section data-admin-pane="agents" hidden><h2>Permissions</h2><form id="grantForm" class="controls"><input name="agent_id" type="number" required placeholder="Agent ID"><input name="identity_id" type="number" required placeholder="Identity ID"><select name="mode"><option value="temporary">Temporary lease</option><option value="standing">Standing, approve each command</option><option value="denied">Denied</option></select><button>Set grant</button></form></section>
+<section data-admin-pane="agents" hidden><h2>Permissions</h2><form id="grantForm" class="controls"><input name="agent_id" type="number" required placeholder="Agent ID"><input name="identity_id" type="number" required placeholder="Identity ID"><select name="mode"><option value="temporary">Temporary lease</option><option value="standing">Standing, approve each command</option><option value="denied">Denied</option></select><button>Save policy</button></form></section>
 <section data-admin-pane="agents" hidden><h2>Temporary access</h2><form id="leaseForm" class="controls"><input name="agent_id" type="number" required placeholder="Agent ID"><input name="identity_id" type="number" required placeholder="Identity ID"><select name="minutes"><option>5</option><option>15</option><option selected>30</option><option>60</option><option>240</option></select><button>Create lease</button></form></section>
 
 <section data-admin-pane="users" hidden>
@@ -121,10 +121,10 @@ const forms={
  userForm:['Create user','Choose an account type.'],
  groupForm:['Create group','Create a group for shared permissions.'],
  membershipForm:['Manage membership','Add or remove a user from a group.'],
- userGrantForm:['Set user permission','Select a user or group and an SSH account.'],
+ userGrantForm:['Grant SSH access','Select a user or group and an SSH account.'],
  apiKeyForm:['Create API key','Choose the owner, expiration and minimum required scopes.'],
- grantForm:['Set agent permission','Temporary access requires a lease. Standing access requires a separate administrator approval for each command and is unavailable for root.'],
- leaseForm:['Create access lease','Choose the agent, SSH account and duration.']
+ grantForm:['Execution policy','Temporary access requires a lease. Standing access requires a separate administrator approval for each command and is unavailable for root.'],
+ leaseForm:['Create access lease','Choose the API key, SSH account and duration.']
 };
 let currentAdminUserId=null;
 let adminView='hosts',latestState={hosts:[],identities:[],agents:[],grants:[],leases:[],jobs:[],audit:[]},latestUsers=[],latestGroups=[],latestMembers=[],latestGrants=[],selectedKeyOwner=null,selectedHostId=null,selectedUserId=null,selectedGroupId=null,selectedKeyId=null,detailTab='overview',loaded=false,keysLoadedFor=null,userKeys=[];
@@ -287,7 +287,7 @@ async function action(route,data){
   return value;
  }catch(e){notify(e.message,true);return null;}
 }
-const columnLabels={access_mode:'Access mode',access_state:'Effective access',account_state:'Status',group:'Group',account_count:'Accounts',key_status:'Status',account:'SSH account',subject:'User or group',id:'ID',name:'Name',address:'Address',port:'Port',enabled:'Status',host_id:'Host',username:'Username',agent_id:'API key',identity_id:'SSH account',requested:'Requested access',expires:'Expires',revoked:'Revoked',command:'Command',status:'Status',ts:'Time',actor:'Actor',action:'Action',target:'Target',kind:'Type',role:'Role',must_change:'Password change',description:'Description',members:'Members',subject_type:'Type',subject_id:'User or group',scopes:'Scopes',groups:'Groups',user_id:'Owner'};
+const columnLabels={access_mode:'Access mode',access_state:'Effective access',account_state:'Status',group:'Group',account_count:'Accounts',key_status:'Status',account:'SSH account',subject:'User or group',id:'ID',name:'Name',address:'Address',port:'Port',enabled:'Status',host_id:'Host',username:'Username',agent_id:'API key',identity_id:'SSH account',requested:'Requested access',expires:'Expires',revoked:'Revoked',command:'Command',status:'Status',ts:'Time',actor:'Actor',action:'Action',target:'Target',kind:'Type',role:'Role',must_change:'Password change',description:'Description',members:'Members',subject_type:'Type',subject_id:'User or group',scopes:'Scopes',groups:'Groups',source:'Source',user_id:'Owner'};
 const schema={
  hosts:['name','address','port','enabled'],
  identities:['host_id','username','enabled'],
@@ -456,27 +456,22 @@ function userActions(item,td){
 }
 function accountName(id){const i=latestState.identities.find(i=>i.id===id);return i?identityLabel(i):'Unknown account';}
 function renderPermissions(root,type,id){
- section(root,type==='user'?'User SSH access':'Group SSH access','permissionRows');
- const items=latestGrants.filter(g=>g.subject_type===type&&g.subject_id===id).map(g=>({...g,account:accountName(g.identity_id)}));
- createTable('permissionRows',items,['account'],(g,td)=>td.append(button('Revoke',()=>action('/api/users/grant',{identity_id:g.identity_id,subject_type:g.subject_type,subject_id:g.subject_id,enabled:false}))));
- if(type==='user'){
-  const memberships=latestMembers.filter(m=>m.user_id===id);
-  const inherited=latestGrants.filter(g=>g.subject_type==='group'&&memberships.some(m=>m.group_id===g.subject_id)).map(g=>({account:accountName(g.identity_id),group:latestGroups.find(x=>x.id===g.subject_id)?.name||'Unknown group'}));
-  section(root,'Inherited from groups','inheritedRows');createTable('inheritedRows',inherited,['account','group']);
- }
+ section(root,'SSH access','permissionRows');
+ const items=latestGrants.filter(g=>g.subject_type===type&&g.subject_id===id).map(g=>({...g,account:accountName(g.identity_id),source:'Direct',direct:true}));
+ if(type==='user'){const memberships=latestMembers.filter(m=>m.user_id===id);items.push(...latestGrants.filter(g=>g.subject_type==='group'&&memberships.some(m=>m.group_id===g.subject_id)).map(g=>({...g,account:accountName(g.identity_id),source:latestGroups.find(x=>x.id===g.subject_id)?.name||'Group',direct:false})));}
+ createTable('permissionRows',items,['account','source'],(g,td)=>{if(g.direct)td.append(button('Revoke',()=>action('/api/users/grant',{identity_id:g.identity_id,subject_type:g.subject_type,subject_id:g.subject_id,enabled:false})));});
 }
 function renderKeyAccess(root,agent){
  if(!agent)return;
  const allowed=agent.enabled&&!agent.key_revoked&&(!agent.key_expires||agent.key_expires>Date.now());
- const matching=latestState.grants.filter(g=>g.agent_id===agent.id&&g.mode!=='denied');
- const grantButton=button('Set permission',()=>openEditor('grantForm',{agent_id:agent.id}));grantButton.disabled=!allowed;
+ const matching=latestState.grants.filter(g=>g.agent_id===agent.id);
  const temporary=matching.filter(g=>g.effective_mode==='temporary');
  const leaseButton=button('Create lease',()=>openEditor('leaseForm',{agent_id:agent.id,...(temporary.length===1?{identity_id:temporary[0].identity_id}:{})}));leaseButton.disabled=!allowed||!temporary.length;
- section(root,'MCP SSH access','keyPermissions',[grantButton]);
+ section(root,'Execution policy','keyPermissions');
  const rows=matching.map(g=>{
   const lease=latestState.leases.filter(l=>l.agent_id===agent.id&&l.identity_id===g.identity_id).sort((a,b)=>b.expires-a.expires)[0];
   const rootAccount=latestState.identities.some(i=>i.id===g.identity_id&&i.username==='root');
-  let access=g.mode==='standing'?'Standing':'Temporary';
+  let access=g.mode==='denied'?'Denied':g.mode==='standing'?'Standing':'Temporary';
   if(g.effective_mode==='denied')access+=' · unavailable';
   else if(g.mode==='standing')access+=' · approval required for each command';
   else{
@@ -488,7 +483,7 @@ function renderKeyAccess(root,agent){
  createTable('keyPermissions',rows,['account','access_state'],(g,td)=>{
   const scope={agent_id:agent.id,identity_id:g.identity_id};
   if(allowed)td.append(button('Change mode',()=>openEditor('grantForm',{...scope,mode:g.mode})));
-  td.append(button('Revoke',()=>action('/api/grants',{...scope,mode:'denied'})));
+  
   if(allowed&&g.effective_mode==='temporary'){
    td.append(button('Create lease',()=>openEditor('leaseForm',scope)));
    if(!g.rootAccount){
@@ -512,7 +507,7 @@ function renderUserMcpAccess(root,user){
  const selector=document.createElement('select');selector.setAttribute('aria-label','MCP API key');
  for(const key of keys)selector.add(new Option(key.key_name+(key.key_expires<=Date.now()?' (Expired)':''),String(key.key_id)));
  selector.value=String(selected.key_id);selector.onchange=()=>userDetail(user.id,'permissions',Number(selector.value));field.append(selector);
- const note=text('p','MCP access is scoped to the API key. Standing access does not auto-approve commands. User and group grants do not imply MCP access.');note.className='description';holder.append(field,note);root.append(holder);renderKeyAccess(root,selected);
+ const note=text('p','API keys inherit assigned account and group SSH access. Default execution requires a temporary lease. Key policy may restrict access further or require standing one-shot approval.');note.className='description';holder.append(field,note);root.append(holder);renderKeyAccess(root,selected);
 }
 function renderAccess(){
  const root=$('identityTables');root.replaceChildren();if(!['users','groups'].includes(adminView))return;
@@ -526,7 +521,7 @@ function renderAccess(){
   section(root,'API keys','keysList');
   if(keysLoadedFor!==u.id){$('keysList').append(text('p','Loading keys…'));return;}
   createTable('keysList',userKeys.map(k=>({...k,key_status:k.revoked?'Revoked':k.expires<=Date.now()?'Expired':'Active'})),['name','scopes','expires','key_status'],(k,td)=>{
-   if(k.agent_id&&!k.revoked)td.append(button('Access',()=>userDetail(u.id,'permissions',k.id)));
+   
    if(!k.revoked)td.append(button('Revoke',async()=>{if(await UI.confirm('Revoke API key?','Applications using this key will lose access.'))await action('/api/keys/revoke',{id:k.id});}));
   });
   return;

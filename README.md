@@ -234,3 +234,7 @@ A revoked managed account can be re-enrolled with **Generate replacement**. It r
 ### Connected-host status
 
 The workspace footer reports Linux host CPU utilization, used/total memory, aggregate non-loopback network rates, uptime, logged-in session count and local filesystem usage. The fixed read-only collector uses the active terminal's SSH transport, a separate bounded exec channel and no elevated privileges. First CPU/network samples and unsupported or inaccessible metrics are unavailable. Only the active visible session is polled, and telemetry does not reset the terminal idle timeout. Other operating systems currently report OS only. Files is a resizable split view bound to the connected terminal session.
+
+### Account-based MCP access (breaking development update)
+
+Assign SSH accounts once in Users → Access, directly or through groups. Every account-owned key with `mcp:call` inherits that assignment. Administrators still have implicit interactive WebUI access, but MCP keys require explicit account/group assignments. Execution defaults to temporary access with a key-specific lease; per-key policy may deny access or configure standing one-shot approval. Key policy never grants an unassigned host. Removing the underlying grant invalidates outstanding execution state. On upgrade, existing leases, cached approvals and pending jobs are invalidated and standing policies reset to denied; old per-key grants alone no longer grant access. Reassign account access explicitly. Standalone credentials are unsupported.

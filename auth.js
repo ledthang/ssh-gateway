@@ -18,7 +18,7 @@ function verifyPassword(p,encoded){
  const actual=crypto.scryptSync(p,salt,64,{N:16384,r:8,p:1});
  return crypto.timingSafeEqual(actual,expected)&&!!encoded&&parts.length===3;
 }
-function install(db,log=console.log,revokeRunning=()=>{}){
+function install(db,log=console.log,revokeRunning=()=>{},onAccessRemoved=()=>{}){
  const get=(s,...v)=>db.prepare(s).get(...v),all=(s,...v)=>db.prepare(s).all(...v),run=(s,...v)=>db.prepare(s).run(...v);
  db.exec([
   "CREATE TABLE IF NOT EXISTS web_users(id INTEGER PRIMARY KEY,username TEXT NOT NULL UNIQUE,password TEXT,kind TEXT NOT NULL CHECK(kind IN ('human','service')),role TEXT NOT NULL CHECK(role IN ('admin','operator')),enabled INTEGER NOT NULL DEFAULT 1,must_change INTEGER NOT NULL DEFAULT 0)",
@@ -72,8 +72,8 @@ function install(db,log=console.log,revokeRunning=()=>{}){
   if(actor.role==='operator')return ['web:read','ssh:connect','sftp:read','sftp:write'].includes(permission);
   return permission==='web:read';
  };
- const canIdentity=(actor,id)=>!!actor&&scope(actor,'ssh:connect')&&
-  (actor.role==='admin'||!!get("SELECT 1 FROM web_permissions p WHERE p.identity_id=? AND ((p.subject_type='user' AND p.subject_id=?) OR (p.subject_type='group' AND EXISTS(SELECT 1 FROM web_members m WHERE m.group_id=p.subject_id AND m.user_id=?))) LIMIT 1",id,actor.id,actor.id));
+ const hasIdentityPermission=(uid,id)=>!!get("SELECT 1 FROM web_permissions p WHERE p.identity_id=? AND ((p.subject_type='user' AND p.subject_id=?) OR (p.subject_type='group' AND EXISTS(SELECT 1 FROM web_members m WHERE m.group_id=p.subject_id AND m.user_id=?))) LIMIT 1",id,uid,uid);
+ const canIdentity=(actor,id)=>!!actor&&scope(actor,'ssh:connect')&&(actor.role==='admin'||hasIdentityPermission(actor.id,id));
  const csrf=(actor,req)=>actor?.source!=='session'||typeof req.headers['x-csrf-token']==='string'&&digest(req.headers['x-csrf-token'])===actor.csrf;
  const sameOrigin=req=>{if(!req.headers.origin)return true;try{return new URL(req.headers.origin).host===req.headers.host}catch{return false}};
  const secure=process.env.WEB_SECURE_COOKIE==='true';
@@ -170,7 +170,7 @@ function install(db,log=console.log,revokeRunning=()=>{}){
    mustAdmin(a);const uid=requireId(b.user_id),gid=requireId(b.group_id);
    if(!user(uid)||!get('SELECT id FROM web_groups WHERE id=?',gid))fail('Unknown user or group',404);
    if(b.enabled)run('INSERT OR IGNORE INTO web_members(user_id,group_id) VALUES(?,?)',uid,gid);
-   else run('DELETE FROM web_members WHERE user_id=? AND group_id=?',uid,gid);
+   else{run('DELETE FROM web_members WHERE user_id=? AND group_id=?',uid,gid);onAccessRemoved(uid,null);}
    return {ok:true};
   }
   if(route==='/api/users/grant'){
@@ -178,7 +178,7 @@ function install(db,log=console.log,revokeRunning=()=>{}){
    if(!['user','group'].includes(type)||!get('SELECT id FROM identities WHERE id=?',identity))fail('Invalid grant');
    if(!get('SELECT id FROM '+(type==='user'?'web_users':'web_groups')+' WHERE id=?',sid))fail('Unknown target',404);
    if(b.enabled)run('INSERT OR IGNORE INTO web_permissions(identity_id,subject_type,subject_id) VALUES(?,?,?)',identity,type,sid);
-   else run('DELETE FROM web_permissions WHERE identity_id=? AND subject_type=? AND subject_id=?',identity,type,sid);
+   else{run('DELETE FROM web_permissions WHERE identity_id=? AND subject_type=? AND subject_id=?',identity,type,sid);if(type==='user')onAccessRemoved(sid,identity);else for(const member of all('SELECT user_id FROM web_members WHERE group_id=?',sid))onAccessRemoved(member.user_id,identity);}
    return {ok:true};
   }
   if(route==='/api/keys/create'){
@@ -239,6 +239,6 @@ function install(db,log=console.log,revokeRunning=()=>{}){
   if(actor.source==='key')return !!get('SELECT id FROM web_keys WHERE id=? AND revoked=0 AND expires>?',actor.key_id,N());
   return false;
  };
- return {authenticate:auth,scope,canIdentity,csrf,sameOrigin,login,logout,api,read,user,stillActive,rotateCsrf};
+ return {authenticate:auth,scope,canIdentity,hasIdentityPermission,csrf,sameOrigin,login,logout,api,read,user,stillActive,rotateCsrf};
 }
 module.exports={install,hashPassword,verifyPassword};

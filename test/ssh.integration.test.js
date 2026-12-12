@@ -12,6 +12,12 @@ db.prepare('UPDATE web_users SET must_change=0 WHERE username=?').run('admin');
 const adminAccount={id:1,role:'admin',kind:'human',enabled:1,must_change:0,source:'session'};
 process.env.TEST_ADMIN_API_KEY=server.auth.api(adminAccount,'/api/keys/create',{name:'synthetic-ci-admin',scopes:['web:read','ssh:connect','sftp:read','sftp:write','hosts:manage','users:manage','agents:manage'],expires_days:1}).token;
 
+function fixtureGrant(data,actor){
+ if(data.enabled===true){const key=db.prepare('SELECT user_id FROM web_keys WHERE agent_id=?').get(data.agent_id);
+  server.auth.api({id:1,role:'admin',kind:'human',enabled:1,must_change:0,source:'session'},'/api/users/grant',{subject_type:'user',subject_id:key.user_id,identity_id:data.identity_id,enabled:true});
+ }
+ return adminAPI('POST','/api/grants',data,actor);
+}
 function fixtureKey(name){
  const actor={id:1,role:'admin',kind:'human',enabled:1,must_change:0,source:'session'};
  const owner=server.auth.api(actor,'/api/users',{username:name,kind:'service',role:'operator'}).user;
@@ -28,7 +34,7 @@ function fixtureKey(name){
   const a=fixtureKey('ci-agent');
   adminAPI('POST','/api/toggle',{type:'host',id:h,enabled:true});
   adminAPI('POST','/api/toggle',{type:'identity',id:i,enabled:true});
-  adminAPI('POST','/api/grants',{agent_id:a.id,identity_id:i,enabled:true});
+  fixtureGrant({agent_id:a.id,identity_id:i,enabled:true});
   adminAPI('POST','/api/leases',{agent_id:a.id,identity_id:i,minutes:5});
   let rid=0;
   async function call(name,args){
@@ -142,10 +148,10 @@ function fixtureKey(name){
   const agentCannotConsole=await fetch(apiUrl+'/api/console/execute',{method:'POST',
     headers:{'Authorization':'Bearer '+a.token,'Content-Type':'application/json'},
     body:JSON.stringify({identity_id:i,command:'id'})});
-  assert.equal(agentCannotConsole.status,401,'MCP agent token must not access human console');
+  assert.equal(agentCannotConsole.status,403,'MCP agent token must not access human console');
   // Standing access must never start even an ordinarily allow-listed read until a human decides.
   const reviewer='user:'+adminAccount.id;
-  adminAPI('POST','/api/grants',{agent_id:a.id,identity_id:i,mode:'standing'},reviewer);
+  fixtureGrant({agent_id:a.id,identity_id:i,mode:'standing'},reviewer);
   const standing=await call('execute',{identity_id:i,command:'id'});
   assert.equal(standing.status,'pending_approval');
   assert.equal((await call('get_job',{job_id:standing.job_id})).status,'pending');
@@ -157,12 +163,12 @@ function fixtureKey(name){
   assert.equal(revokedRun.status,'pending_approval');
   adminAPI('POST','/api/approvals',{job_id:revokedRun.job_id,approve:true},reviewer);
   assert.equal((await call('get_job',{job_id:revokedRun.job_id})).status,'running');
-  adminAPI('POST','/api/grants',{agent_id:a.id,identity_id:i,mode:'denied'},reviewer);
+  fixtureGrant({agent_id:a.id,identity_id:i,mode:'denied'},reviewer);
   assert.equal((await terminal(revokedRun.job_id)).status,'revoked');
   assert.deepEqual(await call('get_job',{job_id:standing.job_id}),{
    id:standing.job_id,status:'completed',stdout:null,stderr:null,exit_code:null
   });
-  adminAPI('POST','/api/grants',{agent_id:a.id,identity_id:i,mode:'temporary'},reviewer);
+  fixtureGrant({agent_id:a.id,identity_id:i,mode:'temporary'},reviewer);
   const rootAttempt=await call('get_access_status',{identity_id:i});
   assert.equal(rootAttempt.allowed,true);
   adminAPI('POST','/api/toggle',{type:'identity',id:i,enabled:false});
