@@ -34,8 +34,7 @@ td,th{border-bottom:1px solid #29374d;padding:8px;text-align:left}tr:hover td{ba
 <header>
  <div><h1>SSH Gateway</h1><div class="sub">Browser SSH manager · Terminal · SFTP · Optional MCP</div></div>
  <div class="grow"></div><a href="/admin">Administration / MCP settings</a>
- <input id="adminToken" type="password" placeholder="Admin token (memory only)" autocomplete="off" style="width:230px">
- <button id="connectAdmin">Unlock</button>
+ <span id="signedIn" class="muted"></span><button id="logout">Log out</button>
 </header>
 <div class="app">
 <aside>
@@ -76,22 +75,15 @@ td,th{border-bottom:1px solid #29374d;padding:8px;text-align:left}tr:hover td{ba
  </section>
  <div id="toast" role="status"></div>
 </main></div>
-<script src="/vendor/xterm.js"></script><script src="/vendor/fit.js"></script>
+<script src="/vendor/xterm.js"></script><script src="/vendor/fit.js"></script><script src="/web-login.js"></script>
 <script>
 'use strict';
 const $=id=>document.getElementById(id);
 const state={hosts:[],identities:[],selected:null,tabs:new Map(),current:null};
-let token='';
+
 const node=(tag,content)=>{const n=document.createElement(tag);if(content!==undefined)n.textContent=String(content);return n;};
 function notice(message){$('toast').textContent=String(message||'');}
-async function api(endpoint,payload){
- const response=await fetch(endpoint,{method:payload===undefined?'GET':'POST',
-  headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
-  body:payload===undefined?undefined:JSON.stringify(payload)});
- let data;try{data=await response.json();}catch{throw Error('Non-JSON response ('+response.status+')');}
- if(!response.ok)throw Error(data.error||'HTTP '+response.status);
- return data;
-}
+async function api(endpoint,payload){return GatewayAuth.request(endpoint,payload);}
 function identity(){const id=state.selected;const entry=state.identities.find(i=>i.id===id);if(!entry||!entry.enabled)throw Error('Select an enabled SSH identity');return entry;}
 function hostFor(id){return state.hosts.find(h=>h.id===id);}
 async function load(){
@@ -133,7 +125,11 @@ async function organize(host,favorite,folder){
 $('saveFolder').addEventListener('click',()=>{try{const user=identity();const host=hostFor(user.host_id);void organize(host,!!host.favorite,$('folderName').value);}catch(e){notice(e.message);}});
 $('filter').addEventListener('input',renderHosts);$('groups').addEventListener('change',renderHosts);$('favorites').addEventListener('change',renderHosts);
 $('reload').addEventListener('click',()=>void load().catch(e=>notice(e.message)));
-$('connectAdmin').addEventListener('click',async()=>{token=$('adminToken').value;try{await load();notice('Management unlocked.');}catch(e){notice(e.message);}});
+$('logout').addEventListener('click',()=>void GatewayAuth.logout());
+GatewayAuth.ready.then(u=>{
+ $('signedIn').textContent=u.username+' · '+u.role;
+ return load();
+}).catch(e=>notice(e.message));
 function makeTabLabel(id,label){
  const button=node('button',label);button.className='tab'+(state.current===id?' active':'');
  button.addEventListener('click',()=>activate(id));
