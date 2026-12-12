@@ -27,6 +27,18 @@ Before every commit, PR, issue, release, or documentation update:
 - Fail closed if approval providers, auth services, or storage are unavailable.
 - Add tests for bypasses, prompt injection in output, revocation, concurrency, and permission boundaries.
 
+## Frontend design and UX gate
+
+For any change to HTML, CSS, browser JavaScript, layout, navigation, dialogs, forms, terminal tabs, file browser, account management, or administration:
+
+1. **Read both installed skills first**: `.agents/skills/minimalist-ui/SKILL.md` for restraint and visual hierarchy, and `.agents/skills/avoid-ai-design/SKILL.md` for anti-pattern auditing. The former is intentionally opt-in upstream; this project explicitly opts in for UI work. Read the relevant anti-pattern references when needed.
+2. **Product context overrides generic aesthetics.** This is a daily-use technical SSH client, not a marketing site or editorial document. Use restrained neutral surfaces, high legibility, compact predictable spacing, stable navigation, semantic status colors, and a terminal-first workspace. Do not copy the minimalist skill's warm-light palette, editorial serifs, bento grids, giant spacing, animated reveals, or decorative imagery into this application. System UI fonts and readable monospace are valid. Use existing intentional theme choices rather than blindly swapping them for another trend.
+3. Do not ship decorative gradients, glow, glass effects, badge clutter, nested cards, ornamental headings, generic SaaS copy, arbitrary icon containers, or excessive rounded surfaces. Use flat dividers, real semantic labels, functional controls, and task-driven hierarchy. Dark/light themes must share a coherent token contract.
+4. Start from actual user flows and realistic synthetic data. Preserve existing behavior and access controls. Favor keyboard shortcuts and focus order, named resource selectors instead of numeric IDs, visible loading/empty/error states, accessible dialogs, and useful feedback. No unrequested dependencies, external assets or CDN calls.
+5. Maintain a single shared design contract in `DESIGN.md` for substantive multi-page work; reuse tokens and primitives. Do not let login, workspace and administration become unrelated styles.
+6. For source review, run `node .agents/skills/avoid-ai-design/scripts/detect.mjs login.html app.html ui.html web-login.js` (adjust to actual changed frontend paths). Treat findings as heuristics, not a substitute for product judgment. This scanner is manual and read-only; do not enable its optional hooks or scan private runtime directories. Document intentional exceptions rather than mechanically chasing a score.
+7. Render the affected screens with Chromium/Playwright, inspect sanitized screenshots at desktop and narrow widths, test keyboard navigation, meaningful task completion, error states, login/password flows where relevant, and check that no console errors occur. CI passing alone does not certify visual quality. Do not claim screenshots were reviewed or a workflow verified unless actually checked. Use synthetic hosts and credentials for all artifacts. Never upload private deployment screenshots into this public repository.
+
 ## Workflow
 
 Prefer PRs for meaningful changes; run formatting, tests and security checks before merge. Document the changes and remaining security limitations accurately. Never claim a security control exists until it is implemented and tested.
