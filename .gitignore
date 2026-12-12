@@ -9,3 +9,19 @@ node_modules/
 *.key
 *.pem
 *.log
+
+# Never publish runtime SSH material or private deployment files
+ssh-secrets/
+.secrets/
+.ssh/
+known_hosts
+id_*
+*.p12
+*.pfx
+*.crt
+*.der
+*.kdbx
+*.tfstate
+*.tfstate.*
+*.local.yml
+*.local.yaml
