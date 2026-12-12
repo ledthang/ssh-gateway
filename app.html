@@ -30,7 +30,7 @@ td,th{border-bottom:1px solid #29374d;padding:8px;text-align:left}tr:hover td{ba
 #toast{color:#f1c787;white-space:pre-wrap;overflow-wrap:anywhere}
 .pill{padding:3px 7px;border:1px solid #40536e;border-radius:14px;color:#a5b3c7;font-size:11px}
 @media(max-width:820px){.app{grid-template-columns:1fr}aside{border-right:none;border-bottom:1px solid #33425c}#terminalArea{height:330px}}
-</style></head><body>
+</style><style>html:not(.gateway-authenticated) body > :not(#gateway-login){display:none!important}</style></head><body>
 <header>
  <div><h1>SSH Gateway</h1><div class="sub">Browser SSH manager · Terminal · SFTP · Optional MCP</div></div>
  <div class="grow"></div><a href="/admin">Administration / MCP settings</a>
