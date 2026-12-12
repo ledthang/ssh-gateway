@@ -2,7 +2,35 @@
 
 A self-hosted **web-based SSH host manager and command console**, designed as a lightweight browser-first alternative to the host-management workflow of MobaXterm. **MCP is an optional agent integration, not the primary product.**
 
-> **Status: experimental.** The Web UI currently provides command-by-command SSH execution and host/identity management, **not** a full interactive PTY terminal. Do not expose to the public internet or use for privileged production access before independent security review.
+> **Status: experimental.** The Web UI includes interactive SSH PTY tabs, SFTP and host/identity management; security review is still pending. Do not expose to the public internet or use for privileged production access before independent security review.
+
+## Docker images (GitHub Container Registry)
+
+The CI workflow tests the application, its OpenSSH/PT​​Y/SFTP integration, the Docker smoke test, and scans the repository for secrets. **Only after all four pass**, it publishes multi-platform images to GHCR:
+
+- `ghcr.io/ledthang/ssh-gateway:latest` — most recent successful build from `main`.
+- `ghcr.io/ledthang/ssh-gateway:sha-<commit>` — immutable-by-convention short-commit tag for a particular source revision.
+- `ghcr.io/ledthang/ssh-gateway:<version>` — published from a Git version tag such as `v0.2.0`.
+
+Supported architectures: `linux/amd64` and `linux/arm64`. Publishing uses GitHub Actions' scoped `GITHUB_TOKEN` with `packages: write`; no registry password or private infrastructure credentials are committed to the repository.
+
+```sh
+docker pull ghcr.io/ledthang/ssh-gateway:latest
+export ADMIN_TOKEN="$(openssl rand -hex 32)"
+export SSH_SECRETS_DIR="/absolute/private/path/to/ssh-secrets"
+docker run -d --name ssh-gateway \
+  --restart unless-stopped \
+  -p 127.0.0.1:3000:3000 \
+  -e ADMIN_TOKEN="$ADMIN_TOKEN" \
+  -e SSH_KNOWN_HOSTS=/secrets/known_hosts \
+  -v ssh-gateway-data:/data \
+  -v "$SSH_SECRETS_DIR":/secrets:ro \
+  ghcr.io/ledthang/ssh-gateway:latest
+```
+
+`SSH_SECRETS_DIR` must contain a pinned `known_hosts` file and the SSH private keys mounted read-only. The container runs as an unprivileged user; file permissions must permit that user to read mounted credentials. The container only binds to loopback in this example. **Use HTTPS and strong authentication before any remote access; do not expose this experimental management UI to the open internet.**
+
+The container image's package visibility is controlled in GitHub Packages settings and may need to be set to **Public** for anonymous pulls. Check the actual published manifest in [GitHub Actions](https://github.com/ledthang/ssh-gateway/actions).
 
 ## Web SSH Manager (v0.2 experimental)
 
