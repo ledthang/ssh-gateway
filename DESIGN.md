@@ -16,3 +16,5 @@ Selection and connection are separate actions. Enter or double-click connects; t
 
 ## Refused defaults
 No decorative gradients, card dashboard, editorial hero, emoji illustrations, giant whitespace, all-caps microheadings or remote assets. Neutral technical chrome is intentional. Scanner findings are heuristics, not authority. Preserve existing auth, host-key verification, backend deny-by-default and permissions. Screenshots/test fixtures must be synthetic.
+
+Managed SSH setup is an inline task sequence under the account form: generate, copy public setup command, independently verify host identity, test, activate. Resume incomplete setups from the account table. Keep errors next to the relevant task and never render private key material.

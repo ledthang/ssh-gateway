@@ -18,7 +18,17 @@
 
 <div id="notice" class="notice"></div>
 <section data-admin-pane="hosts"><h2>New host</h2><p class="description">Create the host, add an SSH account, then enable both when ready.</p><form id="hostForm" class="form-grid"><label class="field">Name<input name="name" required placeholder="example-host"></label><label class="field">Address<input name="address" required placeholder="192.0.2.10"></label><label class="field">Port<input name="port" type="number" value="22" min="1" max="65535" required></label><button class="primary">Add host</button></form></section>
-<section data-admin-pane="hosts"><h2>SSH account</h2><form id="identityForm" class="form-grid"><label class="field">Host<input name="host_id" type="number" required placeholder="Choose host"></label><label class="field">SSH username<input name="username" required placeholder="operator"></label><label class="field">Private key path<input name="key_path" required placeholder="/secrets/id_ed25519"></label><button class="primary">Add account</button></form><p class="description">Keys must already exist in the gateway's mounted secrets directory. Host keys must be trusted in known_hosts. New hosts and accounts are disabled until enabled below.</p></section>
+<section data-admin-pane="hosts"><h2>SSH account</h2><form id="identityForm" class="form-grid"><label class="field">Host<input name="host_id" type="number" required placeholder="Choose host"></label><label class="field">SSH username<input name="username" required placeholder="operator"></label><label class="field">Authentication<select name="method" id="keyMethod"><option value="generate">Generate dedicated key</option><option value="mounted">Use mounted private key</option></select></label><label class="field" id="mountedKey" hidden>Private key path<input name="key_path" placeholder="/secrets/id_ed25519" disabled></label><button class="primary" id="addIdentity">Generate key</button></form><p class="description">Generate a key, install its public key using your existing trusted SSH session, verify the server fingerprint, then test and activate the account. Mounted keys remain supported.</p>
+<div id="sshSetup" class="ssh-setup" hidden>
+ <div class="line"><h3 class="grow" id="setupTitle">SSH account setup</h3><button id="setupClose" type="button">Close setup</button></div>
+ <p class="description">In your existing trusted SSH session, sign in as the exact SSH user shown above. Paste the command below. It only adds the public key if it is not already installed.</p>
+ <label class="field">Install public key<textarea id="installCommand" readonly rows="5" spellcheck="false"></textarea></label><div class="line"><button id="copyInstall" type="button">Copy setup command</button><button id="copyPublic" type="button">Copy public key</button></div>
+ <div id="pinStep"><h3>Verify server identity</h3><p class="description">In the trusted session, run <code>ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub</code> (or the corresponding RSA/ECDSA host public key). Compare the SHA256 fingerprint with the scanned keys. Do not accept a fingerprint from the scan alone.</p>
+ <div class="line"><button id="scanHost" type="button">Scan host keys</button><span id="scanResult" class="muted"></span></div><label class="field">Verified SHA256 fingerprint<input id="hostFingerprint" placeholder="SHA256:…" spellcheck="false" autocomplete="off"></label><button id="pinHost" type="button">Verify & pin</button></div>
+ <div class="line" id="pinDone" hidden><span>Host key pinned</span></div>
+ <div class="line"><button id="testSSH" type="button" disabled>Test SSH connection</button><button id="activateSSH" class="primary" type="button" disabled>Activate account</button></div>
+ <p id="setupStatus" role="status" aria-live="polite" class="description"></p>
+</div></section>
 <section data-admin-pane="agents" hidden><h2>Register agent</h2><form id="agentForm" class="controls"><input name="name" required placeholder="Agent name"><button>Create API key</button></form><small>New API key displayed once. Copy it to your agent secret manager.</small></section>
 <section data-admin-pane="agents" hidden><h2>Permissions</h2><form id="grantForm" class="controls"><input name="agent_id" type="number" required placeholder="Agent ID"><input name="identity_id" type="number" required placeholder="Identity ID"><select name="enabled"><option value="true">Allow</option><option value="false">Deny</option></select><button>Set grant</button></form></section>
 <section data-admin-pane="agents" hidden><h2>Temporary access</h2><form id="leaseForm" class="controls"><input name="agent_id" type="number" required placeholder="Agent ID"><input name="identity_id" type="number" required placeholder="Identity ID"><select name="minutes"><option>5</option><option>15</option><option selected>30</option><option>60</option><option>240</option></select><button>Create lease</button></form></section>
@@ -154,7 +164,16 @@ function render(state){
    const actions=document.createElement('td');
    if(['hosts','identities','agents'].includes(name)){
     const type=name.slice(0,-1)==='identitie'?'identity':name.slice(0,-1);
-    actions.append(button(item.enabled?'Disable':'Enable',()=>action('/api/toggle',{type,id:item.id,enabled:!item.enabled})));
+    const managed=name==='identities'&&state.managed_ssh?.find(m=>m.identity_id===item.id);
+    if(!managed||managed.status==='active')actions.append(button(item.enabled?'Disable':'Enable',()=>action('/api/toggle',{type,id:item.id,enabled:!item.enabled})));
+    if(managed){
+     const add=(label,op)=>{const b=button(label,()=>managedAction(op,item.id,b));actions.append(b);};
+     if(managed.status==='draft'||managed.rotating)add('Resume setup','details');
+     if(managed.status==='active'&&!managed.rotating)add('Rotate key','rotate');
+     if(managed.rotating)add('Cancel rotation','cancel-rotation');
+     if(managed.status!=='revoked')add('Revoke key','revoke');
+     else actions.append(text('span','Revoked'));
+    }
    }
    if(name==='agents')actions.append(button('Rotate key',async()=>{if(await UI.confirm('Rotate agent key?','The previous key and related leases will be revoked.'))await action('/api/agents/rotate',{id:item.id});}));
    if(name==='leases')actions.append(button('Revoke',()=>action('/api/leases/revoke',{id:item.id})));
@@ -215,7 +234,45 @@ $('consoleForm').addEventListener('submit',async e=>{
  finally{consoleJob=null;$('consoleCancel').disabled=true;}
 });
 form('hostForm','/api/hosts',{numbers:['port']});
-form('identityForm','/api/identities',{numbers:['host_id']});
+let setup=null,setupBusy=false;
+function keyMethod(){const mounted=$('keyMethod').value==='mounted',input=$('mountedKey').querySelector('input');$('mountedKey').hidden=!mounted;input.disabled=!mounted;input.required=mounted;$('addIdentity').textContent=mounted?'Add account':'Generate key';}
+$('keyMethod').addEventListener('change',keyMethod);keyMethod();
+const managedCall=(action,payload)=>api('/api/managed-ssh/'+action,payload);
+function setupMessage(message,error=false){$('setupStatus').textContent=message;$('setupStatus').classList.toggle('setup-error',error);}
+function displaySetup(value){
+ setup=value;$('sshSetup').hidden=false;$('setupTitle').textContent=(value.rotating?'Rotate key: ':'Set up ')+value.username+'@'+value.address+':'+value.port;
+ $('installCommand').value=value.install_command;$('pinStep').hidden=value.pinned;$('pinDone').hidden=!value.pinned;
+ $('testSSH').disabled=!value.pinned;$('activateSSH').disabled=!value.verified||!value.pinned;$('activateSSH').textContent=value.rotating?'Finish rotation':'Activate account';
+ $('hostFingerprint').value='';$('scanResult').textContent='';setupMessage(value.verified?'Connection test passed.':'');$('sshSetup').scrollIntoView({block:'nearest'});
+}
+async function task(button,fn){if(setupBusy)return;setupBusy=true;button.disabled=true;try{await fn();}catch(e){setupMessage(e.message,true);notify(e.message,true);}finally{setupBusy=false;button.disabled=false;if(setup){$('testSSH').disabled=!setup.pinned;$('activateSSH').disabled=!setup.verified||!setup.pinned;}}}
+async function copyText(value){try{await navigator.clipboard.writeText(value);setupMessage('Copied.');}catch{$('installCommand').focus();$('installCommand').select();setupMessage('Clipboard unavailable; select and copy the command manually.');}}
+$('copyInstall').onclick=()=>setup&&copyText(setup.install_command);
+$('copyPublic').onclick=()=>setup&&copyText(setup.public_key);
+$('setupClose').onclick=()=>{if(setupBusy)return;setup=null;$('sshSetup').hidden=true;};
+$('identityForm').addEventListener('submit',async e=>{
+ e.preventDefault();const data=Object.fromEntries(new FormData(e.target));data.host_id=Number(data.host_id);
+ if(data.method==='mounted'){delete data.method;return action('/api/identities',data);}
+ await task($('addIdentity'),async()=>{displaySetup(await managedCall('generate',{host_id:data.host_id,username:data.username}));await refresh();});
+});
+$('scanHost').onclick=()=>task($('scanHost'),async()=>{const result=await managedCall('scan',{id:setup.id});$('scanResult').textContent=result.keys.map(k=>k.type+' '+k.fingerprint).join('\n');setupMessage('Compare against your trusted session.');});
+$('pinHost').onclick=()=>task($('pinHost'),async()=>{displaySetup(await managedCall('pin',{id:setup.id,fingerprint:$('hostFingerprint').value.trim()}));setupMessage('Host key pinned. Install the public key, then test.');});
+$('testSSH').onclick=()=>task($('testSSH'),async()=>{setup.verified=false;$('activateSSH').disabled=true;setupMessage('Testing SSH connection…');displaySetup(await managedCall('test',{id:setup.id}));setupMessage('Connection test passed.');});
+$('activateSSH').onclick=()=>task($('activateSSH'),async()=>{
+ const rotating=setup.rotating;
+ if(!rotating&&!await UI.confirm('Activate account?','This enables the SSH host and account. Existing user and agent permissions still apply.'))return;
+ const result=await managedCall('activate',{id:setup.id,enable_host:!rotating});setup=null;$('sshSetup').hidden=true;await refresh();notify(rotating?'Key rotated. Remove the old public key from the remote authorized_keys.':'SSH account activated. Open Workspace to connect.');
+ if(result.retired_public_key)await UI.secret(result.retired_public_key,'Remove this old public key from the remote host');
+});
+async function managedAction(action,id,button){await task(button,async()=>{
+ if(action==='revoke'||action==='cancel-rotation'){
+  if(!await UI.confirm(action==='revoke'?'Revoke managed SSH key?':'Cancel key rotation?','Remove the displayed public key from the remote authorized_keys too.'))return;
+  const result=await managedCall(action,{id});setup=null;$('sshSetup').hidden=true;await refresh();
+  await UI.secret([result.public_key,result.pending_public_key].filter(Boolean).join('\n'),'Remove these public keys from the remote host');notify('Local private key removed. Remove the remote authorization separately.');
+ }else displaySetup(await managedCall(action,{id}));
+ await refresh();
+});}
+
 form('agentForm','/api/agents',{});
 form('grantForm','/api/grants',{numbers:['agent_id','identity_id'],booleans:['enabled']});
 form('leaseForm','/api/leases',{numbers:['agent_id','identity_id','minutes']});

@@ -1,0 +1,159 @@
+'use strict';
+const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
+const {execFile,execFileSync}=require('node:child_process');
+const {promisify}=require('node:util');
+const runFile=promisify(execFile);
+const fail=(message,status=400)=>{throw Object.assign(Error(message),{status});};
+const fingerprint=blob=>'SHA256:'+crypto.createHash('sha256').update(Buffer.from(blob,'base64')).digest('base64').replace(/=+$/,'');
+const keyIdOK=id=>typeof id==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id);
+function rootFor(dir){return path.resolve(dir,'keys');}
+function knownHostsFor(dir,keyPath,fallback){
+ const root=rootFor(dir),absolute=path.resolve(keyPath);
+ if(!absolute.startsWith(root+path.sep))return fallback;
+ const rel=path.relative(root,absolute).split(path.sep);
+ if(rel.length!==2||!keyIdOK(rel[0])||rel[1]!=='id_ed25519')fail('Invalid managed key location',500);
+ return path.join(root,rel[0],'known_hosts');
+}
+function install({db,DIR,one,many,exec,audit,webAuth,revokeIdentity}){
+ const root=rootFor(DIR);
+ fs.mkdirSync(root,{recursive:true,mode:0o700});
+ if(fs.lstatSync(root).isSymbolicLink())throw Error('Managed key directory cannot be a symlink');
+ fs.chmodSync(root,0o700);
+ db.exec("CREATE TABLE IF NOT EXISTS managed_ssh(identity_id INTEGER PRIMARY KEY REFERENCES identities(id),active_key TEXT NOT NULL,pending_key TEXT,status TEXT NOT NULL DEFAULT 'draft',verified INTEGER NOT NULL DEFAULT 0)");
+ const locks=new Set();
+ function folder(id){if(!keyIdOK(id))fail('Invalid key reference',500);return path.join(root,id);}
+ const privatePath=id=>path.join(folder(id),'id_ed25519');
+ const knownPath=id=>path.join(folder(id),'known_hosts');
+ const publicKey=id=>fs.readFileSync(privatePath(id)+'.pub','utf8').trim();
+ function generate(){
+  const id=crypto.randomUUID(),dir=folder(id);fs.mkdirSync(dir,{mode:0o700});
+  try{
+   execFileSync('/usr/bin/ssh-keygen',['-q','-t','ed25519','-N','','-C','ssh-gateway-'+id,'-f',privatePath(id)],{timeout:5000,stdio:'ignore'});
+   fs.chmodSync(privatePath(id),0o600);fs.chmodSync(privatePath(id)+'.pub',0o600);return id;
+  }catch{fs.rmSync(dir,{recursive:true,force:true});fail('SSH key generation failed',500);}
+ }
+ function removePrivate(id){if(id)fs.rmSync(privatePath(id),{force:true});}
+ function state(id){
+  const t=one('SELECT i.id,i.host_id,i.username,i.enabled,h.enabled host_enabled,h.address,h.port,m.active_key,m.pending_key,m.status,m.verified FROM managed_ssh m JOIN identities i ON i.id=m.identity_id JOIN hosts h ON h.id=i.host_id WHERE i.id=?',id);
+  if(!t)fail('Managed account not found',404);return t;
+ }
+ function lookup(t){return t.port===22?t.address:'['+t.address+']:'+t.port;}
+ function keyDetails(t){
+  const id=t.pending_key||t.active_key,pub=publicKey(id);
+  // Public key is generated locally, never interpolated from a request.
+  const q="'"+pub+"'";
+  return {id:t.id,username:t.username,address:t.address,port:t.port,status:t.status,rotating:!!t.pending_key,public_key:pub,
+   pinned:fs.existsSync(knownPath(id)),verified:!!t.verified,
+   install_command:"umask 077\nmkdir -p ~/.ssh && chmod 700 ~/.ssh && touch ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys && { grep -qxF -- "+q+" ~/.ssh/authorized_keys || printf '%s\\n' "+q+" >> ~/.ssh/authorized_keys; }"};
+ }
+ function ensureActor(actor){
+  if(actor.role!=='admin'||actor.source!=='session'||!webAuth.scope(actor,'hosts:manage')||!webAuth.stillActive(actor))fail('Active administrator browser session required',403);
+ }
+ function ensureLegacyPath(p){
+  const resolved=path.resolve(p);
+  let real=resolved;try{real=fs.realpathSync(resolved);}catch{}
+  if([resolved,real].some(v=>v===root||v.startsWith(root+path.sep)))fail('Managed keys cannot be registered as mounted keys');
+ }
+ async function scan(t){
+  if(!/^[A-Za-z0-9][A-Za-z0-9.-]*$/.test(t.address)||!Number.isInteger(t.port)||t.port<1||t.port>65535)fail('Invalid host');
+  let out;
+  try{out=(await runFile('/usr/bin/ssh-keyscan',['-T','5','-p',String(t.port),'-t','ed25519,ecdsa,rsa',t.address],{timeout:12000,maxBuffer:65536})).stdout;}
+  catch{fail('Cannot read host keys. Check host address, SSH port and network access.',422);}
+  const rows=[];
+  for(const line of out.split(/\r?\n/)){
+   if(!line||line.startsWith('#'))continue;
+   const [,type,blob]=line.trim().split(/\s+/);
+   if(!/^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(?:256|384|521))$/.test(type||'')||!/^[A-Za-z0-9+/]+={0,2}$/.test(blob||''))continue;
+   const bytes=Buffer.from(blob,'base64');if(bytes.length<8||bytes.length>8192)continue;
+   const n=bytes.readUInt32BE(0);if(n>bytes.length-4||bytes.subarray(4,4+n).toString()!==type)continue;
+   rows.push({type,blob,fingerprint:fingerprint(blob)});
+  }
+  if(!rows.length)fail('No supported host keys returned',422);
+  return rows;
+ }
+ async function test(t,id){
+  if(!fs.existsSync(knownPath(id)))fail('Verify the host fingerprint first',409);
+  if(!fs.existsSync(privatePath(id)))fail('Managed private key is unavailable',409);
+  try{
+   await runFile('/usr/bin/ssh',['-F','/dev/null','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','GlobalKnownHostsFile=/dev/null','-o','UserKnownHostsFile='+knownPath(id),'-o','IdentitiesOnly=yes','-o','PasswordAuthentication=no','-o','KbdInteractiveAuthentication=no','-o','ConnectTimeout=8','-i',privatePath(id),'-p',String(t.port),'--',t.username+'@'+t.address,'true'],{timeout:15000,maxBuffer:65536,env:{PATH:'/usr/bin:/bin',HOME:path.resolve(DIR)}});
+  }catch(e){
+   const msg=String(e.stderr||'');
+   if(/HOST IDENTIFICATION HAS CHANGED|Host key verification failed|No .* host key is known/i.test(msg))fail('Host key verification failed; do not bypass the pin.',422);
+   if(/Permission denied/i.test(msg))fail('SSH authentication failed. Install the public key for the selected SSH user and retry.',422);
+   fail('SSH test failed. Check connectivity, sshd configuration and remote account access.',422);
+  }
+ }
+ function transaction(fn){db.exec('BEGIN IMMEDIATE');try{const v=fn();db.exec('COMMIT');return v;}catch(e){db.exec('ROLLBACK');throw e;}}
+ function assertEnable(id){const r=one('SELECT status FROM managed_ssh WHERE identity_id=?',id);if(r&&r.status!=='active')fail('Complete managed SSH setup before enabling this account',409);}
+ function metadata(){return many('SELECT identity_id,status,pending_key IS NOT NULL AS rotating FROM managed_ssh');}
+ async function handle(route,data,actor){
+  ensureActor(actor);const action=route.slice('/api/managed-ssh/'.length);
+  if(action==='generate'){
+   const host=one('SELECT id FROM hosts WHERE id=?',Number(data.host_id));
+   if(!host||typeof data.username!=='string'||!/^[a-z_][a-z0-9_-]{0,31}$/.test(data.username))fail('Choose a host and a valid SSH username');
+   if(one('SELECT id FROM identities WHERE host_id=? AND username=?',host.id,data.username))fail('SSH account already exists; open its setup or rotation action',409);
+   const key=generate();let id;
+   try{id=transaction(()=>{const id=Number(exec('INSERT INTO identities(host_id,username,key_path,enabled) VALUES(?,?,?,0)',host.id,data.username,privatePath(key)).lastInsertRowid);exec('INSERT INTO managed_ssh(identity_id,active_key) VALUES(?,?)',id,key);return id;});}
+   catch(e){fs.rmSync(folder(key),{recursive:true,force:true});throw e;}
+   audit('user:'+actor.id,'ssh.key.generate',id);return keyDetails(state(id));
+  }
+  const id=data.id;if(!Number.isSafeInteger(id)||id<1)fail('Invalid account');
+  if(locks.has(id)||locks.size>=4)fail('An SSH setup operation is in progress; retry shortly',409);
+  locks.add(id);
+  try{
+   let t=state(id),key=t.pending_key||t.active_key;
+   if(action==='details')return keyDetails(t);
+   if(action==='rotate'){
+    if(t.status!=='active'||t.pending_key)fail('Account must be active with no pending rotation',409);
+    key=generate();
+    try{fs.copyFileSync(knownPath(t.active_key),knownPath(key),fs.constants.COPYFILE_EXCL);fs.chmodSync(knownPath(key),0o600);exec('UPDATE managed_ssh SET pending_key=?,verified=0 WHERE identity_id=?',key,id);}
+    catch(e){fs.rmSync(folder(key),{recursive:true,force:true});throw e;}
+    audit('user:'+actor.id,'ssh.key.rotate.begin',id);return keyDetails(state(id));
+   }
+   if(action==='revoke'){
+    const old=publicKey(t.active_key),pending=t.pending_key?publicKey(t.pending_key):null;
+    transaction(()=>{exec('UPDATE identities SET enabled=0 WHERE id=?',id);exec("UPDATE managed_ssh SET status='revoked',verified=0,pending_key=NULL WHERE identity_id=?",id);});
+    revokeIdentity(id);removePrivate(t.active_key);removePrivate(t.pending_key);
+    audit('user:'+actor.id,'ssh.key.revoke',id);return {public_key:old,pending_public_key:pending};
+   }
+   if(action==='cancel-rotation'){
+    if(!t.pending_key)fail('No pending rotation',409);
+    const old=publicKey(t.pending_key);exec('UPDATE managed_ssh SET pending_key=NULL,verified=0 WHERE identity_id=?',id);removePrivate(t.pending_key);
+    audit('user:'+actor.id,'ssh.key.rotate.cancel',id);return {public_key:old};
+   }
+   if(t.status==='revoked')fail('Account has been revoked',409);
+   if(t.status==='active'&&!t.pending_key)fail('Account already active; start rotation to change its key',409);
+   if(action==='scan'){
+    const rows=await scan(t);ensureActor(actor);return {keys:rows.map(({type,fingerprint})=>({type,fingerprint}))};
+   }
+   if(action==='pin'){
+    if(fs.existsSync(knownPath(key)))fail('Host key is already pinned. Rotation cannot change host trust.',409);
+    if(typeof data.fingerprint!=='string'||!/^SHA256:[A-Za-z0-9+/]{43}$/.test(data.fingerprint))fail('Enter a verified SHA256 fingerprint');
+    const rows=await scan(t);ensureActor(actor);
+    const match=rows.find(r=>r.fingerprint===data.fingerprint);
+    if(!match)fail('Fingerprint does not match the host. Verify it through your existing trusted SSH session.',422);
+    fs.writeFileSync(knownPath(key),lookup(t)+' '+match.type+' '+match.blob+'\n',{mode:0o600,flag:'wx'});
+    audit('user:'+actor.id,'ssh.host.pin',id);return keyDetails(state(id));
+   }
+   if(action==='test'||action==='activate'){
+    if(action==='activate'&&(!t.verified||Date.now()-t.verified>600000))fail('Run a successful connection test first',409);
+    exec('UPDATE managed_ssh SET verified=0 WHERE identity_id=?',id);
+    await test(t,key);ensureActor(actor);
+    if(action==='test'){exec('UPDATE managed_ssh SET verified=? WHERE identity_id=?',Date.now(),id);audit('user:'+actor.id,'ssh.key.test',id);return keyDetails(state(id));}
+    const rotating=!!t.pending_key,old=rotating?publicKey(t.active_key):null;
+    if(!rotating&&!t.host_enabled&&data.enable_host!==true)fail('Confirm enabling the host before activating its account',409);
+    transaction(()=>{
+     if(!rotating&&data.enable_host===true)exec('UPDATE hosts SET enabled=1 WHERE id=?',t.host_id);
+     exec('UPDATE identities SET key_path=?,enabled=? WHERE id=?',privatePath(key),rotating?t.enabled:1,id);
+     exec("UPDATE managed_ssh SET active_key=?,pending_key=NULL,status='active',verified=? WHERE identity_id=?",key,Date.now(),id);
+    });
+    if(rotating){revokeIdentity(id);removePrivate(t.active_key);}
+    audit('user:'+actor.id,rotating?'ssh.key.rotate.finish':'ssh.key.activate',id);
+    return {id,active:true,retired_public_key:old};
+   }
+   fail('Unknown managed SSH action',404);
+  }finally{locks.delete(id);}
+ }
+ return {handle,assertEnable,metadata,ensureLegacyPath};
+}
+module.exports={install,knownHostsFor};

@@ -34,6 +34,8 @@ const one=(s,...a)=>db.prepare(s).get(...a),many=(s,...a)=>db.prepare(s).all(...
 const uuid=()=>crypto.randomUUID(),hash=s=>crypto.createHash('sha256').update(s).digest('hex');
 const audit=(actor,action,target)=>exec('INSERT INTO audit(ts,actor,action,target) VALUES(?,?,?,?)',Date.now(),actor,action,String(target));
 const webAuth=require('./auth').install(db);
+const managedSSH=require('./managed-ssh');
+const managed=managedSSH.install({db,DIR,one,many,exec,audit,webAuth,revokeIdentity:id=>{revoke(null,id);revokeConsole(id);webFeatures.revokeSessions(id);}});
 function constant(a,b){return crypto.timingSafeEqual(Buffer.from(hash(a)),Buffer.from(hash(b)));}
 function err(message,status=400){const e=Error(message);e.status=status;throw e;}
 function str(s,max=256){if(typeof s!=='string'||!s.trim()||s.length>max)err('Invalid string');return s.trim();}
@@ -154,11 +156,11 @@ async function execute(id){
  const j=one('SELECT * FROM jobs WHERE id=?',id);if(!j||j.status!=='queued')return;
  const t=allowed(j.agent_id,j.identity_id);
  if(!t||!leaseValid(j.lease_id,j.agent_id,j.identity_id)){exec("UPDATE jobs SET status='denied' WHERE id=?",id);return;}
- const known=process.env.SSH_KNOWN_HOSTS||path.resolve(DIR,'known_hosts');
+ const known=managedSSH.knownHostsFor(DIR,t.key_path,process.env.SSH_KNOWN_HOSTS||path.resolve(DIR,'known_hosts'));
  if(!fs.existsSync(known)||!path.isAbsolute(t.key_path)||!fs.existsSync(t.key_path)||!(/^[a-z_][a-z0-9_-]{0,31}$/.test(t.username))||!(/^[A-Za-z0-9][A-Za-z0-9.-]*$/.test(t.address))){
   exec("UPDATE jobs SET status='failed',stderr='SSH configuration invalid or missing' WHERE id=?",id);return;
  }
- const args=['-F','/dev/null','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','UserKnownHostsFile='+known,'-o','IdentitiesOnly=yes','-o','PasswordAuthentication=no','-o','ConnectTimeout=8','-i',t.key_path,'-p',String(t.port),'--',t.username+'@'+t.address,j.command];
+ const args=['-F','/dev/null','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','UserKnownHostsFile='+known,'-o','GlobalKnownHostsFile=/dev/null','-o','IdentitiesOnly=yes','-o','PasswordAuthentication=no','-o','ConnectTimeout=8','-i',t.key_path,'-p',String(t.port),'--',t.username+'@'+t.address,j.command];
  const child=spawn('/usr/bin/ssh',args,{env:{PATH:'/usr/bin:/bin',HOME:path.resolve(DIR)},stdio:['ignore','pipe','pipe'],detached:true});
  running.set(id,{child,a:j.agent_id,i:j.identity_id,leaseId:j.lease_id,reason:null});
  exec("UPDATE jobs SET status='running' WHERE id=?",id);
@@ -198,12 +200,12 @@ async function runConsoleCommand(id){
  if(!j || j.status!=='queued')return;
  const t=consoleTarget(j.identity_id);
  if(!t){exec("UPDATE console_jobs SET status='denied',completed=? WHERE id=?",Date.now(),id);return;}
- const known=process.env.SSH_KNOWN_HOSTS||path.resolve(DIR,'known_hosts');
+ const known=managedSSH.knownHostsFor(DIR,t.key_path,process.env.SSH_KNOWN_HOSTS||path.resolve(DIR,'known_hosts'));
  if(!fs.existsSync(known)||!path.isAbsolute(t.key_path)||!fs.existsSync(t.key_path)||!/^[a-z_][a-z0-9_-]{0,31}$/.test(t.username)||!/^[A-Za-z0-9][A-Za-z0-9.-]*$/.test(t.address)){
   exec("UPDATE console_jobs SET status='failed',stderr=?,completed=? WHERE id=?",'Invalid SSH credentials or host key configuration',Date.now(),id);return;
  }
  const args=['-F','/dev/null','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes',
-  '-o','UserKnownHostsFile='+known,'-o','IdentitiesOnly=yes','-o','PasswordAuthentication=no',
+  '-o','UserKnownHostsFile='+known,'-o','GlobalKnownHostsFile=/dev/null','-o','IdentitiesOnly=yes','-o','PasswordAuthentication=no',
   '-o','ConnectTimeout=8','-i',t.key_path,'-p',String(t.port),'--',t.username+'@'+t.address,j.command];
  const child=spawn('/usr/bin/ssh',args,{env:{PATH:'/usr/bin:/bin',HOME:path.resolve(DIR)},stdio:['ignore','pipe','pipe'],detached:true});
  consoleRunning.set(id,child);
@@ -272,7 +274,7 @@ function adminAPI(method,route,d){
   agents:many('SELECT id,name,enabled FROM agents'),grants:many('SELECT * FROM grants'),
   leases:many('SELECT * FROM leases WHERE revoked=0 AND expires>?',Date.now()),
   jobs:many('SELECT id,agent_id,identity_id,command,status,created,expires,exit_code FROM jobs ORDER BY created DESC LIMIT 100'),
-  audit:many('SELECT * FROM audit ORDER BY id DESC LIMIT 100')};
+  audit:many('SELECT * FROM audit ORDER BY id DESC LIMIT 100'),managed_ssh:managed.metadata()};
  if(method!=='POST')err('Not found',404);
  if(route==='/api/jobs/cancel')return cancelJob(str(d.job_id,80),'admin');
  if(route==='/api/hosts'){
@@ -280,7 +282,7 @@ function adminAPI(method,route,d){
   const r=exec('INSERT INTO hosts(name,address,port) VALUES(?,?,?)',str(d.name,64),address,num(d.port||22,1,65535));audit('admin','host.create',r.lastInsertRowid);return {id:Number(r.lastInsertRowid)};
  }
  if(route==='/api/identities'){
-  const user=str(d.username,32),key=str(d.key_path,2048);
+  const user=str(d.username,32),key=str(d.key_path,2048);managed.ensureLegacyPath(key);
   if(!/^[a-z_][a-z0-9_-]{0,31}$/.test(user)||!path.isAbsolute(key))err('Invalid SSH identity');
   const r=exec('INSERT INTO identities(host_id,username,key_path) VALUES(?,?,?)',num(d.host_id),user,key);audit('admin','identity.create',r.lastInsertRowid);return{id:Number(r.lastInsertRowid)};
  }
@@ -307,6 +309,7 @@ function adminAPI(method,route,d){
  if(route==='/api/toggle'){
   const table={host:'hosts',identity:'identities',agent:'agents'}[d.type];if(!table)err('Invalid type');
   const id=num(d.id),on=d.enabled===true?1:0;
+  if(d.type==='identity'&&on)managed.assertEnable(id);
   if(!one('SELECT id FROM '+table+' WHERE id=?',id))err('Not found',404);
   exec('UPDATE '+table+' SET enabled=? WHERE id=?',on,id);
   if(!on&&d.type==='host')for(const i of many('SELECT id FROM identities WHERE host_id=?',id)){revoke(null,i.id);revokeConsole(i.id);}
@@ -475,6 +478,10 @@ const server=http.createServer(async(req,res)=>{
    return send(res,403,{error:'SSH identity not granted'});
   if(req.method==='GET'&&pathname.startsWith('/api/console/jobs/')&&actor.role!=='admin')
    return send(res,403,{error:'Admin-only console history'});
+  if(pathname.startsWith('/api/managed-ssh/')){
+   if(req.method!=='POST')return send(res,405,{error:'POST required'});
+   return send(res,200,await managed.handle(pathname,data,actor));
+  }
   const feature=await webFeatures.handle(req,res,pathname,data,actor,scope);
   if(feature!==false)return send(res,200,feature);
   if(actor.role!=='admin'){
@@ -483,7 +490,7 @@ const server=http.createServer(async(req,res)=>{
    const identities=state.identities.filter(i=>webAuth.canIdentity(actor,i.id));
    state.identities=identities;
    state.hosts=state.hosts.filter(h=>identities.some(i=>i.host_id===h.id));
-   state.agents=[];state.grants=[];state.leases=[];state.jobs=[];state.audit=[];
+   state.agents=[];state.grants=[];state.leases=[];state.jobs=[];state.audit=[];state.managed_ssh=[];
    return send(res,200,state);
   }
   const result=adminAPI(req.method,pathname,data);

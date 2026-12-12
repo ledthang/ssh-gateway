@@ -43,13 +43,14 @@ function parseKnownHostKeys(knownHostsFile, host, port) {
     .filter(parts => parts.length >= 3 && /^(ssh-|ecdsa-|sk-)/.test(parts[1]))
     .map(parts => parts[2]);
 }
-function promiseSSH(identity, getTarget, knownHosts) {
+function promiseSSH(identity, getTarget, knownHosts, DIR) {
   return new Promise((resolve, reject) => {
     const t = getTarget(identity);
     if (!t) return reject(Object.assign(new Error('SSH identity or host disabled'), { status: 403 }));
     if (!/^[A-Za-z0-9][A-Za-z0-9.-]*$/.test(t.address) ||
         !/^[a-z_][a-z0-9_-]{0,31}$/.test(t.username) ||
         !path.isAbsolute(t.key_path)) return reject(new Error('Invalid SSH identity'));
+    try{knownHosts=require('./managed-ssh').knownHostsFor(DIR,t.key_path,knownHosts);}catch(e){return reject(e);}
     if (!fs.existsSync(knownHosts)) return reject(new Error('Pinned known_hosts is missing'));
     const keys = parseKnownHostKeys(knownHosts, t.address, t.port);
     if (!keys.length) return reject(new Error('No pinned host key for this destination'));
@@ -154,7 +155,7 @@ function installWebFeatures(server, deps) {
         ws.on('error', () => {
           try { session.conn?.end(); } catch {}
         });
-        promiseSSH(entry.identity, getTarget, knownHosts).then(({ conn, t }) => {
+        promiseSSH(entry.identity, getTarget, knownHosts, DIR).then(({ conn, t }) => {
           if (!sessions.has(sessionId) || !getTarget(entry.identity) || !authorized(entry)) return conn.end();
           session.conn = conn;
           const shellOptions = {
@@ -218,7 +219,7 @@ function installWebFeatures(server, deps) {
     return n;
   };
   const sftpCall = async (identity, fn) => {
-    const { conn, t } = await promiseSSH(identity, getTarget, knownHosts);
+    const { conn, t } = await promiseSSH(identity, getTarget, knownHosts, DIR);
     try {
       const sftp = await new Promise((resolve, reject) =>
         conn.sftp((e, session) => e ? reject(e) : resolve(session)));
