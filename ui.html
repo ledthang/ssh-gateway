@@ -17,7 +17,7 @@ input{min-width:120px}input[type=number]{width:80px;min-width:40px}
 .terminal-input{width:75%;flex:1}.console-options{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 code{font-family:monospace}
 </style></head><body>
-<header><h1>SSH Gateway</h1><div class="controls"><input id="token" type="password" autocomplete="off" placeholder="Admin token (memory only)"><button id="refresh">Refresh</button></div></header>
+<header><h1>SSH Gateway</h1><div class="controls"><span id="whoami"></span><button id="signout" type="button">Log out</button><button id="refresh">Refresh</button></div></header>
 <p>Web-based SSH host manager and command console. MCP is an optional agent integration.</p>
 <section>
 <h2>SSH Command Console <small>(non-interactive, experimental)</small></h2>
@@ -31,26 +31,61 @@ code{font-family:monospace}
 <form id="consoleForm" class="console-options" style="margin-top:10px"><span>$</span><input class="terminal-input" id="consoleCommand" autocomplete="off" required placeholder="uptime"><button>Run</button></form>
 <small>Each command is a separate SSH execution. No persistent shell, interactive prompts, SFTP, or port forwarding yet.</small>
 </div></div></section>
-<p>Administration access is distinct from agent API keys. Use a trusted, TLS-protected management endpoint. Credentials are not stored in localStorage.</p>
+<p>Human users authenticate using HttpOnly browser sessions. Service users authenticate using individually scoped API keys. Never expose this admin interface directly to the internet.</p>
 <div id="notice" class="notice"></div>
 <section><h2>Register host</h2><form id="hostForm" class="controls"><input name="name" required placeholder="e.g. example-host"><input name="address" required placeholder="192.0.2.10"><input name="port" type="number" value="22" min="1" max="65535"><button>Add disabled host</button></form></section>
 <section><h2>Register SSH identity</h2><form id="identityForm" class="controls"><input name="host_id" type="number" required placeholder="Host ID"><input name="username" required placeholder="e.g. operator"><input name="key_path" required placeholder="/secrets/id_ed25519"><button>Add disabled identity</button></form></section>
 <section><h2>Register agent</h2><form id="agentForm" class="controls"><input name="name" required placeholder="Agent name"><button>Create API key</button></form><small>New API key displayed once. Copy it to your agent secret manager.</small></section>
 <section><h2>Permissions</h2><form id="grantForm" class="controls"><input name="agent_id" type="number" required placeholder="Agent ID"><input name="identity_id" type="number" required placeholder="Identity ID"><select name="enabled"><option value="true">Allow</option><option value="false">Deny</option></select><button>Set grant</button></form></section>
 <section><h2>Temporary access</h2><form id="leaseForm" class="controls"><input name="agent_id" type="number" required placeholder="Agent ID"><input name="identity_id" type="number" required placeholder="Identity ID"><select name="minutes"><option>5</option><option>15</option><option selected>30</option><option>60</option><option>240</option></select><button>Create lease</button></form></section>
+
+<section>
+ <h2>Users, Groups & Service Accounts</h2>
+ <form id="userForm" class="controls">
+  <input name="username" placeholder="username" required>
+  <select name="kind"><option value="human">Human user</option><option value="service">Service account</option></select>
+  <select name="role"><option value="viewer">Viewer</option><option value="operator">Operator</option><option value="admin">Administrator</option></select>
+  <button>Create user</button>
+ </form>
+ <div id="userList"></div>
+ <h2>Groups & Membership</h2>
+ <form id="groupForm" class="controls"><input name="name" placeholder="Group name" required><input name="description" placeholder="Description"><button>Create group</button></form>
+ <form id="membershipForm" class="controls"><input name="user_id" type="number" required placeholder="User ID"><input name="group_id" type="number" required placeholder="Group ID"><select name="enabled"><option value="true">Add member</option><option value="false">Remove member</option></select><button>Apply membership</button></form>
+ <div id="groupsList"></div>
+ <h2>SSH Permission Grants (User / Group → SSH Identity)</h2>
+ <form id="userGrantForm" class="controls">
+  <select name="subject_type"><option value="group">Group</option><option value="user">User</option></select>
+  <input name="subject_id" type="number" required placeholder="Group/User ID">
+  <input name="identity_id" type="number" required placeholder="SSH Identity ID">
+  <select name="enabled"><option value="true">Allow</option><option value="false">Revoke</option></select>
+  <button>Apply grant</button>
+ </form>
+ <div id="userGrants"></div>
+ <h2>Per-user API keys</h2>
+ <form id="apiKeyForm" class="controls">
+  <input name="user_id" type="number" required placeholder="Owner user ID">
+  <input name="name" placeholder="Key label" required>
+  <select name="scopes" multiple size="5">
+   <option value="web:read">web:read</option><option value="ssh:connect">ssh:connect</option>
+   <option value="sftp:read">sftp:read</option><option value="sftp:write">sftp:write</option>
+   <option value="mcp:call">mcp:call</option>
+   <option value="hosts:manage">hosts:manage</option><option value="users:manage">users:manage</option>
+   <option value="agents:manage">agents:manage</option>
+  </select>
+  <input name="expires_days" type="number" min="1" max="365" value="90">
+  <button>Create API key</button>
+ </form>
+ <p>Keys and one-time passwords are displayed only after creation. Copy them immediately into your secret manager. Use Ctrl/Shift to select multiple scopes.</p>
+ <div id="keysList"></div>
+</section>
+
 <div id="tables"></div>
-<script>
+<script src="/web-login.js"></script><script>
 'use strict';
-let token='';
+
 const $=id=>document.getElementById(id),text=(tag,value)=>{const e=document.createElement(tag);e.textContent=String(value??'');return e};
 function notify(v){$('notice').textContent=typeof v==='string'?v:JSON.stringify(v,null,2);}
-async function api(route,data){
- token=$('token').value;
- const response=await fetch(route,{method:data?'POST':'GET',headers:{'Authorization':'Bearer '+token,'Content-Type':'application/json'},body:data?JSON.stringify(data):undefined});
- const value=await response.json();
- if(!response.ok)throw Error(value.error||'Request failed');
- return value;
-}
+async function api(route,data){return GatewayAuth.request(route,data);}
 async function action(route,data){try{const value=await api(route,data);notify(value);await refresh();}catch(e){notify(e.message);}}
 const schema={
  hosts:['id','name','address','port','enabled'],
@@ -155,4 +190,72 @@ form('identityForm','/api/identities',{numbers:['host_id']});
 form('agentForm','/api/agents',{});
 form('grantForm','/api/grants',{numbers:['agent_id','identity_id'],booleans:['enabled']});
 form('leaseForm','/api/leases',{numbers:['agent_id','identity_id','minutes']});
+
+function createTable(target,items,columns,actions){
+ const root=$(target);root.replaceChildren();
+ const table=document.createElement('table'),head=document.createElement('tr');
+ for(const col of columns)head.append(text('th',col));head.append(text('th','Actions'));table.append(head);
+ for(const item of items){
+  const tr=document.createElement('tr');
+  for(const col of columns)tr.append(text('td',Array.isArray(item[col])?item[col].join(', '):item[col]));
+  const td=document.createElement('td');if(actions)actions(item,td);tr.append(td);table.append(tr);
+ }
+ root.append(table);
+}
+async function refreshIdentities(){
+ try{
+  const [users,groups,members,grants]=await Promise.all([
+   api('/api/users'),api('/api/groups'),api('/api/groups/members'),api('/api/users/grants')]);
+  createTable('userList',users,['id','username','kind','role','enabled','must_change'],(item,td)=>{
+   td.append(button(item.enabled?'Disable':'Enable',()=>action('/api/users/update',{id:item.id,enabled:!item.enabled})));
+   if(item.kind==='human')td.append(button('Reset password',()=>action('/api/users/reset',{id:item.id})));
+   td.append(button('Role',async()=>{
+    const role=prompt('Role: admin / operator / viewer',item.role);
+    if(role)await action('/api/users/update',{id:item.id,role});
+   }));
+   td.append(button('API keys',()=>void refreshKeys(item.id)));
+  });
+  createTable('groupsList',groups.map(g=>({...g,members:members.filter(m=>m.group_id===g.id).map(m=>m.user_id)})),['id','name','description','members']);
+  createTable('userGrants',grants,['identity_id','subject_type','subject_id'],(g,td)=>{
+   td.append(button('Revoke',()=>action('/api/users/grant',{identity_id:g.identity_id,subject_type:g.subject_type,subject_id:g.subject_id,enabled:false})));
+  });
+ }catch(e){notify('Identity administration: '+e.message);}
+}
+async function refreshKeys(userId){
+ try{
+  const keys=await api('/api/keys?user_id='+encodeURIComponent(userId));
+  createTable('keysList',keys,['id','user_id','name','scopes','expires','revoked'],(k,td)=>{
+   if(!k.revoked)td.append(button('Revoke',()=>action('/api/keys/revoke',{id:k.id})));
+  });
+ }catch(e){notify(e.message);}
+}
+for(const [id,route,numbers] of [
+ ['userForm','/api/users',[]],['groupForm','/api/groups',[]],
+ ['membershipForm','/api/groups/member',['user_id','group_id']],
+ ['userGrantForm','/api/users/grant',['subject_id','identity_id']]
+]){
+ $(id).addEventListener('submit',async e=>{
+  e.preventDefault();
+  const data=Object.fromEntries(new FormData(e.target));
+  for(const k of numbers)data[k]=Number(data[k]);
+  if(data.enabled!==undefined)data.enabled=data.enabled==='true';
+  await action(route,data);await refreshIdentities();
+ });
+}
+$('apiKeyForm').addEventListener('submit',async e=>{
+ e.preventDefault();
+ const data=Object.fromEntries(new FormData(e.target));
+ data.user_id=Number(data.user_id);data.expires_days=Number(data.expires_days);
+ data.scopes=[...e.target.querySelector('[name=scopes]').selectedOptions].map(o=>o.value);
+ try{
+  const created=await api('/api/keys/create',data);
+  notify('ONE-TIME API KEY: '+created.token);
+  await refreshKeys(data.user_id);
+ }catch(e){notify(e.message);}
+});
+$('signout').addEventListener('click',()=>void GatewayAuth.logout());
+GatewayAuth.ready.then(u=>{
+ $('whoami').textContent=u.username+' ('+u.role+')';
+ return Promise.all([refresh(),refreshIdentities()]);
+}).catch(e=>notify(e.message));
 </script></body></html>
