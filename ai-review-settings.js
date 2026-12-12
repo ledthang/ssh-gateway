@@ -45,7 +45,7 @@ function ipKind(ip){
  const [a,b,c,d]=ip.split('.').map(Number);
  if(a===10||a===172&&b>=16&&b<=31||a===192&&b===168)return 'private';
  if(a===100&&b>=64&&b<=127)return ip==='100.100.100.200'?'blocked':'private';
- if(a===0||a===127||a>=224||a===169&&b===254||a===192&&b===0||a===192&&b===88&&c===99||
+ if(ip==='168.63.129.16'||a===0||a===127||a>=224||a===169&&b===254||a===192&&b===0||a===192&&b===88&&c===99||
     a===198&&(b===18||b===19||b===51&&c===100)||a===203&&b===0&&c===113||d===0||d===255)return 'blocked';
  return 'public';
 }
@@ -69,14 +69,16 @@ async function resolveDestination(url,pin,signal,resolve4){
   return addresses[0];
  }finally{signal.removeEventListener('abort',abort);}
 }
-async function providerRequest(endpoint,options){
+async function providerRequest(endpoint,options,deps={}){
  const url=new URL(endpoint),pin=destination(endpoint,options.destination_ip);
- const ip=await resolveDestination(url,pin,options.signal);
+ const ip=await resolveDestination(url,pin,options.signal,deps.resolve4);
+ if(options.isCurrent&&!options.isCurrent())throw Error('Provider settings changed before dispatch');
  // Pin the connection to the validated address. Keep the original hostname for
  // Host, SNI and certificate verification. No proxy, redirect or DNS retry.
  return new Promise((resolve,reject)=>{
   const transport=url.protocol==='https:'?https:http;
-  const req=transport.request(url,{method:'POST',headers:options.headers,signal:options.signal,agent:false,
+  const request=deps.request||transport.request;
+  const req=request(url,{method:'POST',headers:options.headers,signal:options.signal,agent:false,rejectUnauthorized:true,
    family:4,autoSelectFamily:false,lookup:(_host,_opts,callback)=>callback(null,ip,4)},res=>{
     if(res.statusCode!==200){res.destroy();resolve(new Response(null,{status:502}));return;}
     resolve(new Response(Readable.toWeb(res),{status:200,headers:{'content-type':res.headers['content-type']||''}}));
@@ -91,7 +93,7 @@ function storageKey(env,dir){
  const file=path.join(dir,'approval-settings.key');
  try{
   try{fs.writeFileSync(file,randomBytes(32),{flag:'wx',mode:0o600});}catch(error){if(error.code!=='EEXIST')throw error;}
-  const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
+  const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK);
   try{const stat=fs.fstatSync(fd);if(!stat.isFile()||stat.size!==32||(stat.mode&0o077)!==0)return null;return fs.readFileSync(fd);}
   finally{fs.closeSync(fd);}
  }catch{return null;}
@@ -134,7 +136,8 @@ function install(db,env=process.env,fetcher=providerRequest,dir=env.DATA_DIR){
   if(!Number.isInteger(data.revision)||data.revision!==(previous?.revision??0))bad('Settings changed. Refresh before saving.',409);
   if(!['disabled','custom'].includes(data.mode))bad('Invalid command approval mode');
   if(data.mode==='disabled'){
-   write.run('disabled',previous?.endpoint??null,previous?.model??null,previous?.timeout_ms??null,previous?.secret_box??null,previous?.destination_ip??null);
+   if(Object.hasOwn(data,'secret')&&data.secret!==null)bad('Only removal is supported when disabled');
+   write.run('disabled',previous?.endpoint??null,previous?.model??null,previous?.timeout_ms??null,data.secret===null?null:previous?.secret_box??null,previous?.destination_ip??null);
    return summary();
   }
   const endpoint=endpointOf(data.endpoint),model=modelOf(data.model),timeout=data.timeout_ms;
@@ -162,10 +165,10 @@ function install(db,env=process.env,fetcher=providerRequest,dir=env.DATA_DIR){
  }
  let inFlight=0;
  async function query(config,messages){
-  if(!config.enabled||inFlight>=MAX_CONCURRENT)return null;
+  if(!config.enabled||!unchanged(config)||inFlight>=MAX_CONCURRENT)return null;
   inFlight++;
   try{
-   const response=await fetcher(config.endpoint,{method:'POST',redirect:'error',destination_ip:config.destination_ip,signal:AbortSignal.timeout(config.timeout_ms),
+   const response=await fetcher(config.endpoint,{method:'POST',redirect:'error',destination_ip:config.destination_ip,isCurrent:()=>unchanged(config),signal:AbortSignal.timeout(config.timeout_ms),
     headers:{'Content-Type':'application/json',...(config.secret?{'Authorization':'Bearer '+config.secret}:{})},
     body:JSON.stringify({model:config.model,messages,temperature:0,max_tokens:50})});
    return await readReviewDecision(response);

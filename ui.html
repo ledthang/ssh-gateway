@@ -89,7 +89,7 @@
    <p id="reviewerKeyHint" class="description"></p>
   </fieldset>
   <p class="description">Disabling approval retains the saved settings and encrypted key. Remove the key explicitly when no longer needed.</p><p id="reviewerMigration" class="notice" hidden>Previous deployment settings were disabled during upgrade. Review the destination and re-enter or remove the credential before enabling.</p>
-  <div class="line wide"><button type="submit" class="primary">Save settings</button><button type="button" id="reviewerTest">Test saved connection</button></div>
+  <div class="line wide"><button type="submit" class="primary">Save settings</button><button type="button" id="reviewerTest">Test saved connection</button><button type="button" id="reviewerRemoveKey" hidden>Remove saved key</button></div>
  </form>
  <p id="reviewerStatus" class="description" role="status" aria-live="polite"></p>
  <div class="approval-policy"><h3>Approval policy</h3><dl><dt>Eligible read-only commands</dt><dd>May be approved by the configured model, subject to server policy.</dd><dt>Risky or unknown commands</dt><dd>Require human approval unless already covered by an applicable explicit approval.</dd><dt>Provider unavailable</dt><dd>Requests requiring review remain pending for a human decision.</dd><dt>Root and standing access</dt><dd>Always require one-shot human approval. Root also requires a temporary lease.</dd><dt>Hard denials</dt><dd>Cannot be overridden by the model or an approval.</dd></dl><p class="description">These rules are enforced by the gateway. Manage pending requests in Jobs &amp; approvals.</p></div>
@@ -579,6 +579,8 @@ function updateReviewerForm(){
  $('reviewerEndpoint').required=custom;$('reviewerModel').required=custom;$('reviewerTimeout').required=custom;
  $('reviewerForm').querySelector('[type=submit]').disabled=!enabled;
  $('reviewerTest').disabled=!enabled||!reviewerState.enabled;
+ $('reviewerRemoveKey').hidden=custom||!reviewerState?.has_secret;
+ $('reviewerRemoveKey').disabled=!enabled;
 }
 function showReviewer(state){
  reviewerState=state;
@@ -617,6 +619,11 @@ $('reviewerForm').addEventListener('submit',e=>{
  }
  $('reviewerKey').value='';
  void reviewerTask(async()=>{showReviewer(await api('/api/settings/reviewer',data));return 'Settings saved.';},'Saving reviewer settings…');
+});
+$('reviewerRemoveKey').addEventListener('click',async()=>{
+ if(reviewerBusy||!reviewerState?.has_secret||$('reviewerMode').value!=='disabled')return;
+ if(!await UI.confirm('Remove saved provider key?','This deletes the saved encrypted credential and disables automated approval.'))return;
+ void reviewerTask(async()=>{showReviewer(await api('/api/settings/reviewer',{mode:'disabled',secret:null,revision:reviewerState.revision}));return 'Saved key removed.';},'Removing saved key…');
 });
 $('reviewerTest').addEventListener('click',()=>void reviewerTask(async()=>{
  const result=await api('/api/settings/reviewer/test',{revision:reviewerState.revision});

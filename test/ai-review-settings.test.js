@@ -2,7 +2,9 @@
 const assert=require('node:assert/strict'),test=require('node:test');
 const {DatabaseSync}=require('node:sqlite');
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
-const {install,ipKind,destination,resolveDestination}=require('../ai-review-settings');
+const {install,ipKind,destination,resolveDestination,providerRequest}=require('../ai-review-settings');
+const {readReviewDecision}=require('../ai-review-response');
+const http=require('node:http');
 const provider='https://review.example.com/v1/chat/completions';
 const other='https://review-alt.example.com/v1/chat/completions';
 const exampleKey='synthetic-provider-fixture-only';
@@ -29,7 +31,7 @@ test('fresh settings are disabled; legacy environment never becomes an active pr
 });
 test('public and pinned private destination policy rejects special addresses and unsafe URLs',async t=>{
  const {settings:s,save}=fixture(t);
- for(const ip of ['127.0.0.1','169.254.169.254','100.100.100.200','192.0.2.10','::1','0.0.0.0','224.0.0.1'])assert.equal(ipKind(ip),'blocked');
+ for(const ip of ['127.0.0.1','169.254.169.254','100.100.100.200','168.63.129.16','192.0.2.10','::1','0.0.0.0','224.0.0.1'])assert.equal(ipKind(ip),'blocked');
  assert.equal(ipKind([10,0,0,8].join('.')),'private');
  assert.throws(()=>save({...config,endpoint:provider+'?debug=1'}),/URL/);
  assert.throws(()=>save({...config,endpoint:'http://review.example.com/v1/chat/completions'}),/HTTP/);
@@ -63,7 +65,7 @@ test('generated key persists, credentials are encrypted, redacted and bound to d
  assert.equal(save(config).enabled,true);
  fs.unlinkSync(path.join(dir,'approval-settings.key'));
  assert.equal(s.summary().enabled,false);assert.equal(s.summary().secret_unavailable,true);
- assert.equal(save({...config,secret:null}).has_secret,false);
+ assert.equal(save({mode:'disabled',secret:null}).has_secret,false);
 });
 test('old saved configuration is disabled on migration and requires explicit review',t=>{
  const db=new DatabaseSync(':memory:');t.after(()=>db.close());
@@ -89,4 +91,29 @@ test('provider requests are globally bounded and transport failures leave review
  assert.equal(await s.query(s.settings(),[]),null);assert.equal(unblock.length,2);
  for(const release of unblock)release(new Response(null,{status:503}));
  assert.deepEqual(await Promise.all([a,b]),[null,null]);
+});
+
+test('native transport pins address, preserves TLS identity, never follows redirects and bounds body',async t=>{
+ let hits=0,mode='review';
+ const fixtureServer=http.createServer((_req,res)=>{
+  hits++;
+  if(mode==='redirect'){res.writeHead(302,{Location:'/unexpected'});res.end();return;}
+  if(mode==='oversized'){res.writeHead(200,{'content-type':'application/json'});res.end('x'.repeat(17000));return;}
+  res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify({choices:[{finish_reason:'stop',message:{role:'assistant',content:'{"decision":"review"}'}}]}));
+ });
+ await new Promise(resolve=>fixtureServer.listen(0,'127.0.0.1',resolve));
+ t.after(async()=>{fixtureServer.closeAllConnections();await new Promise(resolve=>fixtureServer.close(resolve));});
+ const request=(url,options,callback)=>{
+  assert.equal(url.hostname,'review.example.com');
+  assert.equal(options.rejectUnauthorized,true);assert.equal(options.agent,false);
+  options.lookup(url.hostname,{},(error,ip,family)=>{assert.equal(error,null);assert.equal(ip,'8.8.8.8');assert.equal(family,4);});
+  // Test-only transport substitution after checking the actual pinned request.
+  return http.request('http://127.0.0.1:'+fixtureServer.address().port,{...options,lookup:undefined},callback);
+ };
+ const call=()=>providerRequest(provider,{headers:{'Content-Type':'application/json'},body:'{}',signal:AbortSignal.timeout(1000)},{resolve4:async()=>['8.8.8.8'],request});
+ assert.equal(await readReviewDecision(await call()),'review');
+ mode='redirect';assert.equal(await readReviewDecision(await call()),null);assert.equal(hits,2);
+ mode='oversized';assert.equal(await readReviewDecision(await call()),null);assert.equal(hits,3);
+ await assert.rejects(providerRequest(provider,{headers:{},body:'{}',signal:AbortSignal.timeout(1000),isCurrent:()=>false},{resolve4:async()=>['8.8.8.8'],request}),/changed before dispatch/);
+ assert.equal(hits,3);
 });

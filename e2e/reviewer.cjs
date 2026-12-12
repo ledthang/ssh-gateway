@@ -66,6 +66,10 @@ const {chromium}=require('playwright');
   assert.equal(await page.getByRole('button',{name:'Test saved connection'}).isDisabled(),true);
   assert.equal(db.prepare('SELECT mode FROM ai_review_settings').get().mode,'disabled');
   assert.ok(db.prepare('SELECT secret_box FROM ai_review_settings').get().secret_box,'disabling retains encrypted credential');
+  await page.getByRole('button',{name:'Remove saved key',exact:true}).click();
+  await page.getByRole('button',{name:'Confirm',exact:true}).click();
+  await page.getByText('Saved key removed.',{exact:true}).waitFor();
+  assert.equal(db.prepare('SELECT secret_box FROM ai_review_settings').get().secret_box,null);
   assert.deepEqual(errors,[]);
  }finally{
   if(browser)await browser.close();
