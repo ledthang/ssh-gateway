@@ -20,6 +20,11 @@ db.exec('CREATE TABLE IF NOT EXISTS command_grants(agent_id INTEGER,identity_id 
 db.exec('CREATE TABLE IF NOT EXISTS command_denials(agent_id INTEGER REFERENCES agents(id),identity_id INTEGER REFERENCES identities(id),command_hash TEXT NOT NULL,PRIMARY KEY(agent_id,identity_id,command_hash));');
 db.exec('CREATE TABLE IF NOT EXISTS manual_command_approval(agent_id INTEGER REFERENCES agents(id),identity_id INTEGER REFERENCES identities(id),PRIMARY KEY(agent_id,identity_id));');
 db.exec('CREATE INDEX IF NOT EXISTS audit_actor_action_ts ON audit(actor,action,ts);');
+// Preserve historical destination IDs. Archived resources are irreversible tombstones.
+for(const table of ['hosts','identities']){
+ if(!db.prepare('PRAGMA table_info('+table+')').all().some(c=>c.name==='archived'))db.exec('ALTER TABLE '+table+' ADD COLUMN archived INTEGER NOT NULL DEFAULT 0');
+ db.exec("CREATE TRIGGER IF NOT EXISTS "+table+"_archive_guard BEFORE UPDATE ON "+table+" WHEN OLD.archived=1 AND (NEW.archived<>1 OR NEW.enabled<>0) BEGIN SELECT RAISE(ABORT,'Archived resource'); END");
+}
 // Legacy records intentionally retain NULL lease_id and cannot obtain or reuse approvals.
 for(const [table,column] of [['jobs','lease_id'],['command_grants','lease_id']]){
  const cols=db.prepare('PRAGMA table_info('+table+')').all();

@@ -19,11 +19,12 @@ export const UI=(()=>{
  }
  const secret=(value,title='Credential created')=>showText(value,title,'Save this credential now. It cannot be retrieved later.','One-time credential');
  const publicText=(value,title='SSH public key',description='Copy the public key. It contains no private key material.')=>showText(value,title,description,'SSH public key');
+ async function fields(title,info,items){const wrap=document.createElement('div'),inputs={};for(const item of items){const label=document.createElement('label'),field=document.createElement('input');label.className='field';label.textContent=item.label;field.value=String(item.value??'');field.required=item.required!==false;field.type=item.type||'text';if(item.type==='number'){field.min='1';field.max='65535';}inputs[item.name]=field;label.append(field);wrap.append(label);}return await open(title,info,wrap,'Save')?Object.fromEntries(Object.entries(inputs).map(([k,v])=>[k,v.type==='number'?Number(v.value):v.value.trim()])):null;}
  async function input(title,info,value=''){const field=document.createElement('input');field.value=value;field.required=true;field.setAttribute('aria-label','Name');return await open(title,info,field,'Save')?field.value.trim():null;}
  function confirm(title,info){return open(title,info,null,'Confirm');}
  const scopeList=role=>role==='admin'?['web:read','ssh:connect','sftp:read','sftp:write','mcp:call','hosts:manage','users:manage','agents:manage']:role==='operator'?['web:read','ssh:connect','sftp:read','sftp:write','mcp:call']:['web:read'];
  function scopes(form,allowed){const target=form.querySelector('[data-scopes]');const selected=new Set([...target.querySelectorAll('input:checked')].map(el=>el.value));target.replaceChildren();const legend=document.createElement('legend');legend.textContent='Permissions';target.append(legend);for(const s of allowed){const label=document.createElement('label'),el=document.createElement('input');el.type='checkbox';el.name='scope';el.value=s;el.defaultChecked=s==='web:read';el.checked=selected.size?selected.has(s):el.defaultChecked;label.append(el,document.createTextNode(s));target.append(label);}}
- return{secret,publicText,input,confirm,scopes,scopeList};
+ return{secret,publicText,input,fields,confirm,scopes,scopeList};
 })();
 
 // Native disclosure menus retain keyboard accessibility and close outside/Escape.

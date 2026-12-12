@@ -51,3 +51,9 @@ Do not attach real logs, credentials, keys, hostnames, addresses or runtime data
 If an authenticator and all recovery codes are lost, a trusted local operator can run `node bin/reset-admin.js --reset-mfa` in the gateway container. This explicitly clears the built-in administrator's TOTP and recovery codes in addition to password/session/key reset. Without the flag, the authenticator remains enabled. Enroll again locally before restoring remote access. Keep a separate trusted operator recovery path. A normal WebUI password reset does not clear MFA.
 
 For production, apply reverse proxy request/rate limits and resource quotas as well as the gateway's limits. Authentication uses a bounded global request budget plus account failure throttling; a hostile client may still cause denial of service. Restrict reachability and use a private administrative network. Local recovery clears account login throttling and records an audit event.
+
+## Host and account lifecycle
+
+Edit host names and groups without touching credentials. An address/port can change only before any account exists and while disabled. For a different destination, enroll a new host; never retarget existing approvals or host-key pins. Rename a group to move its member hosts together. Mounted key replacement requires a disabled account and removes grants, leases, cached approvals and prior result access; verify the mounted key/pin before enabling and reassign permissions explicitly. Managed keys use rotation/revocation instead.
+
+Archive is irreversible, not physical deletion: disable each account and revoke managed keys first, remove remote authorized_keys entries, then archive the account or disabled host. Archived rows reserve IDs and names/usernames to retain job history. Use a new host record for a replacement destination. The archived records are hidden from normal inventory. Mounted private key files are operator-owned and never deleted by the gateway.

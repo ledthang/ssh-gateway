@@ -116,3 +116,32 @@ test('host disable cancels in-flight managed SSH pinning and activation even if 
   assert.equal(db.prepare('SELECT status FROM managed_ssh WHERE identity_id=?').get(generated.id).status,'draft');
  }finally{module.install=original;if(app)await app.close();fs.rmSync(dir,{recursive:true,force:true});}
 });
+
+test('host archive preserves history and prevents reactivation; mounted replacement drops grants',async()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'gateway-host-lifecycle-'));let app;
+ try{
+  app=createApplication(loadConfig({DATA_DIR:dir}));const {db,adminAPI,server}=app;
+  db.prepare("UPDATE web_users SET must_change=0 WHERE username='admin'").run();
+  const a={id:1,role:'admin',kind:'human',enabled:1,must_change:0,source:'session'};
+  const h=adminAPI('POST','/api/hosts',{name:'fixture-host',address:'example.com',folder:'old'}).id;
+  const i=adminAPI('POST','/api/identities',{host_id:h,username:'operator',key_path:'/fixture/key'}).id;
+  const owner=server.auth.api(a,'/api/users',{username:'fixture-service',kind:'service',role:'operator'}).user;
+  server.auth.api(a,'/api/users/grant',{identity_id:i,subject_type:'user',subject_id:owner.id,enabled:true});
+  assert.throws(()=>adminAPI('POST','/api/hosts/update',{id:h,name:'fixture-host',address:'other.example.com',port:22,folder:'old'}),{status:409});
+  adminAPI('POST','/api/hosts/update',{id:h,name:'fixture-renamed',address:'example.com',port:22,folder:'old'});
+  assert.equal(adminAPI('POST','/api/hosts/group-rename',{from:'old',to:'new'}).changed,1);
+  adminAPI('POST','/api/identities/update',{id:i,key_path:'/fixture/new-key'});
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM web_permissions WHERE identity_id=?').get(i).n,0);
+  db.prepare("INSERT INTO jobs(id,identity_id,command,status,created,expires) VALUES(?,?,?,'completed',?,?)").run('fixture-history',i,'uptime',Date.now(),Date.now()+60000);
+  assert.throws(()=>adminAPI('POST','/api/hosts/archive',{id:h}),{status:400});
+  adminAPI('POST','/api/hosts/archive',{id:h,confirm:true});
+  assert.equal(db.prepare('SELECT archived FROM identities WHERE id=?').get(i).archived,1);
+  assert.equal(db.prepare('SELECT identity_id FROM jobs WHERE id=?').get('fixture-history').identity_id,i);
+  assert.equal(db.prepare('SELECT result_revoked FROM jobs WHERE id=?').get('fixture-history').result_revoked,1);
+  assert.throws(()=>adminAPI('POST','/api/toggle',{type:'host',id:h,enabled:true}),{status:404});
+  assert.throws(()=>adminAPI('POST','/api/toggle',{type:'identity',id:i,enabled:true}),{status:404});
+  assert.throws(()=>db.prepare('UPDATE identities SET enabled=1 WHERE id=?').run(i),/Archived resource/);
+  assert.equal(adminAPI('GET','/api/state',{}).hosts.length,0);
+  assert.equal(adminAPI('GET','/api/state',{}).identities.length,0);
+ }finally{if(app)await app.close();fs.rmSync(dir,{recursive:true,force:true});}
+});

@@ -53,3 +53,5 @@ Job states include pending, queued, running, cancelling, completed, failed, deni
 Use a human administrator session to create/promote/reset administrator accounts or create their keys. A scoped management key may provision ordinary/service accounts but cannot create a new administrator. For an agent that must use the command-approval workflow, grant only `mcp:call` rather than direct SSH/SFTP scopes. The latter are separate access paths governed by the remote account's permissions, not MCP command review.
 
 The inventory endpoint `/api/state` gives administrator API keys with `web:read` the host/account inventory, but additionally requires `agents:manage` for jobs, leases, key-linked execution policy and audit data, and `hosts:manage` for managed SSH metadata. Browser administrator sessions retain the full administrative view.
+
+Human WebUI approval of a command issued by the approver's own linked API key is rejected for both temporary and standing access. Use a separate service account or a distinct administrator for human decisions. Denial remains available to administrators.

@@ -35,7 +35,7 @@ function install({db,DIR,one,many,exec,audit,webAuth,revokeIdentity,runCommand=r
  }
  function removePrivate(id){if(id)fs.rmSync(privatePath(id),{force:true});}
  function state(id){
-  const t=one('SELECT i.id,i.host_id,i.username,i.enabled,h.enabled host_enabled,h.address,h.port,m.active_key,m.pending_key,m.status,m.verified FROM managed_ssh m JOIN identities i ON i.id=m.identity_id JOIN hosts h ON h.id=i.host_id WHERE i.id=?',id);
+  const t=one('SELECT i.id,i.host_id,i.username,i.enabled,h.enabled host_enabled,h.address,h.port,m.active_key,m.pending_key,m.status,m.verified FROM managed_ssh m JOIN identities i ON i.id=m.identity_id JOIN hosts h ON h.id=i.host_id WHERE i.id=? AND i.archived=0 AND h.archived=0',id);
   if(!t)fail('Managed account not found',404);return t;
  }
  function assertUnchanged(t,verified=t.verified){
@@ -101,11 +101,11 @@ function install({db,DIR,one,many,exec,audit,webAuth,revokeIdentity,runCommand=r
  }
  function transaction(fn){db.exec('BEGIN IMMEDIATE');try{const v=fn();db.exec('COMMIT');return v;}catch(e){db.exec('ROLLBACK');throw e;}}
  function assertEnable(id){const r=one('SELECT status FROM managed_ssh WHERE identity_id=?',id);if(r&&r.status!=='active')fail('Complete managed SSH setup before enabling this account',409);}
- function metadata(){return many('SELECT identity_id,status,pending_key IS NOT NULL AS rotating FROM managed_ssh');}
+ function metadata(){return many('SELECT m.identity_id,m.status,m.pending_key IS NOT NULL AS rotating FROM managed_ssh m JOIN identities i ON i.id=m.identity_id WHERE i.archived=0');}
  async function handle(route,data,actor){
   ensureActor(actor);const action=route.slice('/api/managed-ssh/'.length);
   if(action==='generate'){
-   const host=one('SELECT id FROM hosts WHERE id=?',Number(data.host_id));
+   const host=one('SELECT id FROM hosts WHERE id=? AND archived=0',Number(data.host_id));
    if(!host||typeof data.username!=='string'||!/^[a-z_][a-z0-9_-]{0,31}$/.test(data.username))fail('Choose a host and a valid SSH username');
    if(one('SELECT id FROM identities WHERE host_id=? AND username=?',host.id,data.username))fail('SSH account already exists; open its setup or rotation action',409);
    const key=generate();let id;

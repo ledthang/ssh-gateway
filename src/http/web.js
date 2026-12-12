@@ -89,6 +89,10 @@ const server=configureListener(http.createServer(listenerOptions,async(req,res)=
    if(approver?.source!=='session'||approver.kind!=='human'||approver.role!=='admin'||!webAuth.scope(approver,'agents:manage')||!webAuth.csrf(approver,req))
     return send(res,403,{error:'Human administrator session required'});
    if(pathname==='/api/access-requests')return send(res,200,accessRequests.resolve('user:'+approver.id,data));
+   if(pathname==='/api/approvals'&&data.approve===true){
+    const owner=one('SELECT k.user_id FROM jobs j JOIN web_keys k ON k.agent_id=j.agent_id WHERE j.id=?',data.job_id);
+    if(owner?.user_id===approver.id)return send(res,403,{error:'A distinct human administrator must approve the command'});
+   }
    return send(res,200,adminAPI(req.method,pathname,data,'user:'+approver.id));
   }
   // Legacy non-interactive console jobs are not yet owner-scoped.
@@ -101,6 +105,10 @@ const server=configureListener(http.createServer(listenerOptions,async(req,res)=
   if(pathname.startsWith('/api/managed-ssh/')){
    if(req.method!=='POST')return send(res,405,{error:'POST required'});
    return send(res,200,await managed.handle(pathname,data,actor));
+  }
+  if(req.method==='POST'&&['/api/hosts/update','/api/hosts/archive','/api/hosts/group-rename','/api/identities/update','/api/identities/archive'].includes(pathname)){
+   if(actor.source!=='session'||actor.kind!=='human'||actor.role!=='admin')return send(res,403,{error:'Human administrator session required'});
+   return send(res,200,adminAPI(req.method,pathname,data,'user:'+actor.id));
   }
   const feature=await getWebFeatures().handle(req,res,pathname,data,actor,scope);
   if(feature!==false)return send(res,200,feature);

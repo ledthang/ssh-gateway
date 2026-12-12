@@ -196,7 +196,7 @@ function installWebFeatures(server, deps) {
       return { ticket: token, expires_in: 30 };
     }
     if (pathname === '/api/hosts/organize') {
-      const id = requestNumber(body.id), host = one('SELECT id FROM hosts WHERE id=?', id);
+      const id = requestNumber(body.id), host = one('SELECT id FROM hosts WHERE id=? AND archived=0', id);
       if (!host) throw Object.assign(new Error('Host not found'), { status: 404 });
       const folder = String(body.folder || '').trim();
       if (folder.length > 80 || /[\0\r\n]/.test(folder))

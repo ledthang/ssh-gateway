@@ -1,6 +1,8 @@
 'use strict';
 const path=require('node:path');
-function createAdminAPI({one,many,exec,audit,transaction,uuid,hash,err,str,num,webAuth,managed,target,activeAgent,allowed,humanAdmin,standingReviewer,validJob,executionPolicies,clearStanding,revoke,revokeLease,invalidCommand,hardDenied,manualApproval,running,terminate,execute,cancelJob,consoleTarget,runConsoleCommand,cancelConsole,revokeConsole}){
+const {createHostLifecycle}=require('../services/host-lifecycle');
+function createAdminAPI({one,many,exec,audit,transaction,uuid,hash,err,str,num,webAuth,managed,target,activeAgent,allowed,humanAdmin,standingReviewer,validJob,executionPolicies,clearStanding,revoke,revokeLease,invalidCommand,hardDenied,manualApproval,running,terminate,execute,cancelJob,consoleTarget,runConsoleCommand,cancelConsole,revokeConsole,getWebFeatures}){
+const lifecycle=createHostLifecycle({one,many,exec,audit,transaction,str,num,err,managed,clearStanding,revoke,revokeConsole,getWebFeatures});
 function adminAPI(method,route,d,actor='admin',source=null){
  if(method==='POST'&&route==='/api/console/execute'){
   const identity=num(d.identity_id),command=str(d.command,4096);
@@ -21,12 +23,13 @@ function adminAPI(method,route,d,actor='admin',source=null){
   return j;
  }
  if(method==='GET'&&route==='/api/state')return {
-  hosts:many('SELECT * FROM hosts'),identities:many('SELECT id,host_id,username,enabled FROM identities'),
+  hosts:many('SELECT * FROM hosts WHERE archived=0'),identities:many('SELECT id,host_id,username,enabled FROM identities WHERE archived=0'),
   agents:many('SELECT a.id,a.name,a.enabled,k.id key_id,k.user_id,k.name key_name,k.expires key_expires,k.revoked key_revoked,u.username owner_name FROM agents a JOIN web_keys k ON k.agent_id=a.id JOIN web_users u ON u.id=k.user_id'),grants:executionPolicies(),
   leases:many('SELECT * FROM leases WHERE revoked=0 AND expires>?',Date.now()),
   jobs:many('SELECT j.id,j.agent_id,j.identity_id,j.command,j.status,j.created,j.expires,j.exit_code,j.access_mode,r.classification,r.risk_score,r.reason review_reason,r.policy_revision FROM jobs j LEFT JOIN command_reviews r ON r.job_id=j.id ORDER BY j.created DESC LIMIT 100'),
   audit:many('SELECT * FROM audit ORDER BY id DESC LIMIT 100'),managed_ssh:managed.metadata()};
  if(method!=='POST')err('Not found',404);
+ const lifecycleResult=lifecycle(route,d,actor);if(lifecycleResult)return lifecycleResult;
  if(route==='/api/jobs/cancel')return cancelJob(str(d.job_id,80),'admin');
  if(route==='/api/hosts'){
   const address=str(d.address,253);if(!/^[A-Za-z0-9][A-Za-z0-9.-]*$/.test(address))err('Invalid host address');
@@ -36,6 +39,7 @@ function adminAPI(method,route,d,actor='admin',source=null){
  if(route==='/api/identities'){
   const user=str(d.username,32),key=str(d.key_path,2048);managed.ensureLegacyPath(key);
   if(!/^[a-z_][a-z0-9_-]{0,31}$/.test(user)||!path.isAbsolute(key))err('Invalid SSH identity');
+  if(!one('SELECT id FROM hosts WHERE id=? AND archived=0',num(d.host_id)))err('Host not found',404);
   const r=exec('INSERT INTO identities(host_id,username,key_path) VALUES(?,?,?)',num(d.host_id),user,key);audit('admin','identity.create',r.lastInsertRowid);return{id:Number(r.lastInsertRowid)};
  }
  if(route==='/api/grants'){
@@ -61,7 +65,7 @@ function adminAPI(method,route,d,actor='admin',source=null){
   if(d.type==='agent')err('Manage the owning API key instead',404);
    if(d.type==='identity'){managed.beforeToggle(id,!!on);if(on)managed.assertEnable(id);}
    if(d.type==='host')for(const item of many('SELECT id FROM identities WHERE host_id=?',id))managed.beforeToggle(item.id,!!on);
-  if(!one('SELECT id FROM '+table+' WHERE id=?',id))err('Not found',404);
+  if(!one('SELECT id FROM '+table+' WHERE id=? AND archived=0',id))err('Not found',404);
   exec('UPDATE '+table+' SET enabled=? WHERE id=?',on,id);
   if(!on&&d.type==='host')for(const i of many('SELECT id FROM identities WHERE host_id=?',id)){clearStanding(null,i.id);revoke(null,i.id);revokeConsole(i.id);}
   if(!on&&d.type==='identity'){clearStanding(null,id);revoke(null,id);revokeConsole(id);}
