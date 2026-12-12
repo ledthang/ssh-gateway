@@ -371,6 +371,7 @@ const ADMIN_UI=fs.readFileSync(path.join(__dirname,'ui.html'),'utf8');
 const APP_UI=fs.readFileSync(path.join(__dirname,'app.html'),'utf8');
 let webFeatures;
 const publicAssets={
+ '/web-login.js':path.join(__dirname,'web-login.js'),
  '/vendor/xterm.js':require.resolve('@xterm/xterm/lib/xterm.js'),
  '/vendor/xterm.css':require.resolve('@xterm/xterm/css/xterm.css'),
  '/vendor/fit.js':require.resolve('@xterm/addon-fit/lib/addon-fit.js')
@@ -420,6 +421,7 @@ const server=http.createServer(async(req,res)=>{
   const data=req.method==='POST'?await readWithLimit(req,pathname==='/api/sftp/upload'?12*1024*1024:65536):{};
   if(pathname==='/api/auth/logout')return send(res,200,webAuth.logout(res,actor));
   if(pathname==='/api/auth/me')return send(res,200,webAuth.read(actor,pathname));
+  if(pathname==='/api/auth/session'&&req.method==='GET')return send(res,200,webAuth.rotateCsrf(actor));
   if(pathname==='/api/auth/password')return send(res,200,webAuth.api(actor,pathname,data));
   if(pathname.startsWith('/api/users')||pathname.startsWith('/api/groups')||pathname.startsWith('/api/keys')){
    const result=req.method==='GET'?webAuth.read(actor,pathname+url.search):webAuth.api(actor,pathname,data);
