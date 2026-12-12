@@ -38,6 +38,45 @@ process.env.ADMIN_TOKEN=server.auth.api(adminAccount,'/api/keys/create',{name:'s
   const i=adminAPI('POST','/api/identities',{host_id:h,username:'testoperator',key_path:process.env.TEST_SSH_KEY}).id;
   adminAPI('POST','/api/toggle',{type:'host',id:h,enabled:true});
   adminAPI('POST','/api/toggle',{type:'identity',id:i,enabled:true});
+
+  // Group-granted service user can access only its approved SSH identity.
+  const adminActor={id:1,role:'admin',kind:'human',enabled:1,must_change:0,source:'session'};
+  const service=server.auth.api(adminActor,'/api/users',{username:'ci-reader',kind:'service',role:'operator'});
+  const key=server.auth.api(adminActor,'/api/keys/create',{
+    user_id:service.user.id,name:'sftp-operator',scopes:['web:read','ssh:connect','sftp:read'],expires_days:1
+  });
+  const deniedIdentity=adminAPI('POST','/api/identities',{
+    host_id:h,username:'nobody',key_path:process.env.TEST_SSH_KEY
+  }).id;
+  adminAPI('POST','/api/toggle',{type:'identity',id:deniedIdentity,enabled:true});
+  const group=server.auth.api(adminActor,'/api/groups',{name:'ci-ssh-operators'});
+  server.auth.api(adminActor,'/api/groups/member',{user_id:service.user.id,group_id:group.id,enabled:true});
+  server.auth.api(adminActor,'/api/users/grant',{
+    identity_id:i,subject_type:'group',subject_id:group.id,enabled:true
+  });
+  const serviceHeaders={'Authorization':'Bearer '+key.token,'Content-Type':'application/json'};
+  const deniedTicket=await fetch(base+'/api/terminal/ticket',{method:'POST',headers:serviceHeaders,
+    body:JSON.stringify({identity_id:deniedIdentity})});
+  assert.equal(deniedTicket.status,403);
+  const permittedTicket=await fetch(base+'/api/terminal/ticket',{method:'POST',headers:serviceHeaders,
+    body:JSON.stringify({identity_id:i})});
+  assert.equal(permittedTicket.status,200);
+  const deniedWrite=await fetch(base+'/api/sftp/mkdir',{method:'POST',headers:serviceHeaders,
+    body:JSON.stringify({identity_id:i,path:'/home/testoperator/no-write-allowed'})});
+  assert.equal(deniedWrite.status,403);
+  const permittedList=await fetch(base+'/api/sftp/list',{method:'POST',headers:serviceHeaders,
+    body:JSON.stringify({identity_id:i,path:'/home/testoperator'})});
+  assert.equal(permittedList.status,200);
+  const deniedList=await fetch(base+'/api/sftp/list',{method:'POST',headers:serviceHeaders,
+    body:JSON.stringify({identity_id:deniedIdentity,path:'/home/testoperator'})});
+  assert.equal(deniedList.status,403);
+  server.auth.api(adminActor,'/api/users/grant',{
+    identity_id:i,subject_type:'group',subject_id:group.id,enabled:false
+  });
+  const revokedTicket=await fetch(base+'/api/terminal/ticket',{method:'POST',headers:serviceHeaders,
+    body:JSON.stringify({identity_id:i})});
+  assert.equal(revokedTicket.status,403);
+
   const keys=parseKnownHostKeys(process.env.TEST_KNOWN_HOSTS,'127.0.0.1',Number(process.env.TEST_SSH_PORT));
   assert.ok(keys.length,'SSH host key must be pinned');
 
