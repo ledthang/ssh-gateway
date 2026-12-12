@@ -112,6 +112,7 @@ const forms={
 let adminView='hosts',latestState={hosts:[],identities:[],agents:[],grants:[],leases:[],jobs:[],audit:[]},latestUsers=[],latestGroups=[],latestMembers=[],latestGrants=[],selectedKeyOwner=null,selectedHostId=null,selectedUserId=null,selectedGroupId=null,selectedKeyId=null,selectedLegacyId=null,detailTab='overview',loaded=false,keysLoadedFor=null,userKeys=[];
 const editor=$('editorDialog'),setupDialog=$('setupDialog'),rowDialog=$('rowDialog');
 let editorForm=null,editorBusy=false;
+function editorData(form){return {...Object.fromEntries(new FormData(form)),...JSON.parse(form.dataset.context||'{}')};}
 const fieldNames={name:'Name',description:'Description',agent_id:'API key',identity_id:'SSH account',enabled:'Permission',minutes:'Duration (minutes)',user_id:'User',group_id:'Group',subject_type:'Subject type',subject_id:'User or group'};
 for(const id of Object.keys(forms)){
  const form=$(id);$('formStore').append(form);
@@ -134,10 +135,12 @@ editor.addEventListener('close',()=>{if(!editor.open&&editorForm){$('formStore')
 $('rowClose').onclick=()=>rowDialog.close();
 function openEditor(id,initial={}){
  if(editor.open||setupDialog.open||rowDialog.open)return;
- editorForm=$(id);editorForm.reset();$('editorBody').append(editorForm);if(id==='identityForm')keyMethod();
+ editorForm=$(id);for(const field of editorForm.querySelectorAll('[data-context-locked]')){field.disabled=false;delete field.dataset.contextLocked;}editorForm.dataset.context='{}';editorForm.reset();$('editorBody').append(editorForm);if(id==='identityForm')keyMethod();
  $('editorTitle').textContent=forms[id][0];$('editorDescription').textContent=forms[id][1];$('editorError').hidden=true;
  if(id==='userGrantForm'&&initial.subject_type){editorForm.elements.namedItem('subject_type').value=initial.subject_type;refreshChoices();}
- for(const [name,value] of Object.entries(initial)){const field=editorForm.elements.namedItem(name);if(field)field.value=String(value);}
+ const context={};const lockable=new Set(['agent_id','host_id','user_id','group_id','subject_type','subject_id','identity_id']);
+ for(const [name,value] of Object.entries(initial)){const field=editorForm.elements.namedItem(name);if(field){field.value=String(value);if(lockable.has(name)&&value!==null&&value!==''){field.disabled=true;field.dataset.contextLocked='true';context[name]=String(value);}}}
+ editorForm.dataset.context=JSON.stringify(context);
  if(id==='apiKeyForm')updateOwnerScopes();
  editor.showModal();
 }
@@ -169,7 +172,7 @@ function updatePage(){
   if(selectedUserId){
    title=u?.username||'User';desc=u?accountType(u.kind)+' · '+u.role:'';
    tabs=[makeTab('All users',false,()=>navigate('users')), ...['overview','permissions','keys'].map(t=>makeTab(t==='overview'?'Overview':t==='permissions'?'Permissions':'API keys',detailTab===t,()=>userDetail(selectedUserId,t)))];
-   if(u){if(detailTab==='permissions')add('Set permission',()=>openEditor('userGrantForm',{subject_type:'user',subject_id:u.id}),true);
+   if(u){if(detailTab==='permissions')add('Set user permission',()=>openEditor('userGrantForm',{subject_type:'user',subject_id:u.id}),true);
     else if(detailTab==='keys')add('Create API key',()=>openEditor('apiKeyForm',{user_id:u.id}),true);
     else add('Manage membership',()=>openEditor('membershipForm',{user_id:u.id}));}
   }else if(selectedGroupId){
@@ -241,7 +244,7 @@ function refreshChoices(){
  choose('userGrantForm','subject_id',kind==='user'?latestUsers:latestGroups,u=>u.username||u.name,'Choose '+kind);
 }
 function updateOwnerScopes(){const id=Number($('apiKeyForm').elements.namedItem('user_id').value);const owner=latestUsers.find(u=>u.id===id);UI.scopes($('apiKeyForm'),UI.scopeList(owner?.role||'viewer'));}
-$('apiKeyForm').addEventListener('change',e=>{if(e.target.name==='user_id'){updateOwnerScopes();const id=Number(e.target.value);}});
+$('apiKeyForm').addEventListener('change',e=>{if(e.target.name==='user_id'){updateOwnerScopes();}});
 $('userGrantForm').elements.namedItem('subject_type').addEventListener('change',()=>{$('userGrantForm').elements.namedItem('subject_id').value='';refreshChoices();});
 function notify(v,error=false){$('notice').textContent=String(v||'');$('notice').classList.toggle('error',error);if(editor.open){$('editorError').textContent=error?String(v||''):'';$('editorError').hidden=!error||!v;}}
 async function api(route,data){return GatewayAuth.request(route,data);}
@@ -309,7 +312,7 @@ $('refresh').addEventListener('click',async()=>{await refresh();await refreshIde
 function form(id,route,convert){
  $(id).addEventListener('submit',async e=>{
   e.preventDefault();
-  const d=Object.fromEntries(new FormData(e.target));
+  const d=editorData(e.target);
   for(const key of convert.numbers||[])d[key]=Number(d[key]);
   for(const key of convert.booleans||[])d[key]=d[key]==='true';
   const submit=e.target.querySelector('button[type=submit],button:not([type])');if(submit.disabled)return;submit.disabled=true;editorBusy=true;try{await action(route,d);}finally{submit.disabled=false;editorBusy=false;}
@@ -367,7 +370,7 @@ function closeSetup(){setup=null;$('sshSetup').hidden=true;if(setupDialog.open)s
 $('setupClose').onclick=()=>{if(!setupBusy)closeSetup();};
 setupDialog.addEventListener('cancel',e=>{e.preventDefault();if(!setupBusy)closeSetup();});
 $('identityForm').addEventListener('submit',async e=>{
- e.preventDefault();const data=Object.fromEntries(new FormData(e.target));data.host_id=Number(data.host_id);
+ e.preventDefault();const data=editorData(e.target);data.host_id=Number(data.host_id);
  if(data.method==='mounted'){delete data.method;if(editorBusy)return;editorBusy=true;try{return await action('/api/identities',data);}finally{editorBusy=false;}}
  await task($('addIdentity'),async()=>{displaySetup(await managedCall('generate',{host_id:data.host_id,username:data.username}));await refresh();});
 });
@@ -406,7 +409,7 @@ function createTable(target,items,columns,actions,actionLabel=null,linkColumn=nu
  if(!items.length){const tr=document.createElement('tr'),td=text('td','No entries');td.colSpan=columns.length+(actions?1:0);td.className='empty-row';tr.append(td);table.append(tr);}root.append(table);applyFilter();
 }
 function section(parent,title,id,actions=[]){
- const wrapper=document.createElement('section');wrapper.dataset.adminPane=adminView;const bar=document.createElement('div');bar.className='section-heading';bar.append(text('h3',title),...actions);const target=document.createElement('div');target.id=id;target.className='table-scroll';wrapper.append(bar,target);parent.append(wrapper);return target;
+ const wrapper=document.createElement('section');wrapper.dataset.adminPane=adminView;const bar=document.createElement('div');bar.className='section-heading';bar.append(text('h3',title),...actions);const target=document.createElement('div');target.id=id;target.className='table-scroll';if(!['userList','groupsList','legacyList','activityTable','keysList'].includes(id))wrapper.append(bar);wrapper.append(target);parent.append(wrapper);return target;
 }
 function userActions(item,td){
  td.append(button(item.enabled?'Disable':'Enable',()=>action('/api/users/update',{id:item.id,enabled:!item.enabled})));
@@ -417,7 +420,7 @@ function userActions(item,td){
 }
 function accountName(id){const i=latestState.identities.find(i=>i.id===id);return i?identityLabel(i):'Unknown account';}
 function renderPermissions(root,type,id){
- section(root,'SSH permissions','permissionRows');
+ section(root,type==='user'?'User SSH access':'Group SSH access','permissionRows');
  const items=latestGrants.filter(g=>g.subject_type===type&&g.subject_id===id).map(g=>({...g,account:accountName(g.identity_id)}));
  createTable('permissionRows',items,['account'],(g,td)=>td.append(button('Revoke',()=>action('/api/users/grant',{identity_id:g.identity_id,subject_type:g.subject_type,subject_id:g.subject_id,enabled:false}))));
  if(type==='user'){
@@ -431,11 +434,22 @@ function renderKeyAccess(root,agent){
  const allowed=agent.enabled&&!agent.key_revoked&&(!agent.key_expires||agent.key_expires>Date.now());
  const matching=latestState.grants.filter(g=>g.agent_id===agent.id&&g.enabled);
  const grantButton=button('Set permission',()=>openEditor('grantForm',{agent_id:agent.id}));grantButton.disabled=!allowed;
- const leaseButton=button('Create lease',()=>openEditor('leaseForm',{agent_id:agent.id}));leaseButton.disabled=!allowed;
- section(root,'MCP access · '+(agent.key_name||agent.name),'keyPermissions',[grantButton]);
+ const leaseButton=button('Create lease',()=>openEditor('leaseForm',{agent_id:agent.id}));leaseButton.disabled=!allowed||!matching.length;
+ section(root,'MCP SSH access','keyPermissions',[grantButton]);
  createTable('keyPermissions',matching.map(g=>({...g,account:accountName(g.identity_id)})),['account'],(g,td)=>{td.append(button('Revoke',()=>action('/api/grants',{agent_id:agent.id,identity_id:g.identity_id,enabled:false})));if(allowed)td.append(button('Create lease',()=>openEditor('leaseForm',{agent_id:agent.id,identity_id:g.identity_id})));});
  section(root,'Active leases','keyLeases',[leaseButton]);
  createTable('keyLeases',latestState.leases.filter(l=>l.agent_id===agent.id).map(l=>({...l,account:accountName(l.identity_id)})),['account','expires'],(l,td)=>td.append(button('Revoke',()=>action('/api/leases/revoke',{id:l.id}))));
+}
+function renderUserMcpAccess(root,user){
+ const keys=latestState.agents.filter(a=>a.key_id&&a.user_id===user.id&&!a.key_revoked);
+ if(!keys.length)return;
+ const selected=keys.find(a=>a.key_id===selectedKeyId)||keys[0];
+ const holder=document.createElement('div');holder.className='mcp-permission-context';
+ const field=document.createElement('label');field.className='field';field.textContent='MCP API key';
+ const selector=document.createElement('select');selector.setAttribute('aria-label','MCP API key');
+ for(const key of keys)selector.add(new Option(key.key_name+(key.key_expires<=Date.now()?' (Expired)':''),String(key.key_id)));
+ selector.value=String(selected.key_id);selector.onchange=()=>userDetail(user.id,'permissions',Number(selector.value));field.append(selector);
+ const note=text('p','MCP access is scoped to the API key and requires a lease. User and group grants do not implicitly grant MCP access.');note.className='description';holder.append(field,note);root.append(holder);renderKeyAccess(root,selected);
 }
 function renderAccess(){
  const root=$('identityTables');root.replaceChildren();if(!['users','groups','legacy'].includes(adminView))return;
@@ -449,17 +463,14 @@ function renderAccess(){
  if(selectedGroupId){const g=latestGroups.find(g=>g.id===selectedGroupId);if(!g)return;if(detailTab==='permissions'){renderPermissions(root,'group',g.id);return;}
   section(root,'Members','memberRows');createTable('memberRows',latestMembers.filter(m=>m.group_id===g.id).map(m=>({...m,username:latestUsers.find(u=>u.id===m.user_id)?.username||'Unknown user'})),['username'],(m,td)=>td.append(button('Remove',()=>action('/api/groups/member',{user_id:m.user_id,group_id:g.id,enabled:false}))));return;}
  const u=latestUsers.find(u=>u.id===selectedUserId);if(!u)return;
- if(detailTab==='permissions'){renderPermissions(root,'user',u.id);return;}
+ if(detailTab==='permissions'){renderPermissions(root,'user',u.id);renderUserMcpAccess(root,u);return;}
  if(detailTab==='keys'){
   section(root,'API keys','keysList');
   if(keysLoadedFor!==u.id){$('keysList').append(text('p','Loading keys…'));return;}
   createTable('keysList',userKeys.map(k=>({...k,key_status:k.revoked?'Revoked':k.expires<=Date.now()?'Expired':'Active'})),['name','scopes','expires','key_status'],(k,td)=>{
-   if(k.agent_id&&!k.revoked)td.append(button('Access',()=>userDetail(u.id,'keys',k.id)));
+   if(k.agent_id&&!k.revoked)td.append(button('Access',()=>userDetail(u.id,'permissions',k.id)));
    if(!k.revoked)td.append(button('Revoke',async()=>{if(await UI.confirm('Revoke API key?','Applications using this key will lose access.'))await action('/api/keys/revoke',{id:k.id});}));
   });
-  const key=userKeys.find(k=>k.id===selectedKeyId&&k.agent_id&&!k.revoked);
-  if(key)renderKeyAccess(root,latestState.agents.find(a=>a.id===key.agent_id&&a.user_id===u.id&&a.key_id===key.id));
-  else if(userKeys.some(k=>k.agent_id&&!k.revoked)){const p=text('p','Choose Access on an MCP-enabled key to manage its SSH permissions and leases.');p.className='description';root.append(p);}
   return;
  }
  section(root,'Account','userOverview');createTable('userOverview',[u],['username','kind','role','enabled','must_change'],userActions);
@@ -483,7 +494,7 @@ for(const [id,route,numbers] of [
 ]){
  $(id).addEventListener('submit',async e=>{
   e.preventDefault();
-  const data=Object.fromEntries(new FormData(e.target));
+  const data=editorData(e.target);
   for(const k of numbers)data[k]=Number(data[k]);
   if(data.enabled!==undefined)data.enabled=data.enabled==='true';
   if(editorBusy)return;editorBusy=true;const submit=e.target.querySelector('button:not([type]),button[type=submit]');submit.disabled=true;try{await action(route,data);}finally{editorBusy=false;submit.disabled=false;}
@@ -491,7 +502,7 @@ for(const [id,route,numbers] of [
 }
 $('apiKeyForm').addEventListener('submit',async e=>{
  e.preventDefault();
- const data=Object.fromEntries(new FormData(e.target));
+ const data=editorData(e.target);
  data.user_id=Number(data.user_id);data.expires_days=Number(data.expires_days);
  data.scopes=[...e.target.querySelectorAll('[name=scope]:checked')].map(o=>o.value);delete data.scope;if(!data.scopes.length)return notify('Choose at least one permission.',true);
  if(editorBusy)return;editorBusy=true;const submit=e.target.querySelector('button:not([type]),button[type=submit]');submit.disabled=true;

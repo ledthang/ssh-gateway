@@ -10,7 +10,7 @@ A self-hosted **web-based SSH host manager and command console**, designed as a 
 - Browser clients authenticate through a **username/password form** and an HttpOnly, SameSite=Strict session cookie. Mutating endpoints require an in-memory CSRF token and same-origin checks. Set `WEB_SECURE_COOKIE=true` when serving the Web UI over HTTPS (recommended outside localhost).
 - Administrators can manage **users**, **service accounts** (no browser login), roles `admin` / `operator` / `viewer`, groups and membership, and explicit user/group → SSH identity grants.
 - **Operators** can use SSH PTY and SFTP only for SSH identities permitted directly or through their groups. Viewers can inspect their allowed Web state but cannot open SSH sessions. Administrators may manage hosts and identities.
-- Per-user API keys have individually selected scopes, expiration (1–365 days) and revocation. Keys are shown **once** on creation. An API key carrying `mcp:call` gets an independent MCP agent identity; grant that agent the specific SSH identities and a temporary lease in the MCP management section.
+- Per-user API keys have individually selected scopes, expiration (1–365 days) and revocation. Keys are shown **once** on creation. An API key carrying `mcp:call` gets an independent MCP agent identity; open the owning user's Permissions tab to grant the MCP-enabled API key access to specific SSH accounts and create a temporary lease.
 - Legacy per-agent MCP API keys remain supported during migration. Human sessions and MCP service credentials are not interchangeable.
 - Disabling an account, changing permissions, or logging out invalidates affected Web sessions; active PTY connections are disconnected when revocation is detected. **No MFA or external identity-provider integration yet.**
 
@@ -57,7 +57,7 @@ The container image's package visibility is controlled in GitHub Packages settin
 SSH Gateway is primarily a browser-based, multi-host SSH workspace. MCP remains an optional integration for automation agents.
 
 **Web application:** `/` — host explorer, favorites/folders/search, interactive SSH terminal tabs, SFTP file manager.
-**Administration:** `/admin` — host/user registration, enable/disable, agent API keys, temporary leases and approvals.
+**Administration:** `/admin` — grouped Hosts and SSH accounts, Users and Groups, per-user API keys and permissions, temporary MCP leases, jobs and approvals.
 **Agent MCP endpoint:** `http://127.0.0.1:3001/mcp` — independent authentication, identity ACLs and command approval.
 
 | Capability | Status |
@@ -130,7 +130,7 @@ The example binds Web UI to `127.0.0.1:3000` and MCP to `127.0.0.1:3001`, uses a
 2. Create an agent, then save its returned API key securely — it is shown only once.
 3. Enable the host and identity in the UI.
 4. Create an explicit `agent_id × identity_id` grant.
-5. Issue a time-limited lease. Even an enabled grant is insufficient without a live lease.
+5. Issue a time-limited lease in the owning user's Permissions tab. Even an enabled key grant is insufficient without a live lease.
 6. Configure the MCP client with `Authorization: Bearer <agent-key>` and `http://127.0.0.1:3001/mcp`.
 7. Agent calls `list_hosts`, then `execute`. Requests requiring human approval appear in the UI. Agent checks results with `get_job`. Human approvals can be one-shot or grant the **exact same command** for up to 15 minutes, capped by the **original identity lease expiry**. Each command request is pinned to one specific lease; approval cannot be reused after that lease is revoked or expires, even if another lease for the same agent and SSH identity is later created. Revoking one lease does not revoke another agent or SSH user account's access.
 

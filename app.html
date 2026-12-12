@@ -53,7 +53,7 @@ async function load(){
  const selected=$('groups').value;$('groups').replaceChildren(new Option('All folders',''));
  for(const folder of folders)$('groups').add(new Option(folder,folder));
  $('groups').value=folders.includes(selected)?selected:'';
- if(state.selected&&!state.identities.some(i=>i.id===state.selected&&i.enabled&&hostFor(i.host_id)?.enabled))state.selected=null;
+ if(state.selected&&!state.identities.some(i=>i.id===state.selected&&i.enabled&&hostFor(i.host_id)?.enabled)){state.selected=null;state.browseSequence++;setFileSelection(null);$('files').replaceChildren(node('p','Select a connection to browse files.'));}
  updateSelection();renderHosts();
 }
 function updateSelection(){
@@ -231,6 +231,7 @@ async function download(name){
   const a=node('a');a.href=url;a.download=data.filename;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
  }catch(e){notice(e.message,true);}
 }
+$('remoteDir').addEventListener('input',()=>{state.browseSequence++;setFileSelection(null);});
 $('remoteDir').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();void browse();}});
 $('sftpGo').addEventListener('click',()=>void browse());$('sftpReload').addEventListener('click',()=>void browse());
 $('sftpParent').addEventListener('click',()=>{$('remoteDir').value=remoteJoin($('remoteDir').value,'..');void browse();});
