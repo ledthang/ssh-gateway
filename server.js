@@ -363,13 +363,31 @@ function tool(a,name,args){
  err('Tool not found',404);
 }
 async function read(req){let s='';for await(const b of req){s+=b;if(s.length>65536)err('Payload too large',413);}try{return s?JSON.parse(s):{}}catch{err('Invalid JSON');}}
+async function readWithLimit(req,limit){let raw='';for await(const chunk of req){raw+=chunk;if(Buffer.byteLength(raw)>limit)err('Payload too large',413);}try{return raw?JSON.parse(raw):{}}catch{err('Invalid JSON',400);}}
 function send(res,status,obj){res.writeHead(status,{'content-type':'application/json','cache-control':'no-store','x-content-type-options':'nosniff'});res.end(JSON.stringify(obj));}
-const UI=fs.readFileSync(path.join(__dirname,'ui.html'),'utf8');
+const ADMIN_UI=fs.readFileSync(path.join(__dirname,'ui.html'),'utf8');
+const APP_UI=fs.readFileSync(path.join(__dirname,'app.html'),'utf8');
+let webFeatures;
+const publicAssets={
+ '/vendor/xterm.js':require.resolve('@xterm/xterm/lib/xterm.js'),
+ '/vendor/xterm.css':require.resolve('@xterm/xterm/css/xterm.css'),
+ '/vendor/fit.js':require.resolve('@xterm/addon-fit/lib/addon-fit.js')
+};
 const server=http.createServer(async(req,res)=>{
  try{
   const pathname=new URL(req.url,'http://localhost').pathname,token=(req.headers.authorization||'').replace(/^Bearer /,'');
   if(pathname==='/healthz')return send(res,200,{ok:true});
-  if(pathname==='/'&&req.method==='GET'){res.writeHead(200,{'content-type':'text/html; charset=utf-8','content-security-policy':"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'",'cache-control':'no-store'});return res.end(UI);}
+  if(req.method==='GET'&&publicAssets[pathname]){
+   res.writeHead(200,{'content-type':pathname.endsWith('.css')?'text/css':'application/javascript',
+    'x-content-type-options':'nosniff','cache-control':'public,max-age=3600'});
+   return fs.createReadStream(publicAssets[pathname]).pipe(res);
+  }
+  if(req.method==='GET'&&(pathname==='/'||pathname==='/admin')){
+   res.writeHead(200,{'content-type':'text/html; charset=utf-8',
+     'content-security-policy':"default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self' ws: wss:; font-src 'self'; base-uri 'none'; frame-ancestors 'none'",
+     'x-frame-options':'DENY','cache-control':'no-store'});
+   return res.end(pathname==='/'?APP_UI:ADMIN_UI);
+  }
   if(pathname==='/mcp'){
    const a=one('SELECT id,name FROM agents WHERE hash=? AND enabled=1',hash(token));
    if(!a)return send(res,401,{error:'Unauthorized'});
@@ -387,10 +405,19 @@ const server=http.createServer(async(req,res)=>{
   }
   if(pathname.startsWith('/api/')){
    if(!constant(token,ADMIN))return send(res,401,{error:'Unauthorized'});
-   return send(res,200,adminAPI(req.method,pathname,req.method==='POST'?await read(req):{}));
+   const data=req.method==='POST'?await readWithLimit(req,pathname==='/api/sftp/upload'?12*1024*1024:65536):{};
+   const feature=await webFeatures.handle(req,res,pathname,data);
+   if(feature!==false)return send(res,200,feature);
+   const result=adminAPI(req.method,pathname,data);
+   if(req.method==='POST'&&pathname==='/api/toggle'&&data.enabled===false){
+    if(data.type==='identity')webFeatures.revokeSessions(data.id);
+    if(data.type==='host')for(const item of many('SELECT id FROM identities WHERE host_id=?',data.id))webFeatures.revokeSessions(item.id);
+   }
+   return send(res,200,result);
   }
   send(res,404,{error:'Not found'});
  }catch(e){send(res,e.status||500,{error:e.status?e.message:'Internal server error'});if(!e.status)console.error(e);}
 });
+webFeatures=require('./web-features').installWebFeatures(server,{db,DIR,ADMIN,one,many,exec,audit});
 if(require.main===module)server.listen(PORT,BIND,()=>console.log('Listening on '+BIND+':'+PORT));
 module.exports={server,db,classify,aiCandidate,adminAPI,tool,request,allowed,leased,hash};
