@@ -22,7 +22,7 @@ Shared header/account menu and a stable sidebar:
 - Operations: Jobs & approvals; Audit log; Command console.
 - Settings: Command approval.
 
-Resource lists lead to details with contextual actions and named selectors. Use native modal editors for creation and sensitive changes, and one-time credential dialogs for generated secrets. Preserve grouped host → SSH account onboarding, explicit host-key verification, connection test, activation and rotation. Confirm destructive operations. Never render private SSH key material.
+Resource lists lead to details with contextual actions and named selectors. Routine execution and approval actions are directly visible in their rows; complex SSH credential lifecycle operations retain contextual menus. Group membership and account grants are managed from their owning resource. Use native modal editors for creation and sensitive changes, and one-time credential dialogs for generated secrets. Preserve grouped host → SSH account onboarding, explicit host-key verification, connection test, activation and rotation. Confirm destructive operations. Never render private SSH key material.
 
 Users offers three creation types: User, Service account, Administrator. Service accounts cannot log in interactively. Old viewer records are disabled without privilege elevation; do not offer Viewer as a new role. Details expose Overview, Access and API keys. Groups expose Members and Permissions.
 
@@ -31,7 +31,7 @@ Account/group SSH grants are authoritative for MCP and ordinary users. Administr
 Only account-owned scoped sgk_ credentials authenticate to MCP. Legacy standalone issuance and authentication are retired. Existing database history is not an authentication compatibility path.
 
 ## Command approval
-The settings page manages the optional provider without overriding deterministic SSH authorization or root/standing restrictions. Current implementation still includes deployment-backed provider configuration. Removing that mode, securely managing provider destinations in WebUI, concise classifier policy and optional Discord user approval remain tracked in #25, #35 and #36; do not present them as implemented.
+The settings page manages the optional provider and displays the actual enforced approval policy and fallback behavior without overriding deterministic SSH authorization or root/standing restrictions. Current implementation still includes deployment-backed provider configuration. Removing that mode, securely managing provider destinations in WebUI, concise classifier policy and optional Discord user approval remain tracked in #25, #35 and #36; do not present them as implemented.
 
 ## Verification
 Use synthetic fixtures and review actual Chromium desktop/narrow screenshots, keyboard focus, error and empty states, multi-tab terminal/SFTP, and user/group/key workflows. Keep authorization fail-closed. CI and scanner findings are evidence, not proof of visual quality or production readiness.

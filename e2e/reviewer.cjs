@@ -32,7 +32,7 @@ const {chromium}=require('playwright');
   await page.locator('#confirmPassword').fill('Synthetic-Reviewer-Browser-3');
   await page.locator('#passwordForm button[type=submit]').click();
   await page.getByRole('button',{name:'Command approval',exact:true}).click();
-  await page.getByText('Reviewer inactive.',{exact:false}).waitFor();
+  await page.getByText('Reviewer inactive.',{exact:false}).waitFor();await page.getByRole('heading',{name:'Approval policy',exact:true}).waitFor();
   assert.equal(await page.getByRole('button',{name:'Test saved connection'}).isDisabled(),true);
   await page.locator('#reviewerMode').selectOption('custom');
   await page.locator('#reviewerModel').fill('synthetic-model');

@@ -79,7 +79,7 @@
  <form id="reviewerForm" class="form-grid">
   <label class="field">Mode<select id="reviewerMode"><option value="environment">Use deployment configuration</option><option value="disabled">Disabled (human review only)</option><option value="custom">Use saved settings</option></select></label>
   <fieldset id="reviewerFields" class="wide" hidden>
-   <legend>Saved reviewer settings</legend>
+   <legend>Command approval provider</legend>
    <label class="field">Provider endpoint<select id="reviewerEndpoint"></select></label>
    <label class="field">Model<input id="reviewerModel" maxlength="128" autocomplete="off" spellcheck="false"></label>
    <label class="field">Timeout (ms)<input id="reviewerTimeout" type="number" min="500" max="4000" step="1" value="4000"></label>
@@ -91,6 +91,7 @@
   <div class="line wide"><button type="submit" class="primary">Save settings</button><button type="button" id="reviewerTest">Test saved connection</button></div>
  </form>
  <p id="reviewerStatus" class="description" role="status" aria-live="polite"></p>
+ <div class="approval-policy"><h3>Approval policy</h3><dl><dt>Eligible read-only commands</dt><dd>May be approved by the configured model, subject to server policy.</dd><dt>Risky or unknown commands</dt><dd>Require human approval unless already covered by an applicable explicit approval.</dd><dt>Provider unavailable</dt><dd>Requests requiring review remain pending for a human decision.</dd><dt>Root and standing access</dt><dd>Always require one-shot human approval. Root also requires a temporary lease.</dd><dt>Hard denials</dt><dd>Cannot be overridden by the model or an approval.</dd></dl><p class="description">These rules are enforced by the gateway. Manage pending requests in Jobs &amp; approvals.</p></div>
 </section>
 
 <div id="tables"></div><div id="identityTables"></div><datalist id="hostFolders"></datalist></main></div>
@@ -108,7 +109,7 @@ const views={
  groups:{title:'Groups',description:'Organize users and manage membership.',actions:[['groupForm','Create group'],['membershipForm','Manage membership']]},
  jobs:{title:'Jobs & approvals',description:'Review requested commands, execution status and pending approvals.',actions:[]},
  audit:{title:'Audit log',description:'Recent recorded gateway actions.',actions:[]},
- reviewer:{title:'Command approval',description:'Configure the optional reviewer. Existing approval and SSH access rules still apply.',actions:[]},
+ reviewer:{title:'Command approval',description:'Configure automated review of eligible commands and human approval fallback.',actions:[]},
  console:{title:'Command console',description:'Run non-interactive SSH commands. For an interactive shell, open Workspace.',actions:[]}
 };
 const forms={
@@ -122,7 +123,7 @@ const forms={
  grantForm:['Execution policy','Temporary access requires a lease. Standing access requires a separate administrator approval for each command and is unavailable for root.'],
  leaseForm:['Create access lease','Choose the API key, SSH account and duration.']
 };
-let currentAdminUserId=null;
+let currentAdminUserId=null,identitiesLoaded=false;
 let adminView='hosts',latestState={hosts:[],identities:[],agents:[],grants:[],leases:[],jobs:[],audit:[]},latestUsers=[],latestGroups=[],latestMembers=[],latestGrants=[],selectedKeyOwner=null,selectedHostId=null,selectedUserId=null,selectedGroupId=null,selectedKeyId=null,detailTab='overview',loaded=false,keysLoadedFor=null,userKeys=[];
 const editor=$('editorDialog'),setupDialog=$('setupDialog'),rowDialog=$('rowDialog');
 let editorForm=null,editorBusy=false;
@@ -192,9 +193,9 @@ function updatePage(){
   }else if(selectedGroupId){
    title=g?.name||'Group';desc=g?.description||'User group';
    tabs=[makeTab('All groups',false,()=>navigate('groups')),makeTab('Members',detailTab!=='permissions',()=>groupDetail(selectedGroupId,'members')),makeTab('Permissions',detailTab==='permissions',()=>groupDetail(selectedGroupId,'permissions'))];
-   if(g){if(detailTab==='permissions')add('Grant SSH access',()=>openEditor('userGrantForm',{subject_type:'group',subject_id:g.id}),true);else add('Manage membership',()=>openEditor('membershipForm',{group_id:g.id}),true);}
+   if(g){if(detailTab==='permissions')add('Grant SSH access',()=>openEditor('userGrantForm',{subject_type:'group',subject_id:g.id}),true);else add('Add member',()=>openEditor('membershipForm',{group_id:g.id,enabled:'true'}),true);}
   }else if(adminView==='users'){title='Users';desc='';add('Create user',()=>openEditor('userForm'),true);}
-  else if(adminView==='groups'){title='Groups';desc='';add('Create group',()=>openEditor('groupForm'),true);add('Manage membership',()=>openEditor('membershipForm'));}
+  else if(adminView==='groups'){title='Groups';desc='';add('Create group',()=>openEditor('groupForm'),true);}
  }
  $('adminTitle').textContent=title;$('adminDescription').textContent=desc;$('pageActions').replaceChildren(...actions);
  $('operationTabs').replaceChildren(...tabs);$('operationTabs').hidden=!tabs.length;
@@ -317,7 +318,7 @@ function render(state){
    },item=>identityLabel(item));}}
   else{const groups=new Map();for(const h of state.hosts){if(filter.value&&(filter.value==='__ungrouped__'?!!h.folder:h.folder!==filter.value))continue;const folder=h.folder||'Ungrouped';if(!groups.has(folder))groups.set(folder,[]);groups.get(folder).push(h);}
    if(!groups.size)root.append(text('p','No hosts. Add a host to get started.'));
-   let n=0;for(const [folder,hosts] of [...groups].sort((a,b)=>a[0].localeCompare(b[0]))){const id='hostGroup'+n++;section(root,folder+' ('+hosts.length+')',id);createTable(id,hosts.map(h=>({...h,account_count:state.identities.filter(i=>i.host_id===h.id).length})),['name','address','port','account_count','enabled'],(h,td)=>td.append(button('Open',()=>navigate('hosts/'+h.id))),null,'name',h=>navigate('hosts/'+h.id));}
+   let n=0;for(const [folder,hosts] of [...groups].sort((a,b)=>a[0].localeCompare(b[0]))){const id='hostGroup'+n++;section(root,folder+' ('+hosts.length+')',id);createTable(id,hosts.map(h=>({...h,account_count:state.identities.filter(i=>i.host_id===h.id).length})),['name','address','port','account_count','enabled'],null,null,'name',h=>navigate('hosts/'+h.id));}
   }
  }else if(['jobs','audit'].includes(adminView)){
   if(adminView==='jobs'){
@@ -434,7 +435,7 @@ function createTable(target,items,columns,actions,actionLabel=null,linkColumn=nu
  for(const item of items){
   const tr=document.createElement('tr');
   for(const col of columns){let v=item[col];if(col==='enabled')v=v?'Enabled':'Disabled';if(col==='kind')v=accountType(v,item.role);if(col==='must_change'||col==='revoked')v=v?'Yes':'No';if(col==='expires'||col==='ts')v=new Date(v).toLocaleString();const cell=text('td',Array.isArray(v)?v.join(', '):v);if(col===linkColumn&&open){const link=button(String(v),()=>open(item));link.className='resource-link';cell.replaceChildren(link);}tr.append(cell);}
-  if(actions){const td=document.createElement('td');actions(item,td);tr.append(td);addActions(td,actionLabel?actionLabel(item):item.username||item.name||item.account||'permission');}indexRow(tr);if(!actions)tr.dataset.search=tr.textContent.toLowerCase();if(open){tr.classList.add('resource-row');tr.addEventListener('click',e=>{if(!e.target.closest('button,select,a,input'))open(item);});}table.append(tr);
+  if(actions){const td=document.createElement('td');actions(item,td);tr.append(td);if(target==='keyPermissions'||target==='activityTable'||target==='accessRequestTable')td.classList.add('inline-row-actions');else addActions(td,actionLabel?actionLabel(item):item.username||item.name||item.account||'permission');}indexRow(tr);if(!actions)tr.dataset.search=tr.textContent.toLowerCase();if(open){tr.classList.add('resource-row');tr.addEventListener('click',e=>{if(!e.target.closest('button,select,a,input'))open(item);});}table.append(tr);
  }
  if(!items.length){const tr=document.createElement('tr'),td=text('td','No entries');td.colSpan=columns.length+(actions?1:0);td.className='empty-row';tr.append(td);table.append(tr);}root.append(table);applyFilter();
 }
@@ -443,7 +444,8 @@ function section(parent,title,id,actions=[]){
 }
 function accountName(id){const i=latestState.identities.find(i=>i.id===id);return i?identityLabel(i):'Unknown account';}
 function renderPermissions(root,type,id){
- section(root,'SSH access','permissionRows');
+ const target=section(root,'SSH access','permissionRows');
+ if(type==='user'&&latestUsers.find(u=>u.id===id)?.role==='admin'){const note=text('p','Administrators have full interactive SSH access. MCP keys still require explicit assignments below.');note.className='description';target.before(note);}
  const items=latestGrants.filter(g=>g.subject_type===type&&g.subject_id===id).map(g=>({...g,account:accountName(g.identity_id),source:'Direct',direct:true}));
  if(type==='user'){const memberships=latestMembers.filter(m=>m.user_id===id);items.push(...latestGrants.filter(g=>g.subject_type==='group'&&memberships.some(m=>m.group_id===g.subject_id)).map(g=>({...g,account:accountName(g.identity_id),source:latestGroups.find(x=>x.id===g.subject_id)?.name||'Group',direct:false})));}
  createTable('permissionRows',items,['account','source'],(g,td)=>{if(g.direct)td.append(button('Revoke',async()=>{if(await UI.confirm('Revoke SSH access?','This removes this direct assignment. Other group or direct assignments may still allow access. Execution state is revoked when effective access is lost.'))await action('/api/users/grant',{identity_id:g.identity_id,subject_type:g.subject_type,subject_id:g.subject_id,enabled:false});}));});
@@ -483,7 +485,7 @@ function renderKeyAccess(root,agent){
    }
   }
  });
- section(root,'Active leases','keyLeases',[leaseButton]);
+ section(root,'Active leases','keyLeases',temporary.length>1?[leaseButton]:[]);
  createTable('keyLeases',latestState.leases.filter(l=>l.agent_id===agent.id).map(l=>({...l,account:accountName(l.identity_id)})),['account','expires'],(l,td)=>td.append(button('Revoke',()=>action('/api/leases/revoke',{id:l.id}))));
 }
 function renderUserMcpAccess(root,user){
@@ -495,15 +497,16 @@ function renderUserMcpAccess(root,user){
  const selector=document.createElement('select');selector.setAttribute('aria-label','MCP API key');
  for(const key of keys)selector.add(new Option(key.key_name+(key.key_expires<=Date.now()?' (Expired)':''),String(key.key_id)));
  selector.value=String(selected.key_id);selector.onchange=()=>userDetail(user.id,'permissions',Number(selector.value));field.append(selector);
- const note=text('p','API keys inherit assigned account and group SSH access. Default execution requires a temporary lease. Key policy may restrict access further or require standing one-shot approval.');note.className='description';holder.append(field,note);root.append(holder);renderKeyAccess(root,selected);
+ const note=text('p','Keys inherit SSH access above. Execution policy can only restrict that access; temporary mode requires a lease.');note.className='description';holder.append(field,note);root.append(holder);renderKeyAccess(root,selected);
 }
 function renderAccess(){
  const root=$('identityTables');root.replaceChildren();if(!['users','groups'].includes(adminView))return;
+ if(!identitiesLoaded){root.append(text('p','Loading accounts and groups…'));return;}
  if(adminView==='users'&&!selectedUserId){section(root,'Users','userList');createTable('userList',latestUsers.map(item=>({...item,groups:latestMembers.filter(m=>m.user_id===item.id).map(m=>latestGroups.find(g=>g.id===m.group_id)?.name||'').filter(Boolean)})),['username','kind','groups','enabled'],null,null,'username',item=>userDetail(item.id));return;}
  if(adminView==='groups'&&!selectedGroupId){section(root,'Groups','groupsList');createTable('groupsList',latestGroups.map(g=>({...g,members:latestMembers.filter(m=>m.group_id===g.id).length})),['name','description','members'],null,null,'name',g=>groupDetail(g.id));return;}
- if(selectedGroupId){const g=latestGroups.find(g=>g.id===selectedGroupId);if(!g)return;if(detailTab==='permissions'){renderPermissions(root,'group',g.id);return;}
-  section(root,'Members','memberRows');createTable('memberRows',latestMembers.filter(m=>m.group_id===g.id).map(m=>({...m,username:latestUsers.find(u=>u.id===m.user_id)?.username||'Unknown user'})),['username'],(m,td)=>td.append(button('Remove',()=>action('/api/groups/member',{user_id:m.user_id,group_id:g.id,enabled:false}))));return;}
- const u=latestUsers.find(u=>u.id===selectedUserId);if(!u)return;
+ if(selectedGroupId){const g=latestGroups.find(g=>g.id===selectedGroupId);if(!g){root.append(text('p',identitiesLoaded?'Group not found. Return to All groups.':'Loading group…'));return;}if(detailTab==='permissions'){renderPermissions(root,'group',g.id);return;}
+  section(root,'Members','memberRows');createTable('memberRows',latestMembers.filter(m=>m.group_id===g.id).map(m=>({...m,username:latestUsers.find(u=>u.id===m.user_id)?.username||'Unknown user'})),['username'],(m,td)=>td.append(button('Remove',async()=>{if(await UI.confirm('Remove member?','Inherited SSH access and dependent execution may be revoked.'))await action('/api/groups/member',{user_id:m.user_id,group_id:g.id,enabled:false});})),null,'username',m=>userDetail(m.user_id));return;}
+ const u=latestUsers.find(u=>u.id===selectedUserId);if(!u){root.append(text('p',identitiesLoaded?'User not found. Return to All users.':'Loading user…'));return;}
  if(detailTab==='permissions'){renderPermissions(root,'user',u.id);renderUserMcpAccess(root,u);return;}
  if(detailTab==='keys'){
   section(root,'API keys','keysList');
@@ -524,18 +527,18 @@ function renderAccess(){
  }
  const change=button(u.role==='admin'?'Remove administrator':u.role==='viewer'?'Enable assigned access':'Make administrator',async()=>{const role=u.role==='admin'||u.role==='viewer'?'operator':'admin';if(await UI.confirm('Change privileges?',role==='admin'?'Grant administrator privileges and revoke existing keys and sessions.':'Change privileges and revoke existing keys and sessions. Review SSH grants before proceeding.'))await action('/api/users/update',{id:u.id,role});});change.disabled=u.id===currentAdminUserId;
  if(u.kind==='human'||u.role==='viewer')property('Privileges',u.role==='viewer'?'Restricted':u.role==='admin'?'Full administration':'Assigned permissions',change);
- section(root,'Groups','userMemberships');createTable('userMemberships',latestMembers.filter(m=>m.user_id===u.id).map(m=>({...m,name:latestGroups.find(g=>g.id===m.group_id)?.name||'Unknown group'})),['name'],(m,td)=>td.append(button('Remove',()=>action('/api/groups/member',{user_id:u.id,group_id:m.group_id,enabled:false}))));
+ section(root,'Groups','userMemberships');createTable('userMemberships',latestMembers.filter(m=>m.user_id===u.id).map(m=>({...m,name:latestGroups.find(g=>g.id===m.group_id)?.name||'Unknown group'})),['name'],(m,td)=>td.append(button('Remove',async()=>{if(await UI.confirm('Leave group?','Inherited SSH access and dependent execution may be revoked.'))await action('/api/groups/member',{user_id:u.id,group_id:m.group_id,enabled:false});})),null,'name',m=>groupDetail(m.group_id));
 }
 async function refreshIdentities(){
  try{
   const [users,groups,members,grants]=await Promise.all([api('/api/users'),api('/api/groups'),api('/api/groups/members'),api('/api/users/grants')]);
-  latestUsers=users;latestGroups=groups;latestMembers=members;latestGrants=grants;refreshChoices();updatePage();renderAccess();
+  latestUsers=users;latestGroups=groups;latestMembers=members;latestGrants=grants;identitiesLoaded=true;refreshChoices();updatePage();renderAccess();
   if(selectedUserId&&detailTab==='keys')await refreshKeys(selectedUserId);
  }catch(e){notify('User management: '+e.message,true);}
 }
 async function refreshKeys(userId){
  selectedKeyOwner=userId;
- try{const keys=await api('/api/keys?user_id='+encodeURIComponent(userId));if(selectedKeyOwner!==userId||selectedUserId!==userId)return;keysLoadedFor=userId;userKeys=keys;renderAccess();}catch(e){notify(e.message,true);}
+ try{const keys=await api('/api/keys?user_id='+encodeURIComponent(userId));if(selectedKeyOwner!==userId||selectedUserId!==userId)return;keysLoadedFor=userId;userKeys=keys;renderAccess();}catch(e){if(selectedUserId===userId&&detailTab==='keys'){keysLoadedFor=null;const target=$('keysList');if(target)target.replaceChildren(text('p','Unable to load API keys. Use Refresh to retry.'));notify(e.message,true);}}
 }
 $('userForm').elements.namedItem('account_type').addEventListener('change',e=>{$('accountTypeHint').textContent=({user:'Signs in to the workspace and uses assigned SSH permissions.',service:'Uses scoped API keys; cannot sign in to the WebUI.',admin:'Full administration and SSH access.'})[e.target.value];});
 for(const [id,route,numbers] of [

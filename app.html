@@ -28,7 +28,7 @@
 <script>
 'use strict';
 const $=id=>document.getElementById(id);
-const state={hosts:[],identities:[],selected:null,tabs:new Map(),current:null,view:'terminal',role:null,collapsed:new Set(),collapsedAll:false,browseSequence:0,fileSelection:null,filesOpen:false,fileSession:null};
+const state={hosts:[],identities:[],selected:null,tabs:new Map(),current:null,view:'terminal',role:null,collapsed:new Set(),collapsedHosts:new Set(),collapsedAll:false,browseSequence:0,fileSelection:null,filesOpen:false,fileSession:null};
 function showView(view){
  state.view=view==='account'?'account':'terminal';
  document.querySelector('.app').classList.toggle('account-view',state.view==='account');
@@ -138,7 +138,15 @@ function renderHosts(){
   details.addEventListener('toggle',()=>{if(query||!details.isConnected)return;if(details.open)state.collapsed.delete(folder);else state.collapsed.add(folder);updateFolderButton();});
   let lastHost=null,hostGroup=null;
   for(const {h,i} of items){
-   if(lastHost!==h.id){lastHost=h.id;hostGroup=node('div');hostGroup.className='host-group';const header=node('div');header.className='host-group-heading';const title=node('strong',h.name),address=node('span',h.address+':'+h.port);address.className='muted';header.append(title,address);hostGroup.append(header);details.append(hostGroup);}
+   if(lastHost!==h.id){
+    lastHost=h.id;const multi=items.filter(entry=>entry.h.id===h.id).length>1;
+    hostGroup=node(multi?'details':'div');hostGroup.className='host-group';
+    if(multi){hostGroup.open=!!query||!state.collapsedHosts.has(h.id);const groupNode=hostGroup;groupNode.addEventListener('toggle',()=>{if(query||!groupNode.isConnected)return;if(groupNode.open)state.collapsedHosts.delete(h.id);else state.collapsedHosts.add(h.id);});}
+    const header=node(multi?'summary':'div');header.className='host-group-heading';
+    const title=node('strong',h.name),address=node('span',h.address+':'+h.port);address.className='muted';header.append(title,address);
+    if(multi)header.setAttribute('aria-label',h.name+' SSH accounts');
+    hostGroup.append(header);details.append(hostGroup);
+   }
    const row=node('div');row.className='host-row'+(state.selected===i.id?' selected':'');row.dataset.identity=String(i.id);
    const select=node('button');select.className='identity';select.type='button';select.setAttribute('aria-pressed',String(state.selected===i.id));select.disabled=!h.enabled||!i.enabled||state.role==='viewer';
    const dot=node('span');dot.className='identity-dot'+([...state.tabs.values()].some(t=>t.identity===i.id&&t.status==='Connected')?' enabled':'');dot.setAttribute('aria-hidden','true');
@@ -163,7 +171,7 @@ $('reload').addEventListener('click',()=>void load().catch(e=>notice(e.message))
 $('logout').addEventListener('click',()=>void GatewayAuth.logout());
 GatewayAuth.ready.then(u=>{
  state.role=u.role;$('signedIn').textContent=u.username;
- $('accountIdentity').textContent=u.username+' · '+u.role;
+ $('accountIdentity').textContent=u.username+' · '+(u.role==='admin'?'Administrator':u.role==='viewer'?'Restricted':'User');
  for(const id of ['adminLink','addHost','emptyAddHost'])$(id).hidden=u.role!=='admin';UI.scopes($('selfKeyForm'),UI.scopeList(u.role));updateSelection();
  if(location.hash==='#account')showView('account');return load();
 }).catch(e=>notice(e.message));
