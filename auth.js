@@ -166,6 +166,7 @@ function install(db,log=console.log){
    return {ok:true};
   }
   if(route==='/api/keys/create'){
+   if(a.source==='key'&&!scope(a,'users:manage'))fail('User session or explicit management key required',403);
    if(a.must_change)fail('Change bootstrap password first',403);
    const uid=b.user_id===undefined?a.id:requireId(b.user_id);
    if(uid!==a.id)mustAdmin(a);
@@ -187,6 +188,7 @@ function install(db,log=console.log){
    return {id:keyId,token,expires,agent_id:agentId};
   }
   if(route==='/api/keys/revoke'){
+   if(a.source==='key'&&!scope(a,'users:manage'))fail('User session or explicit management key required',403);
    const id=requireId(b.id),k=get('SELECT user_id FROM web_keys WHERE id=?',id);if(!k)fail('Not found',404);
    if(k.user_id!==a.id)mustAdmin(a);
    run('UPDATE web_keys SET revoked=1 WHERE id=?',id);
