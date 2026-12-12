@@ -4,7 +4,7 @@ const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'sgm-test-'));
 process.env.DATA_DIR=dir;
 process.env.ADMIN_TOKEN='example-only-admin-token-with-32-characters';
-const {server,db,classify,adminAPI,tool,request,allowed,leased}=require('../server');
+const {server,db,classify,aiCandidate,adminAPI,tool,request,allowed,leased}=require('../server');
 test.after(()=>{db.close();fs.rmSync(dir,{recursive:true,force:true});});
 test('safe commands require deterministic exact match',()=>{
  assert.equal(classify('uptime','operator'),'allow');
@@ -12,6 +12,13 @@ test('safe commands require deterministic exact match',()=>{
  assert.equal(classify('systemctl is-active sshd.service','operator'),'allow');
  assert.equal(classify('systemctl is-active sshd;reboot','operator'),'review');
  assert.equal(classify('uptime','root'),'review');
+});
+test('AI review candidates are strictly bounded and exclude root',()=>{
+ assert.equal(aiCandidate('systemctl status sshd.service --no-pager','operator'),true);
+ assert.equal(aiCandidate('journalctl -u sshd.service -n 50 --no-pager','operator'),true);
+ assert.equal(aiCandidate('journalctl -u sshd.service -n 101 --no-pager','operator'),false);
+ assert.equal(aiCandidate('systemctl status sshd.service --no-pager; reboot','operator'),false);
+ assert.equal(aiCandidate('systemctl status sshd.service --no-pager','root'),false);
 });
 test('default deny, per-agent grants, expiring leases, approvals and revocation',()=>{
  const host=adminAPI('POST','/api/hosts',{name:'example-host',address:'192.0.2.10',port:22}).id;
