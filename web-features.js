@@ -178,16 +178,17 @@ function installWebFeatures(server, deps) {
           };
           conn.shell(shellOptions, (error, stream) => {
             if (error) { emit({ type: 'error', message: error.message }); return ws.close(1011); }
+            if(sessions.get(sessionId)!==session||!authorized(session)){stream.close();conn.end();return;}
             session.channel = stream;
             exec('UPDATE hosts SET last_connected=? WHERE id=?', Date.now(), t.host_id);
             safeAudit('admin', 'terminal.open', sessionId);
-            emit({ type: 'ready' });
+            emit({ type: 'ready', session_id: sessionId });
             stream.on('data', data => emit({ type: 'data', data: data.toString('utf8') }));
             stream.stderr.on('data', data => emit({ type: 'data', data: data.toString('utf8') }));
-            stream.on('close', () => ws.close(1000, 'SSH shell closed'));
+            stream.on('close', () => {session.channel=null;sessions.delete(sessionId);conn.end();ws.close(1000, 'SSH shell closed');});
             stream.on('error', e => emit({ type: 'error', message: e.message }));
           });
-          conn.on('close', () => ws.close(1000, 'SSH disconnected'));
+          conn.on('close', () => {session.channel=null;sessions.delete(sessionId);ws.close(1000, 'SSH disconnected');});
         }).catch(error => {
           emit({ type: 'error', message: error.message });
           ws.close(1011, 'SSH connection failed');
@@ -224,7 +225,7 @@ function installWebFeatures(server, deps) {
   };
   const required = (id,actor) => {
     const identity = validateIdentity(id);
-    if (!getTarget(identity) || !webAuth.canIdentity(actor,identity))
+    if (!webAuth.stillActive(actor) || !getTarget(identity) || !webAuth.canIdentity(actor,identity))
       throw Object.assign(new Error('SSH identity not granted'), { status: 403 });
     return identity;
   };
@@ -276,6 +277,35 @@ function installWebFeatures(server, deps) {
     }
     if (!pathname.startsWith('/api/sftp/')) return false;
     const identity = required(body.identity_id,actor), remotePath = validateRemotePath(body.path);
+    // Browser file operations use a channel on the exact live terminal transport.
+    // Explicitly scoped API-key clients retain their independent SFTP contract.
+    let session=null;
+    if(actor.source==='session'){
+      session=sessions.get(body.session_id);
+      const live=()=>session&&sessions.get(body.session_id)===session&&session.actor.source==='session'&&
+        session.actor.sessionHash===actor.sessionHash&&session.identity===identity&&session.channel&&
+        session.ws.readyState===WebSocket.OPEN&&authorized(session)&&webAuth.stillActive(actor)&&getTarget(identity);
+      if(!live())throw Object.assign(new Error('Connected terminal session required'),{status:403});
+      session.checkFileAccess=live;
+    }
+    const runSftp=async fn=>{
+      if(!session)return sftpCall(identity,fn);
+      const live=session.checkFileAccess;
+      if(!live())throw Object.assign(new Error('Terminal session disconnected'),{status:403});
+      if(session.fileBusy)throw Object.assign(new Error('File operation already running'),{status:429});
+      session.fileBusy=true;
+      let channel,timer;
+      try{
+        return await Promise.race([
+          (async()=>{channel=await new Promise((resolve,reject)=>session.conn.sftp((e,s)=>e?reject(e):resolve(s)));
+            if(!live()){channel.end();throw Object.assign(new Error('Terminal session disconnected'),{status:403});}
+            const result=await fn(channel);
+            if(!live())throw Object.assign(new Error('Terminal session disconnected'),{status:403});
+            return result;})(),
+          new Promise((_,reject)=>{timer=setTimeout(()=>{try{session.conn.end();}catch{}reject(Object.assign(new Error('File operation timed out'),{status:504}));},30000);})
+        ]);
+      }finally{clearTimeout(timer);try{channel?.end();}catch{}session.fileBusy=false;}
+    };
     const action = pathname.slice('/api/sftp/'.length);
     if (!['list','stat','download','upload','mkdir','rename','remove'].includes(action))
       throw Object.assign(new Error('Unknown SFTP operation'), { status: 404 });
@@ -285,12 +315,12 @@ function installWebFeatures(server, deps) {
         throw Object.assign(new Error('Invalid upload data'), { status: 400 });
       const bytes = Buffer.from(body.data, 'base64');
       if (bytes.length > MAX_FILE) throw Object.assign(new Error('File size limit exceeded'), { status: 413 });
-      await sftpCall(identity, sftp => call(sftp, 'writeFile', remotePath, bytes));
+      await runSftp(sftp => call(sftp, 'writeFile', remotePath, bytes));
       safeAudit('admin', 'sftp.upload', identity);
       return { ok: true, bytes: bytes.length };
     }
     if (action === 'download') {
-      const result = await sftpCall(identity, async sftp => {
+      const result = await runSftp(async sftp => {
         const attrs = await call(sftp, 'stat', remotePath);
         if (attrs.size > MAX_FILE) throw Object.assign(new Error('File too large for browser transfer'), { status: 413 });
         const data = await call(sftp, 'readFile', remotePath);
@@ -299,7 +329,7 @@ function installWebFeatures(server, deps) {
       safeAudit('admin', 'sftp.download', identity);
       return result;
     }
-    if (action === 'list') return sftpCall(identity, async sftp => {
+    if (action === 'list') return runSftp(async sftp => {
       const values = await call(sftp, 'readdir', remotePath);
       return { path: remotePath, entries: values.map(entry => ({
         name: entry.filename,
@@ -309,19 +339,19 @@ function installWebFeatures(server, deps) {
         is_dir: !!entry.attrs?.isDirectory?.()
       })).filter(e => e.name !== '.' && e.name !== '..') };
     });
-    if (action === 'stat') return sftpCall(identity, async sftp => {
+    if (action === 'stat') return runSftp(async sftp => {
       const result = await call(sftp, 'stat', remotePath);
       return { path: remotePath, size: result.size, mode: result.mode,
         is_dir: !!result.isDirectory?.(), mtime: result.mtime };
     });
     if (action === 'rename') {
       const to = validateRemotePath(body.to);
-      await sftpCall(identity, sftp => call(sftp, 'rename', remotePath, to));
+      await runSftp(sftp => call(sftp, 'rename', remotePath, to));
     } else if (action === 'mkdir') {
-      await sftpCall(identity, sftp => call(sftp, 'mkdir', remotePath));
+      await runSftp(sftp => call(sftp, 'mkdir', remotePath));
     } else if (action === 'remove') {
       const isDir = body.is_dir === true;
-      await sftpCall(identity, sftp => call(sftp, isDir ? 'rmdir' : 'unlink', remotePath));
+      await runSftp(sftp => call(sftp, isDir ? 'rmdir' : 'unlink', remotePath));
     }
     safeAudit('admin', 'sftp.' + action, identity);
     return { ok: true };

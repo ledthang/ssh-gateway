@@ -6,7 +6,7 @@
  <a class="workspace-link" href="/">Open workspace <span aria-hidden="true">↗</span></a>
  <label class="mobile-nav">Administration<select id="mobileNav" aria-label="Administration section"></select></label>
  <div class="nav-group"><h3 class="nav-label">Manage</h3><button data-admin-view="hosts">Hosts</button><button data-admin-view="users">Users</button></div>
- <div class="nav-group"><h3 class="nav-label">Operations</h3><button data-admin-view="jobs">Jobs & approvals <span id="pendingCount" hidden></span></button><button data-admin-view="audit">Audit log</button><button data-admin-view="console">Command console</button><button data-admin-view="reviewer">AI reviewer</button></div>
+ <div class="nav-group"><h3 class="nav-label">Operations</h3><button data-admin-view="jobs">Jobs & approvals <span id="pendingCount" hidden></span></button><button data-admin-view="audit">Audit log</button><button data-admin-view="console">Command console</button><button data-admin-view="reviewer">Command approval</button></div>
  </nav><main class="admin-content">
  <div class="page-heading"><div><h2 id="adminTitle" tabindex="-1">Hosts</h2><p id="adminDescription" class="description"></p></div><div class="line"><button id="refresh" type="button" class="quiet">Refresh</button><div id="pageActions" class="line"></div></div></div>
  <div id="operationTabs" class="operation-tabs" hidden></div><div id="notice" class="notice" role="status" aria-live="polite"></div>
@@ -114,7 +114,7 @@ const views={
  leases:{title:'Access leases',description:'Temporary access for agents.',actions:[['leaseForm','Create lease']]},
  jobs:{title:'Jobs & approvals',description:'Review requested commands, execution status and pending approvals.',actions:[]},
  audit:{title:'Audit log',description:'Recent recorded gateway actions.',actions:[]},
- reviewer:{title:'AI reviewer',description:'Configure the optional reviewer. Existing approval and SSH access rules still apply.',actions:[]},
+ reviewer:{title:'Command approval',description:'Configure the optional reviewer. Existing approval and SSH access rules still apply.',actions:[]},
  console:{title:'Command console',description:'Run non-interactive SSH commands. For an interactive shell, open Workspace.',actions:[]}
 };
 const forms={
