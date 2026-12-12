@@ -166,12 +166,12 @@ async function execute(id){
  const reason=running.get(id)?.reason;
  running.delete(id);
  const current=one('SELECT status FROM jobs WHERE id=?',id)?.status;
- const status=current==='cancelled'?'cancelled':reason==='timed_out'?'timed_out':
+ const status=current==='cancelling'||current==='cancelled'?'cancelled':reason==='timed_out'?'timed_out':
    (reason==='revoked'||!allowed(j.agent_id,j.identity_id)||!leaseValid(j.lease_id,j.agent_id,j.identity_id))?'revoked':
    result.code===0?'completed':'failed';
  // Publish terminal status only after audit is persisted.
  audit('system','command.finish',id);
- exec("UPDATE jobs SET status=?,stdout=?,stderr=?,exit_code=? WHERE id=? AND status='running'",status,out,(errors+(result.error||'')).slice(0,65536),result.code,id);
+ exec("UPDATE jobs SET status=?,stdout=?,stderr=?,exit_code=? WHERE id=? AND status IN ('running','cancelling')",status,out,(errors+(result.error||'')).slice(0,65536),result.code,id);
 }
 function adminAPI(method,route,d){
  if(method==='GET'&&route==='/api/state')return {
@@ -257,10 +257,11 @@ function tool(a,name,args){
   const id=str(args.job_id,80);
   const j=one('SELECT id,status FROM jobs WHERE id=? AND agent_id=?',id,a.id);
   if(!j)err('Job not found',404);
-  if(!['queued','pending','running'].includes(j.status))return {job_id:id,status:j.status};
-  const changed=exec("UPDATE jobs SET status='cancelled' WHERE id=? AND agent_id=? AND status IN ('queued','pending','running')",id,a.id);
-  if(changed.changes){audit('agent:'+a.id,'command.cancel',id);terminate(id,'cancelled');}
-  return {job_id:id,status:changed.changes?'cancelled':one('SELECT status FROM jobs WHERE id=?',id).status};
+  if(!['queued','pending','running','cancelling'].includes(j.status))return {job_id:id,status:j.status};
+  const next=j.status==='running'?'cancelling':j.status==='cancelling'?'cancelling':'cancelled';
+  const changed=exec("UPDATE jobs SET status=? WHERE id=? AND agent_id=? AND status=?",next,id,a.id,j.status);
+  if(changed.changes){audit('agent:'+a.id,'command.cancel',id);if(next==='cancelling')terminate(id,'cancelled');}
+  return {job_id:id,status:changed.changes?next:one('SELECT status FROM jobs WHERE id=?',id).status};
  }
  if(name==='get_job'||name==='get_approval_status'){
   const j=one('SELECT id,status,stdout,stderr,exit_code FROM jobs WHERE id=? AND agent_id=?',str(args.job_id,80),a.id);
