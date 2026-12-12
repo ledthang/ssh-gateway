@@ -99,7 +99,8 @@ jobs:
           exit 1
 
   browser:
-    runs-on: ubuntu-latest
+    # Playwright 1.56.1 supports 24.04; latest runner is 26.04.
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4

@@ -40,7 +40,7 @@ const {chromium}=require('playwright');
   await page.locator('#userForm').waitFor({state:'visible'});
   assert.equal(await page.locator('#hostForm').isVisible(),false);
   await page.locator('#membershipForm select[name=user_id]').waitFor({state:'visible'});
-  assert.equal(await page.locator('#membershipForm select[name=user_id] option').count()>=2,true);
+  await page.waitForFunction(()=>document.querySelectorAll('#membershipForm select[name=user_id] option').length>=2);
   assert.deepEqual(errors,[]);
   await page.locator('#signout').click();await page.waitForURL('**/login?next=%2Fadmin');await page.locator('#loginForm').waitFor({state:'visible'});
   assert.equal(await page.locator('#userForm').count(),0);
