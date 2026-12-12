@@ -5,6 +5,10 @@ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'sgm-test-'));
 process.env.DATA_DIR=dir;
 process.env.ADMIN_TOKEN='example-only-admin-token-with-32-characters';
 const {server,db,classify,aiCandidate,adminAPI,tool,request,allowed,leased}=require('../server');
+db.prepare('UPDATE web_users SET must_change=0 WHERE username=?').run('admin');
+const adminAccount={id:1,role:'admin',kind:'human',enabled:1,must_change:0,source:'session'};
+process.env.ADMIN_TOKEN=server.auth.api(adminAccount,'/api/keys/create',{name:'synthetic-ci-admin',scopes:['web:read','ssh:connect','sftp:read','sftp:write','hosts:manage','users:manage','agents:manage'],expires_days:1}).token;
+
 test.after(async()=>{await server.shutdown();db.close();fs.rmSync(dir,{recursive:true,force:true});});
 test('safe commands require deterministic exact match',()=>{
  assert.equal(classify('uptime','operator'),'allow');
