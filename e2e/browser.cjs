@@ -149,6 +149,28 @@ const {chromium}=require('playwright');
   await row.getByRole('button',{name:'browser-fixture-dir',exact:true}).click();await page.locator('#fileDelete').click();await page.getByRole('button',{name:'Confirm',exact:true}).click();
   await page.locator('#files table').waitFor();await page.locator('#files').getByRole('button',{name:/browser-fixture-dir/}).waitFor({state:'detached'});
   await page.locator('#tabs .close-tab').click();await page.locator('#emptyTerminal').waitFor();assert.equal(await page.locator('#toggleFiles').isDisabled(),true);assert.equal(await page.locator('#hostMetrics').isVisible(),false);assert.equal(await page.locator('[data-pane=files]').isVisible(),false);await page.waitForFunction(async ({id,session})=>{try{await GatewayAuth.request('/api/sftp/list',{identity_id:id,session_id:session,path:'.'});return false;}catch(e){return /Connected terminal session required/.test(e.message);}},{id:draft.id,session:terminalSession});
+  // A multi-account host expands without connecting, including disabled accounts.
+  const fixtureHost=db.prepare('SELECT host_id FROM identities WHERE id=?').get(draft.id).host_id;
+  const secondAccount=db.prepare('INSERT INTO identities(host_id,username,key_path) VALUES(?,?,?)').run(fixtureHost,'fixture-disabled','/nonexistent/fixture-key').lastInsertRowid;
+  try{
+   await page.locator('#reload').click();
+   const hostGroup=page.locator('#hostList details.host-group');
+   const disclosure=hostGroup.locator('summary');
+   await disclosure.waitFor();
+   assert.equal(await hostGroup.locator('.identity').count(),2);
+   assert.equal(await hostGroup.getByRole('button',{name:'fixture-disabled',exact:true}).isDisabled(),true);
+   await disclosure.focus();await page.keyboard.press('Enter');
+   assert.equal(await hostGroup.locator('.identity:visible').count(),0);
+   assert.equal(await page.locator('#tabs .tab').count(),0);
+   await disclosure.focus();await page.keyboard.press('Enter');
+   assert.equal(await hostGroup.locator('.identity:visible').count(),2);
+   assert.equal(await page.locator('#tabs .tab').count(),0);
+   await page.screenshot({path:'browser-screenshots/workspace-multi-account.png'});
+   await page.locator('#filter').fill('fixture-disabled');
+   assert.equal(await page.locator('#hostList .identity:visible').count(),1);
+   assert.equal(await page.locator('#hostList .identity:visible').isDisabled(),true);
+   await page.locator('#filter').clear();
+  }finally{db.prepare('DELETE FROM identities WHERE id=?').run(secondAccount);}
   assert.deepEqual(errors,[]);
   await page.goto(base+'/admin#hosts/'+db.prepare('SELECT host_id FROM identities WHERE id=?').get(draft.id).host_id);await page.getByRole('button',{name:'Manage example-host / testoperator',exact:true}).click();await page.getByRole('button',{name:'Revoke key',exact:true}).click();await page.getByRole('button',{name:'Confirm',exact:true}).click();await page.getByRole('textbox',{name:'SSH public key',exact:true}).waitFor();
   assert.match(await page.getByRole('textbox',{name:'SSH public key',exact:true}).inputValue(),/^ssh-ed25519 /);
