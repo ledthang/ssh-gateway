@@ -12,7 +12,7 @@ A self-hosted SSH access gateway with **multi-host**, **multiple SSH identities 
 - A built-in Web UI to enable/disable hosts, users and agents, manage leases and review commands; approve one command or the same exact command for a short TTL.
 - Deterministic allow-list for a few strictly bounded read-only commands. All root commands, mutations and unrecognized commands require human approval.
 - SSH via system OpenSSH client with host key verification and independently configured key file per identity.
-- Limited concurrency via OS processes (not a production scheduler), output truncation, command timeout, SQLite audit trail.
+- Bounded prototype execution queue (4 concurrent SSH processes, up to 50 outstanding requests per agent), output truncation, 30-second command timeout, expiration of pending approvals and SQLite audit trail.
 - Unit tests, security guardrail checks, and a GitHub Actions OpenSSH integration test using an ephemeral test account.
 
 ## Quick start (development only)
@@ -73,7 +73,7 @@ Set `AI_REVIEW_URL` to an OpenAI-compatible chat completions URL, `AI_REVIEW_MOD
 - Active SSH process cancellation is best effort; descendants already detached on the remote host may survive. Closing local SSH does not guarantee remote process termination.
 - Single administrator bearer token has no separate admin accounts, CSRF-aware cookie login, recovery workflow, or built-in MFA.
 - Current audit trail records events but does not provide tamper evidence, retention policies or centralized export.
-- No production-grade job scheduler, concurrency limits, command policy versioning, rate limiting, key rotation UI or encrypted secret store.
+- No production-grade distributed job scheduler, persistent per-agent rate limiting, command policy versioning, key rotation UI or encrypted secret store. Current concurrency and queue-size limits are fixed and process-local.
 - `execute_batch` issues independent command requests, **not an atomic transaction**.
 - Container image has no installed credentials; mount the SSH private key and known_hosts from outside this public repository.
 - Authorization and approval code needs independent security review before being given privileged accounts.
