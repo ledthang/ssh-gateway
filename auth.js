@@ -144,7 +144,15 @@ function install(db,log=console.log){
    mustAdmin(a);const id=requireId(b.id),u=user(id);if(!u||u.kind!=='human')fail('Human user not found',404);
    const password=random().slice(0,32);
    run('UPDATE web_users SET password=?,must_change=1 WHERE id=?',hashPassword(password),id);
-   run('DELETE FROM web_sessions WHERE user_id=?',id);return {username:u.username,password};
+   run('DELETE FROM web_sessions WHERE user_id=?',id);
+   run('UPDATE web_keys SET revoked=1 WHERE user_id=?',id);
+   for(const entry of all('SELECT agent_id FROM web_keys WHERE user_id=? AND agent_id IS NOT NULL',id)){
+    run('UPDATE agents SET enabled=0 WHERE id=?',entry.agent_id);
+    run('UPDATE leases SET revoked=1 WHERE agent_id=?',entry.agent_id);
+    run('DELETE FROM command_grants WHERE agent_id=?',entry.agent_id);
+    run("UPDATE jobs SET status='denied' WHERE agent_id=? AND status IN ('pending','queued')",entry.agent_id);
+   }
+   return {username:u.username,password};
   }
   if(route==='/api/groups'){
    mustAdmin(a);const name=str(b.name,'group name'),r=run('INSERT INTO web_groups(name,description) VALUES(?,?)',name,String(b.description||'').slice(0,256));
