@@ -34,3 +34,27 @@ Before publishing a PR, updating public issues, tagging a release, or publishing
 - [ ] If any check fails or exposure is unclear, stop publication until reviewed. If a real credential leaked, revoke or rotate it before investigating history and artifacts; use a private channel.
 
 A passing CI run and a clean manual review do not certify production security.
+
+## MCP command policy
+
+A valid agent credential, enabled identity grant and live lease are prerequisites;
+none are created by command approval. A hard denial takes precedence over the
+built-in exact read-only rules, the optional reviewer and human approvals.
+Commands containing ASCII control characters are rejected. Complex commands never
+qualify for automatic approval by the built-in classifier or reviewer; they need
+explicit human approval. A human may opt to reuse approval for the exact command
+on that lease, up to its expiry.
+
+A human administrator with a browser session and CSRF token can set or remove an
+exact deny with `POST /api/command-policy/deny` and the JSON fields `agent_id`,
+`identity_id`, `command` and boolean `enabled`. Tokens cannot change this policy.
+The scope is one agent and one SSH identity. Matching is byte-for-byte: use the
+same full command, including spaces. Rules store command hashes; the audit event
+records the administrator and scope, not the command. Adding a deny invalidates
+matching pending jobs, queued jobs and remembered approvals, and terminates any
+matching local SSH process. Removing it does not revive previous approvals.
+
+This is not a shell parser or a portable blocklist for equivalent commands. It
+applies only to MCP execution; constrain SSH identities on the remote host for
+enforcement across command spellings and interactive sessions. Killing a local
+SSH connection cannot guarantee that a detached remote process stopped.

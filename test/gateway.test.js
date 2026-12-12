@@ -16,6 +16,9 @@ test('safe commands require deterministic exact match',()=>{
  assert.equal(classify('systemctl is-active sshd.service','operator'),'allow');
  assert.equal(classify('systemctl is-active sshd;reboot','operator'),'review');
  assert.equal(classify('uptime','root'),'review');
+ assert.equal(classify('uptime\n','operator'),'deny');
+ assert.equal(classify(' uptime','operator'),'review');
+ assert.equal(classify('systemctl is-active --help','operator'),'review');
 });
 test('AI review candidates are strictly bounded and exclude root',()=>{
  assert.equal(aiCandidate('systemctl status sshd.service --no-pager','operator'),true);
@@ -23,6 +26,7 @@ test('AI review candidates are strictly bounded and exclude root',()=>{
  assert.equal(aiCandidate('journalctl -u sshd.service -n 101 --no-pager','operator'),false);
  assert.equal(aiCandidate('systemctl status sshd.service --no-pager; reboot','operator'),false);
  assert.equal(aiCandidate('systemctl status sshd.service --no-pager','root'),false);
+ assert.equal(aiCandidate('systemctl status --help --no-pager','operator'),false);
 });
 test('default deny, per-agent grants, expiring leases, approvals and revocation',()=>{
  const host=adminAPI('POST','/api/hosts',{name:'example-host',address:'192.0.2.10',port:22}).id;
@@ -277,14 +281,96 @@ test('command decisions require a current human session and identify the approve
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  try{
   const url='http://127.0.0.1:'+server.address().port+'/api/approvals';
+  const policy=(headers,body)=>fetch(url.replace('/api/approvals','/api/command-policy/deny'),{method:'POST',headers:{'content-type':'application/json',...headers},body:JSON.stringify(body)});
   const post=headers=>fetch(url,{method:'POST',headers:{'content-type':'application/json',...headers},body:JSON.stringify({job_id:j,approve:false})});
   const rejected=await post({Authorization:'Bearer '+process.env.TEST_ADMIN_API_KEY});
   assert.equal(rejected.status,403);
   assert.equal(db.prepare('SELECT status FROM jobs WHERE id=?').get(j).status,'pending');
   assert.equal((await post({Cookie:'sg_session='+cookie})).status,403);
+  assert.equal((await policy({Authorization:'Bearer '+process.env.TEST_ADMIN_API_KEY},{})).status,403);
+  assert.equal((await policy({Cookie:'sg_session='+cookie},{})).status,403);
+  assert.equal((await policy({Cookie:'sg_session='+cookie,'X-Csrf-Token':csrf},{})).status,400);
   const accepted=await post({Cookie:'sg_session='+cookie,'X-Csrf-Token':csrf});
   assert.equal(accepted.status,200);
   assert.equal((await accepted.json()).status,'denied');
   assert.equal(db.prepare("SELECT actor FROM audit WHERE action='approval.denied' AND target=?").get(j).actor,'user:'+adminAccount.id);
  }finally{await new Promise(resolve=>server.close(resolve));}
+});
+
+
+test('an exact hard deny supersedes built-in allow and removes only its cached approval',()=>{
+ const host=adminAPI('POST','/api/hosts',{name:'policy-example',address:'192.0.2.80'}).id;
+ const identity=adminAPI('POST','/api/identities',{host_id:host,username:'operator',key_path:'/nonexistent/key'}).id;
+ adminAPI('POST','/api/toggle',{type:'host',id:host,enabled:true});
+ adminAPI('POST','/api/toggle',{type:'identity',id:identity,enabled:true});
+ const a=adminAPI('POST','/api/agents',{name:'policy-example-agent'}).id;
+ const b=adminAPI('POST','/api/agents',{name:'policy-unaffected-agent'}).id;
+ for(const agent of [a,b]){
+  adminAPI('POST','/api/grants',{agent_id:agent,identity_id:identity,enabled:true});
+  adminAPI('POST','/api/leases',{agent_id:agent,identity_id:identity,minutes:5});
+ }
+ const change=(command,enabled)=>adminAPI('POST','/api/command-policy/deny',{agent_id:a,identity_id:identity,command,enabled},'user:'+adminAccount.id);
+ const command='printf example';
+ const original=request(a,identity,command);
+ db.exec("CREATE TEMP TRIGGER reject_test_audit BEFORE INSERT ON audit WHEN NEW.action='approval.queued' BEGIN SELECT RAISE(ABORT,'synthetic audit unavailable'); END");
+ try{
+  assert.throws(()=>adminAPI('POST','/api/approvals',{job_id:original.job_id,approve:true,minutes:3}),/synthetic audit unavailable/);
+  assert.equal(tool({id:a},'get_job',{job_id:original.job_id}).status,'pending');
+  assert.equal(db.prepare('SELECT 1 FROM command_grants WHERE agent_id=? AND identity_id=?').get(a,identity),undefined);
+ }finally{db.exec('DROP TRIGGER reject_test_audit');}
+ adminAPI('POST','/api/approvals',{job_id:original.job_id,approve:true,minutes:3});
+ assert.equal(request(a,identity,command).status,'queued');
+ const pending=request(a,identity,'printf pending');
+ change('printf pending',true);
+ assert.equal(tool({id:a},'get_job',{job_id:pending.job_id}).status,'denied');
+ assert.throws(()=>adminAPI('POST','/api/approvals',{job_id:pending.job_id,approve:true}),/Pending/);
+ change(command,true);
+ assert.throws(()=>request(a,identity,command),/denied by policy/);
+ assert.equal(request(b,identity,command).status,'pending_approval');
+ assert.equal(request(a,identity,'printf  example').status,'pending_approval');
+ change('uptime',true);
+ assert.throws(()=>request(a,identity,'uptime'),/denied by policy/);
+ assert.equal(request(b,identity,'uptime').status,'queued');
+ assert.throws(()=>request(b,identity,'uptime\n'),/denied by policy/);
+ change(command,false);
+ assert.equal(request(a,identity,command).status,'pending_approval','removing a deny cannot restore a stale approval');
+ assert.equal(db.prepare("SELECT COUNT(*) AS n FROM audit WHERE action='policy.deny.add' AND actor=? AND target=?")
+  .get('user:'+adminAccount.id,a+':'+identity).n,3);
+});
+
+test('hard deny wins even while an AI verdict is pending',async()=>{
+ const http=require('node:http');
+ let hit,respond;
+ const contacted=new Promise(resolve=>{hit=resolve;});
+ const reviewer=http.createServer((req,res)=>{respond=res;hit();});
+ await new Promise(resolve=>reviewer.listen(0,'127.0.0.1',resolve));
+ process.env.AI_REVIEW_URL='http://127.0.0.1:'+reviewer.address().port;
+ process.env.AI_REVIEW_MODEL='policy-test';
+ try{
+  const host=adminAPI('POST','/api/hosts',{name:'policy-race-example',address:'192.0.2.81'}).id;
+  const identity=adminAPI('POST','/api/identities',{host_id:host,username:'operator',key_path:'/nonexistent/key'}).id;
+  const agent=adminAPI('POST','/api/agents',{name:'policy-race-agent'}).id;
+  adminAPI('POST','/api/toggle',{type:'host',id:host,enabled:true});
+  adminAPI('POST','/api/toggle',{type:'identity',id:identity,enabled:true});
+  adminAPI('POST','/api/grants',{agent_id:agent,identity_id:identity,enabled:true});
+  adminAPI('POST','/api/leases',{agent_id:agent,identity_id:identity,minutes:5});
+  const command='systemctl status example.service --no-pager';
+  const job=request(agent,identity,command);
+  const wait=AbortSignal.timeout(5000);
+  await Promise.race([contacted,new Promise((_,reject)=>wait.addEventListener('abort',()=>reject(wait.reason),{once:true}))]);
+  adminAPI('POST','/api/command-policy/deny',{agent_id:agent,identity_id:identity,command,enabled:true});
+  respond.writeHead(200,{'content-type':'application/json'});
+  respond.end(JSON.stringify({choices:[{finish_reason:'stop',message:{role:'assistant',content:'{"decision":"allow"}'}}]}));
+  // Provider completion is asynchronous. The denied status must remain stable.
+  const deadline=Date.now()+100;
+  while(Date.now()<deadline){
+   assert.equal(tool({id:agent},'get_job',{job_id:job.job_id}).status,'denied');
+   await new Promise(resolve=>setTimeout(resolve,10));
+  }
+  assert.equal(db.prepare("SELECT 1 FROM audit WHERE action='approval.allow' AND target=?").get(job.job_id),undefined);
+ }finally{
+  delete process.env.AI_REVIEW_URL;delete process.env.AI_REVIEW_MODEL;
+  reviewer.closeAllConnections();
+  await new Promise(resolve=>reviewer.close(resolve));
+ }
 });
