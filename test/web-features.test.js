@@ -98,7 +98,7 @@ test('host explorer, SFTP operations, SSH PTY and WS ticket access', {skip:!enab
   assert.ok(disabledTicket.ticket);
  }finally{
   ws?.close();
-  await server.webFeatures.shutdown();
+  await server.shutdown();
   await new Promise(resolve=>server.close(resolve));
   db.close();
   fs.rmSync(dir,{recursive:true,force:true});
