@@ -117,9 +117,9 @@ function install({db,dir,env=process.env,adminId,inspect,decide,transport=rest,c
   const match=/^sg:([ad]):([a-f0-9-]{36})$/.exec(interaction.data?.custom_id||'');
   if(!match)return;
   const id=match[2],uid=interaction.member?.user?.id;
-  const mapped=c.approvers.find(x=>x.discord_id===uid);
+  const mapped=c.approvers.find(x=>x.discord_id===uid),eventGeneration=generation;
   const authorized=()=>{
-   if(!current(c)||!ready||interaction.guild_id!==c.guild_id||interaction.channel_id!==c.channel_id||interaction.message?.author?.id!==botId||!mapped||interaction.member?.user?.bot||adminId(mapped.username)!==mapped.user_id)return false;
+   if(eventGeneration!==generation||!current(c)||!ready||interaction.guild_id!==c.guild_id||interaction.channel_id!==c.channel_id||interaction.message?.author?.id!==botId||!mapped||interaction.member?.user?.bot||adminId(mapped.username)!==mapped.user_id)return false;
    const delivery=rowFor(id),job=inspect(id);
    return !!(delivery?.message_id&&interaction.message.id===delivery.message_id&&delivery.channel_id===c.channel_id&&delivery.revision===c.revision&&delivery.exact===1&&!delivery.finished&&job&&job.owner_id!==mapped.user_id&&job.binding===delivery.binding&&job.status==='pending'&&job.expires>Date.now());
   };
