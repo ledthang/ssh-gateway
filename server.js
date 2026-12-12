@@ -68,6 +68,8 @@ function allowed(a,i){const t=activeAgent('id',a)&&target(a,i);return t&&t.ie&&t
 function activeLease(a,i){return one('SELECT id,expires FROM leases WHERE agent_id=? AND identity_id=? AND revoked=0 AND expires>? ORDER BY expires DESC LIMIT 1',a,i,Date.now());}
 function leased(a,i){return !!activeLease(a,i);}
 function leaseValid(id,a,i){return !!one('SELECT id FROM leases WHERE id=? AND agent_id=? AND identity_id=? AND revoked=0 AND expires>?',id,a,i,Date.now());}
+const accessRequestModule=require('./access-requests');
+const accessRequests=accessRequestModule.install({db,one,many,exec,audit,allowed});
 const running=new Map();
 function terminate(jobId,reason){
  const p=running.get(jobId);if(!p)return;
@@ -84,6 +86,7 @@ function revoke(a=null,i=null){
  else if(a!==null){where='agent_id=?';args=[a];}
  else if(i!==null){where='identity_id=?';args=[i];}
  else return;
+ accessRequests.revoke(a,i);
  exec('UPDATE leases SET revoked=1 WHERE '+where,...args);
  exec('DELETE FROM command_grants WHERE '+where,...args);
  exec("UPDATE jobs SET status='denied' WHERE "+where+" AND status IN ('pending','queued')",...args);
@@ -429,6 +432,8 @@ function adminAPI(method,route,d,actor='admin'){
 const defs=[
  ['list_hosts','List identities granted to this agent',{type:'object',properties:{}}],
  ['get_access_status','Check permission and current lease',{type:'object',properties:{identity_id:{type:'integer'}},required:['identity_id']}],
+ ['request_access','Ask a human to review temporary access for an already granted SSH identity. Does not create a lease.',{type:'object',additionalProperties:false,properties:{identity_id:{type:'integer',minimum:1},minutes:{type:'integer',minimum:1,maximum:240},purpose:{type:'string',enum:accessRequestModule.purposes}},required:['identity_id','minutes','purpose']}],
+ ['get_access_request','Check the status of your access request. Reviewed does not grant access.',{type:'object',additionalProperties:false,properties:{request_id:{type:'string',format:'uuid'}},required:['request_id']}],
  ['execute','Run a command or request approval',{type:'object',properties:{identity_id:{type:'integer'},command:{type:'string'}},required:['identity_id','command']}],
  ['execute_batch','Run up to 10 commands',{type:'object',properties:{identity_id:{type:'integer'},commands:{type:'array',items:{type:'string'}}},required:['identity_id','commands']}],
  ['cancel_job','Cancel a queued, pending, or running command owned by this agent',{type:'object',properties:{job_id:{type:'string'}},required:['job_id']}],
@@ -438,6 +443,8 @@ const defs=[
 function tool(a,name,args){
  if(name==='list_hosts')return many('SELECT h.name host,i.username,i.id identity_id FROM grants g JOIN identities i ON i.id=g.identity_id JOIN hosts h ON h.id=i.host_id WHERE g.agent_id=? AND g.enabled=1 AND i.enabled=1 AND h.enabled=1',a.id);
  if(name==='get_access_status')return{allowed:!!allowed(a.id,num(args.identity_id)),active_lease:leased(a.id,args.identity_id)};
+ if(name==='request_access')return accessRequests.submit(a.id,args);
+ if(name==='get_access_request')return accessRequests.lookup(a.id,args);
  if(name==='execute')return request(a.id,args.identity_id,args.command);
  if(name==='execute_batch'){
   if(!Array.isArray(args.commands)||!args.commands.length||args.commands.length>10)err('Batch size must be 1-10');
@@ -553,14 +560,20 @@ const server=http.createServer(async(req,res)=>{
     pathname.startsWith('/api/terminal/')?'ssh:connect':
     pathname.startsWith('/api/console/')?'ssh:connect':
     pathname==='/api/state'?'web:read':
-    pathname.startsWith('/api/agents')||pathname.startsWith('/api/leases')||pathname.startsWith('/api/grants')||pathname.startsWith('/api/approvals')||pathname.startsWith('/api/command-policy/')||pathname==='/api/jobs/cancel'?'agents:manage':
+    pathname.startsWith('/api/agents')||pathname.startsWith('/api/leases')||pathname.startsWith('/api/grants')||pathname.startsWith('/api/approvals')||pathname.startsWith('/api/command-policy/')||pathname==='/api/access-requests'||pathname==='/api/jobs/cancel'?'agents:manage':
     'hosts:manage';
   if(!webAuth.scope(actor,scope))return send(res,403,{error:'Permission denied'});
-  if(req.method==='POST'&&(pathname==='/api/approvals'||['/api/command-policy/deny','/api/command-policy/mode'].includes(pathname))){
+  if(req.method==='GET'&&pathname==='/api/access-requests'){
+   if(actor.source!=='session'||actor.kind!=='human'||actor.role!=='admin'||!webAuth.stillActive(actor))
+    return send(res,403,{error:'Human administrator session required'});
+   return send(res,200,accessRequests.list());
+  }
+  if(req.method==='POST'&&(pathname==='/api/approvals'||pathname==='/api/access-requests'||['/api/command-policy/deny','/api/command-policy/mode'].includes(pathname))){
    // Approvals must come from a current human browser session, never an API key.
    const approver=actor.source==='session'?webAuth.authenticate(req):null;
    if(approver?.source!=='session'||approver.kind!=='human'||approver.role!=='admin'||!webAuth.scope(approver,'agents:manage')||!webAuth.csrf(approver,req))
     return send(res,403,{error:'Human administrator session required'});
+   if(pathname==='/api/access-requests')return send(res,200,accessRequests.resolve('user:'+approver.id,data));
    return send(res,200,adminAPI(req.method,pathname,data,'user:'+approver.id));
   }
   // Legacy non-interactive console jobs are not yet owner-scoped.
@@ -586,6 +599,8 @@ const server=http.createServer(async(req,res)=>{
    return send(res,200,state);
   }
   const result=adminAPI(req.method,pathname,data);
+  if(req.method==='GET'&&pathname==='/api/state'&&actor.kind==='human'&&actor.source==='session'&&webAuth.scope(actor,'agents:manage')&&webAuth.stillActive(actor))
+   result.access_requests=accessRequests.list();
   if(req.method==='POST'&&pathname==='/api/toggle'&&data.enabled===false){
    if(data.type==='identity')webFeatures.revokeSessions(data.id);
    if(data.type==='host')for(const item of many('SELECT id FROM identities WHERE host_id=?',data.id))webFeatures.revokeSessions(item.id);
