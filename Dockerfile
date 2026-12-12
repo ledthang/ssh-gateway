@@ -3,7 +3,7 @@ RUN apk add --no-cache openssh-client && addgroup -S -g 10001 gateway && adduser
 WORKDIR /app
 COPY package.json ./
 RUN npm install --omit=dev --ignore-scripts --no-audit --no-fund
-COPY server.js managed-ssh.js web-features.js auth.js web-login.js ui.html app.html login.html ui.css ui-common.js favicon.svg ./
+COPY server.js ai-review-response.js managed-ssh.js web-features.js auth.js web-login.js ui.html app.html login.html ui.css ui-common.js favicon.svg ./
 COPY bin/reset-admin.js ./bin/reset-admin.js
 RUN mkdir /data && chown gateway:gateway /data
 USER gateway
