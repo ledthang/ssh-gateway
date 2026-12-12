@@ -3,11 +3,16 @@ const path=require('node:path');
 const {spawn}=require('node:child_process');
 const {commandArgs}=require('../ssh/connection');
 function createConsole({one,exec,audit,err,DIR}){
-const consoleRunning=new Map();
+const consoleRunning=new Map(),tasks=new Set();
+let stopping=false;
 function consoleTarget(identityId){
  return one('SELECT i.id,i.username,i.key_path,h.address,h.port FROM identities i JOIN hosts h ON h.id=i.host_id WHERE i.id=? AND i.enabled=1 AND h.enabled=1',identityId);
 }
-async function runConsoleCommand(id){
+function runConsoleCommand(id){
+ if(stopping){exec("UPDATE console_jobs SET status='interrupted',completed=? WHERE id=? AND status='queued'",Date.now(),id);return Promise.resolve();}
+ const task=executeConsole(id);tasks.add(task);task.then(()=>tasks.delete(task),()=>tasks.delete(task));return task;
+}
+async function executeConsole(id){
  const j=one('SELECT * FROM console_jobs WHERE id=?',id);
  if(!j || j.status!=='queued')return;
  const t=consoleTarget(j.identity_id);
@@ -31,7 +36,7 @@ async function runConsoleCommand(id){
  clearTimeout(timeout);
  consoleRunning.delete(id);
  const previous=one('SELECT status FROM console_jobs WHERE id=?',id)?.status;
- const status=previous==='cancelling'?'cancelled':reason==='timed_out'?'timed_out':
+ const status=stopping?'interrupted':previous==='cancelling'?'cancelled':reason==='timed_out'?'timed_out':
   !consoleTarget(j.identity_id)?'revoked':result.code===0?'completed':'failed';
  audit('admin','console.finish',id);
  exec("UPDATE console_jobs SET status=?,stdout=?,stderr=?,exit_code=?,completed=? WHERE id=?",
@@ -59,6 +64,12 @@ function revokeConsole(identityId=null){
  }
 }
 
- return {consoleTarget,runConsoleCommand,cancelConsole,revokeConsole};
+ async function shutdownConsole(){
+  stopping=true;
+  for(const child of consoleRunning.values())try{process.kill(-child.pid,'SIGKILL');}catch{}
+  await Promise.allSettled([...tasks]);
+  exec("UPDATE console_jobs SET status='interrupted',completed=? WHERE status IN ('queued','running','cancelling')",Date.now());
+ }
+ return {consoleTarget,runConsoleCommand,cancelConsole,revokeConsole,shutdownConsole};
 }
 module.exports={createConsole};

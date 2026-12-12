@@ -6,6 +6,8 @@ Use a single gateway instance per data directory. Run the non-root image with pr
 
 Monitor container restarts, disk usage, failed SSH/authentication and approval events. Audit records and command output live in SQLite and may contain sensitive operational information; export only to private systems. Audit retention/tamper evidence and distributed resource scheduling are not implemented. Avoid uncontrolled data growth and review disk use periodically.
 
+On SIGTERM/SIGINT, the process stops accepting new connections, stops dispatching queued commands, terminates tracked local command processes and closes workspace sessions, then closes SQLite after the listeners and services settle. A 30-second hard deadline bounds shutdown; compose allows 35 seconds. Incomplete command work is marked interrupted rather than replayed. Remote descendants may survive local process termination: always reconcile remote state before resubmitting.
+
 ## Backup and restore
 
 Take a consistent **offline backup of the complete data volume**, not only the SQLite file. Stop the container, verify no instance uses the volume, then archive it with a trusted host backup tool preserving ownership and permissions. Include the SQLite WAL/SHM files if present, managed keys/pins and the generated approval key. If using mounted SSH credentials or an external encryption key, back those up separately under equivalent protection. Encrypt backups and restrict restore access.

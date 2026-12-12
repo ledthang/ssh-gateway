@@ -31,13 +31,18 @@ function createApplication(config=loadConfig()){
  server.webFeatures=webFeatures;server.auth=webAuth;
  discord=createDiscordBridge({...shared,...execution,adminAPI});
  execution.start();
- let shutdownPromise;
+ let shutdownPromise,closePromise;
+ const closeListener=listener=>listener.listening?new Promise((resolve,reject)=>listener.close(error=>error?reject(error):resolve())):Promise.resolve();
  server.shutdown=()=>shutdownPromise??=(async()=>{
   execution.stop();
-  await discord.shutdown();
-  await webFeatures.shutdown();
-  if(mcpServer.listening)await new Promise(resolve=>mcpServer.close(resolve));
+  const mcpClosed=closeListener(mcpServer);
+  await Promise.all([mcpClosed,discord.shutdown(),webFeatures.shutdown(),execution.shutdown(),consoleService.shutdownConsole()]);
  })();
- return {server,mcpServer,db,classify:execution.classify,aiCandidate:execution.aiCandidate,adminAPI,tool,request:execution.request,allowed:authorization.allowed,leased:authorization.leased,hash,config};
+ const close=()=>closePromise??=(async()=>{
+  const webClosed=closeListener(server);
+  await Promise.all([webClosed,server.shutdown()]);
+  db.close();
+ })();
+ return {server,mcpServer,db,classify:execution.classify,aiCandidate:execution.aiCandidate,adminAPI,tool,request:execution.request,allowed:authorization.allowed,leased:authorization.leased,hash,config,close};
 }
 module.exports={createApplication};

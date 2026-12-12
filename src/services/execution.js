@@ -4,7 +4,9 @@ const {spawn}=require('node:child_process');
 const approval=require('../approval/policy');
 const {commandArgs}=require('../ssh/connection');
 function createExecution({one,many,exec,audit,transaction,uuid,hash,err,str,num,DIR,webAuth,reviewer,accessRequests,getDiscord,target,activeAgent,allowed,humanAdmin,standingReviewer,validJob,activeLease,leaseValid}){
-const running=new Map();
+const running=new Map(),tasks=new Set();
+let stopping=false;
+function track(task){tasks.add(task);task.then(()=>tasks.delete(task),()=>tasks.delete(task));return task;}
 function terminate(jobId,reason){
  const p=running.get(jobId);if(!p)return;
  p.reason=reason;
@@ -97,7 +99,8 @@ function reviewBinding(j,t){
  if(!principal||!t)return null;
  return hash(JSON.stringify([j.id,j.agent_id,principal.user_id,j.identity_id,j.command,j.lease_id,j.access_mode,j.created,j.expires,t.username,t.address,t.port,t.key_path]));
 }
-async function aiReview(id) {
+function aiReview(id){return stopping?Promise.resolve():track(reviewJob(id));}
+async function reviewJob(id) {
  try {
   const config=reviewer.settings();
   if(!config.enabled)return;
@@ -111,6 +114,7 @@ async function aiReview(id) {
    {role:'system',content:approval.prompt},
    {role:'user',content:JSON.stringify({operation:shape})}
   ]);
+  if(stopping)return;
   // Compare exact immutable job/principal/destination snapshot and live policy.
   const queued=transaction(()=>{
    const live=one("SELECT * FROM jobs WHERE id=? AND status='pending' AND expires>?",id,Date.now());
@@ -129,6 +133,7 @@ async function aiReview(id) {
 }
 
 function request(a,i,cmd){
+ if(stopping)err('Gateway is shutting down',503);
  i=num(i);
  // Validate without normalizing: the stored command, rule and SSH invocation
  // must all use exactly the same bytes.
@@ -150,7 +155,8 @@ function request(a,i,cmd){
  if(status==='queued')void execute(id);else if(!manual&&aiCandidate(cmd,t.username))void aiReview(id);
  return {job_id:id,status:status==='pending'?'pending_approval':status};
 }
-async function execute(id){
+function execute(id){return stopping?Promise.resolve():track(executeJob(id));}
+async function executeJob(id){
  if(running.size>=4)return;
  const j=one('SELECT * FROM jobs WHERE id=?',id);if(!j||j.status!=='queued')return;
  const t=allowed(j.agent_id,j.identity_id);
@@ -181,7 +187,7 @@ async function execute(id){
  const reason=running.get(id)?.reason;
  running.delete(id);
  const current=one('SELECT status FROM jobs WHERE id=?',id)?.status;
- const status=current==='cancelling'||current==='cancelled'?'cancelled':reason==='timed_out'?'timed_out':
+ const status=reason==='shutdown'?'interrupted':current==='cancelling'||current==='cancelled'?'cancelled':reason==='timed_out'?'timed_out':
    (reason==='revoked'||!validJob(j,allowed(j.agent_id,j.identity_id))||hardDenied(j.agent_id,j.identity_id,j.command))?'revoked':
    result.code===0?'completed':'failed';
  // Publish terminal status only after audit is persisted.
@@ -201,7 +207,7 @@ function cancelJob(id,actor,agentId=null){
 
 let stopMonitor=null;
 function start(){
- if(stopMonitor)return;
+ if(stopMonitor||stopping)return;
  const leaseMonitor=setInterval(()=>{
  for(const [jobId,p] of running)if(!validJob(p.job,allowed(p.a,p.i)))terminate(jobId,'revoked');
 },1000);
@@ -217,8 +223,14 @@ const queueMonitor=setInterval(()=>{
 queueMonitor.unref();
  stopMonitor=()=>{clearInterval(leaseMonitor);clearInterval(queueMonitor);stopMonitor=null;};
 }
-function stop(){if(stopMonitor)stopMonitor();}
+function stop(){stopping=true;if(stopMonitor)stopMonitor();}
+async function shutdown(){
+ stop();
+ for(const id of running.keys())terminate(id,'shutdown');
+ await Promise.allSettled([...tasks]);
+ exec("UPDATE jobs SET status='interrupted' WHERE status IN ('queued','running','cancelling')");
+}
 
- return {running,terminate,clearStanding,revoke,revokeLostAccountAccess,executionPolicies,revokeLease,invalidCommand,hardDenied,manualApproval,classify,aiCandidate,reviewBinding,aiReview,request,execute,cancelJob,start,stop};
+ return {running,terminate,clearStanding,revoke,revokeLostAccountAccess,executionPolicies,revokeLease,invalidCommand,hardDenied,manualApproval,classify,aiCandidate,reviewBinding,aiReview,request,execute,cancelJob,start,stop,shutdown};
 }
 module.exports={createExecution};
