@@ -43,7 +43,7 @@ for(const btn of document.querySelectorAll('[data-view]'))btn.addEventListener('
 const node=(tag,content)=>{const n=document.createElement(tag);if(content!==undefined)n.textContent=String(content);return n;};
 function notice(message,error=false){$('toast').textContent=String(message||'Ready');$('toast').classList.toggle('error',error);$('toast').title=$('toast').textContent;}
 async function api(endpoint,payload){return GatewayAuth.request(endpoint,payload);}
-function identity(){const id=state.selected;const entry=state.identities.find(i=>i.id===id);if(!entry||!entry.enabled)throw Error('Select an enabled SSH identity');return entry;}
+function identity(){const id=state.selected;const entry=state.identities.find(i=>i.id===id);if(!entry||!entry.enabled)throw Error('Select an enabled SSH account');return entry;}
 function hostFor(id){return state.hosts.find(h=>h.id===id);}
 async function load(){
  const result=await api('/api/state');state.hosts=result.hosts;state.identities=result.identities;

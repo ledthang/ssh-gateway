@@ -17,7 +17,7 @@
 <h2>SSH Command Console <small>(non-interactive, experimental)</small></h2>
 <div class="sidebar"><div><label for="consoleIdentity">Host / SSH user</label>
 <select id="consoleIdentity" style="width:100%"></select>
-<p><small>Only enabled hosts and SSH identities are available. Commands run under the selected SSH account.</small></p>
+<p><small>Only enabled SSH accounts on enabled hosts are available. Commands run under the selected SSH account.</small></p>
 <button id="consoleClear">Clear output</button>
 <button id="consoleCancel" disabled>Cancel job</button>
 </div>
@@ -46,7 +46,7 @@
  <h2>Users and service accounts</h2>
  <form id="userForm" class="form-grid">
   <label class="field">Username<input name="username" placeholder="username" required></label>
-  <label class="field">Account type<select name="kind"><option value="human">Human user</option><option value="service">Service account</option></select></label>
+  <label class="field">Account type<select name="kind"><option value="human">User</option><option value="service">Service account</option></select></label>
   <label class="field">Role<select name="role"><option value="viewer">Viewer</option><option value="operator">Operator</option><option value="admin">Administrator</option></select></label>
   <button class="primary">Create user</button>
  </form>
@@ -88,13 +88,13 @@ const $=id=>document.getElementById(id),text=(tag,value)=>{const e=document.crea
 const views={
  hosts:{title:'Hosts',description:'SSH destinations. Add a host, then configure its accounts.',actions:[['hostForm','Add host']]},
  identities:{title:'SSH accounts',description:'Manage credentials and connection setup for each remote user.',actions:[['identityForm','Add SSH account']]},
- users:{title:'Users',description:'Human users and service accounts for gateway access.',actions:[['userForm','Create user']]},
+ users:{title:'Users',description:'Manage users and service accounts.',actions:[['userForm','Create user']]},
  groups:{title:'Groups',description:'Organize users and manage membership.',actions:[['groupForm','Create group'],['membershipForm','Manage membership']]},
- 'user-access':{title:'User permissions',description:'Grant SSH accounts to users or groups.',actions:[['userGrantForm','Set permission']]},
+ 'user-access':{title:'User permissions',description:'Control which SSH accounts users and groups can access.',actions:[['userGrantForm','Set permission']]},
  keys:{title:'API keys',description:'Scoped credentials for applications and agents.',actions:[['apiKeyForm','Create API key']]},
- agents:{title:'MCP agents',description:'Agent identities and credentials for MCP access.',actions:[['agentForm','Register agent']]},
+ agents:{title:'MCP agents',description:'Manage agents and their API keys.',actions:[['agentForm','Register agent']]},
  grants:{title:'Agent permissions',description:'Choose which SSH accounts an MCP agent may access.',actions:[['grantForm','Set permission']]},
- leases:{title:'Access leases',description:'Time-limited authorization for agent execution.',actions:[['leaseForm','Create lease']]},
+ leases:{title:'Access leases',description:'Temporary access for agents.',actions:[['leaseForm','Create lease']]},
  jobs:{title:'Jobs & approvals',description:'Review requested commands, execution status and pending approvals.',actions:[]},
  audit:{title:'Audit log',description:'Recent recorded gateway actions.',actions:[]},
  console:{title:'Command console',description:'Run non-interactive SSH commands. For an interactive shell, open Workspace.',actions:[]}
@@ -102,7 +102,7 @@ const views={
 const forms={
  hostForm:['Add host','Enter a reachable SSH address and port.'],
  identityForm:['Add SSH account','Generate a dedicated key or select an existing mounted private key.'],
- userForm:['Create user','Choose human or service account and its role.'],
+ userForm:['Create user','Choose an account type and role.'],
  groupForm:['Create group','Create a group for shared permissions.'],
  membershipForm:['Manage membership','Add or remove a user from a group.'],
  userGrantForm:['Set user permission','Select a user or group and an SSH account.'],
@@ -199,19 +199,20 @@ function choose(formId,name,items,label,placeholder){
  for(const item of items)select.add(new Option(label(item),String(item.id)));
  if([...select.options].some(o=>o.value===selected))select.value=selected;
 }
+const accountType=kind=>kind==='human'?'User':kind==='service'?'Service account':kind;
 const identityLabel=i=>(latestState.hosts.find(h=>h.id===i.host_id)?.name||'Host')+' / '+i.username;
 function refreshChoices(){
  choose('identityForm','host_id',latestState.hosts,h=>h.name+' · '+h.address,'Choose host');
  for(const f of ['grantForm','leaseForm']){
   choose(f,'agent_id',latestState.agents,a=>a.name,'Choose agent');
-  choose(f,'identity_id',latestState.identities,identityLabel,'Choose SSH identity');
+  choose(f,'identity_id',latestState.identities,identityLabel,'Choose SSH account');
  }
  choose('membershipForm','user_id',latestUsers,u=>u.username,'Choose user');
  choose('membershipForm','group_id',latestGroups,g=>g.name,'Choose group');
- choose('apiKeyForm','user_id',latestUsers,u=>u.username+' · '+u.kind,'Choose key owner');updateOwnerScopes();
+ choose('apiKeyForm','user_id',latestUsers,u=>u.username+' · '+accountType(u.kind),'Choose key owner');updateOwnerScopes();
  const owner=$('keyOwnerFilter');if(!latestUsers.some(u=>u.id===selectedKeyOwner))selectedKeyOwner=latestUsers[0]?.id||null;
- owner.replaceChildren(...latestUsers.map(u=>new Option(u.username+' · '+u.kind,String(u.id))));if(selectedKeyOwner)owner.value=String(selectedKeyOwner);
- choose('userGrantForm','identity_id',latestState.identities,identityLabel,'Choose SSH identity');
+ owner.replaceChildren(...latestUsers.map(u=>new Option(u.username+' · '+accountType(u.kind),String(u.id))));if(selectedKeyOwner)owner.value=String(selectedKeyOwner);
+ choose('userGrantForm','identity_id',latestState.identities,identityLabel,'Choose SSH account');
  const kind=$('userGrantForm').elements.namedItem('subject_type').value;
  choose('userGrantForm','subject_id',kind==='user'?latestUsers:latestGroups,u=>u.username||u.name,'Choose '+kind);
 }
@@ -327,7 +328,7 @@ $('consoleCancel').addEventListener('click',async()=>{
 $('consoleForm').addEventListener('submit',async e=>{
  e.preventDefault();
  const identity=Number($('consoleIdentity').value),command=$('consoleCommand').value;
- if(!Number.isInteger(identity)||identity<1)return terminalWrite('Select a host/user first.');
+ if(!Number.isInteger(identity)||identity<1)return terminalWrite('Select an SSH account first.');
  $('consoleCommand').value='';terminalWrite('$ '+command);
  try{
   const response=await api('/api/console/execute',{identity_id:identity,command});
@@ -401,7 +402,7 @@ function createTable(target,items,columns,actions){
  for(const col of columns)head.append(text('th',columnLabels[col]||col));if(actions)head.append(text('th','Actions'));table.append(head);
  for(const item of items){
   const tr=document.createElement('tr');
-  for(const col of columns){let v=item[col];if(col==='enabled')v=v?'Enabled':'Disabled';if(col==='must_change'||col==='revoked')v=v?'Yes':'No';if(col==='expires')v=new Date(v).toLocaleString();tr.append(text('td',Array.isArray(v)?v.join(', '):v));}
+  for(const col of columns){let v=item[col];if(col==='enabled')v=v?'Enabled':'Disabled';if(col==='kind')v=accountType(v);if(col==='must_change'||col==='revoked')v=v?'Yes':'No';if(col==='expires')v=new Date(v).toLocaleString();tr.append(text('td',Array.isArray(v)?v.join(', '):v));}
   if(actions){const td=document.createElement('td');actions(item,td);tr.append(td);addActions(td,item.username||item.name||item.account||'permission');}indexRow(tr);if(!actions)tr.dataset.search=tr.textContent.toLowerCase();table.append(tr);
  }
  if(!items.length){const tr=document.createElement('tr'),td=text('td','No entries');td.colSpan=columns.length+(actions?1:0);td.className='empty-row';tr.append(td);table.append(tr);}root.append(table);applyFilter();
@@ -424,7 +425,7 @@ async function refreshIdentities(){
    td.append(button('Revoke',()=>action('/api/users/grant',{identity_id:g.identity_id,subject_type:g.subject_type,subject_id:g.subject_id,enabled:false})));
   });
   if(adminView==='keys'&&selectedKeyOwner)await refreshKeys(selectedKeyOwner);
- }catch(e){notify('Identity administration: '+e.message,true);}
+ }catch(e){notify('User management: '+e.message,true);}
 }
 async function refreshKeys(userId){
  selectedKeyOwner=userId;

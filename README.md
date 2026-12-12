@@ -6,9 +6,9 @@ A self-hosted **web-based SSH host manager and command console**, designed as a 
 
 ## Web authentication and authorization (v0.3 experimental)
 
-- On the **first start with an empty SQLite database**, SSH Gateway generates a random password for the human `admin` account and prints it **once** to the process/container logs. Save it securely, then change it at first login. Restarts never regenerate it while the data volume is intact.
+- On the **first start with an empty SQLite database**, SSH Gateway generates a random password for the `admin` account and prints it **once** to the process/container logs. Save it securely, then change it at first login. Restarts never regenerate it while the data volume is intact.
 - Browser clients authenticate through a **username/password form** and an HttpOnly, SameSite=Strict session cookie. Mutating endpoints require an in-memory CSRF token and same-origin checks. Set `WEB_SECURE_COOKIE=true` when serving the Web UI over HTTPS (recommended outside localhost).
-- Administrators can manage **human users**, **service users** (no browser login), roles `admin` / `operator` / `viewer`, groups and membership, and explicit user/group → SSH identity grants.
+- Administrators can manage **users**, **service accounts** (no browser login), roles `admin` / `operator` / `viewer`, groups and membership, and explicit user/group → SSH identity grants.
 - **Operators** can use SSH PTY and SFTP only for SSH identities permitted directly or through their groups. Viewers can inspect their allowed Web state but cannot open SSH sessions. Administrators may manage hosts and identities.
 - Per-user API keys have individually selected scopes, expiration (1–365 days) and revocation. Keys are shown **once** on creation. An API key carrying `mcp:call` gets an independent MCP agent identity; grant that agent the specific SSH identities and a temporary lease in the MCP management section.
 - Legacy per-agent MCP API keys remain supported during migration. Human sessions and MCP service credentials are not interchangeable.
@@ -70,12 +70,12 @@ SSH Gateway is primarily a browser-based, multi-host SSH workspace. MCP remains 
 | Optional MCP agents, leased access and command approvals | Implemented |
 | Persistent terminal reconnect / terminal session recording | Not implemented |
 | SSH jump hosts, local and remote port forwarding | Not implemented |
-| Human users, service users, groups, scoped API keys and SSH grants | Initial implementation |
+| Users, service accounts, groups, scoped API keys and SSH grants | Initial implementation |
 | Passkeys, MFA, SSO, encrypted SSH key vault | Not implemented |
 
 ### Browser terminal access
 
-Sign in with a human username and password. The initial administrator password is generated once at first boot and printed to server logs. Select an enabled host and SSH identity, then open a tab. The browser obtains a **single-use, short-lived ticket** over the authenticated API and exchanges it for an SSH PTY WebSocket session. Browser session cookies and passwords are never embedded in terminal WebSocket URLs. Terminal tabs close their corresponding SSH connections, and inactive tabs are disconnected after 15 minutes.
+Sign in with your username and password. The initial administrator password is generated once at first boot and printed to server logs. Select an enabled host and SSH identity, then open a tab. The browser obtains a **single-use, short-lived ticket** over the authenticated API and exchanges it for an SSH PTY WebSocket session. Browser session cookies and passwords are never embedded in terminal WebSocket URLs. Terminal tabs close their corresponding SSH connections, and inactive tabs are disconnected after 15 minutes.
 
 **Security limitation:** Administrators have access to all enabled SSH identities; operator access requires explicit user/group grants. MFA and independent security review are still missing. Do not expose this experimental service to the public internet.
 
@@ -136,7 +136,7 @@ The example binds Web UI to `127.0.0.1:3000` and MCP to `127.0.0.1:3001`, uses a
 
 **Rotate compromised agent credentials:** Use the **Rotate key** action beside the agent in the management UI (or authenticated `POST /api/agents/rotate` with `{"id":AGENT_ID}`). The new key is shown once and replaces the old bearer token immediately. Rotation revokes the agent's leases and cached command approvals, denies its queued approval requests, and initiates cancellation of its running local SSH processes. Other agents are unaffected; the rotated agent's ACL grant configuration is preserved but requires a newly issued lease. Rotation **does not guarantee termination of detached processes on remote hosts**.
 
-Never reuse a human password or browser session for MCP. Create a scoped API key for a service user, then grant its agent identity the needed SSH access.
+Never reuse a user password or browser session for MCP. Create a scoped API key for a service account, then grant its agent identity the needed SSH access.
 
 ### Separate network listeners
 
@@ -177,7 +177,7 @@ Set `AI_REVIEW_URL` to an OpenAI-compatible chat completions URL, `AI_REVIEW_MOD
 - SSH commands execute remotely through the user's shell. Human-approved commands can have arbitrary side effects. Never treat shell command text as a sandbox.
 - Local SSH process cancellation sends SIGKILL to a dedicated local process group; cancellation of remote command descendants is still **best effort**. A detached or daemonized process on a remote host may survive. On process restart, all previously queued/running/cancelling jobs are marked `interrupted`, never replayed automatically. `interrupted` means the remote side effect is **unknown**, not that the remote command was safely stopped. Agents must reconcile remote state before resubmitting potentially mutating commands.
 - During cancellation, an active job enters `cancelling` and becomes `cancelled` only when the local SSH process finishes. API `/api/jobs/cancel` allows an administrator to cancel; MCP `cancel_job` is only permitted for the submitting agent. Timeouts become `timed_out` after local SSH termination. None of these terminal states prove remote process-tree termination.
-- Human accounts, service users and group permissions are available, but MFA, robust account recovery, external SSO and production-grade security hardening are not implemented.
+- Users, service accounts and group permissions are available, but MFA, robust account recovery, external SSO and production-grade security hardening are not implemented.
 - Current audit trail records events but does not provide tamper evidence, retention policies or centralized export.
 - No interactive PTY/SFTP/port forwarding yet. No interactive PTY/SFTP/port forwarding yet. No production-grade distributed job scheduler, persistent per-agent rate limiting, command policy versioning, key rotation UI or encrypted secret store. Current concurrency and queue-size limits are fixed and process-local.
 - `execute_batch` issues independent command requests, **not an atomic transaction**.
