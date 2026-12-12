@@ -208,3 +208,34 @@ test('restart recovery marks pending executions as interrupted without replaying
  assert.equal(proc.status,0,proc.stderr);
  assert.equal(db.prepare('SELECT status FROM jobs WHERE id=?').get(id).status,'interrupted');
 });
+
+test('agent key rotation invalidates previous credentials and in-flight leases without affecting other agents',async()=>{
+ const h=adminAPI('POST','/api/hosts',{name:'rotate-example',address:'192.0.2.99'}).id;
+ const i=adminAPI('POST','/api/identities',{host_id:h,username:'operator',key_path:'/nonexistent/id'}).id;
+ const a=adminAPI('POST','/api/agents',{name:'rotate-agent'});
+ const b=adminAPI('POST','/api/agents',{name:'unrelated-agent'});
+ adminAPI('POST','/api/toggle',{type:'host',id:h,enabled:true});
+ adminAPI('POST','/api/toggle',{type:'identity',id:i,enabled:true});
+ for(const agent of [a,b]){
+  adminAPI('POST','/api/grants',{agent_id:agent.id,identity_id:i,enabled:true});
+  adminAPI('POST','/api/leases',{agent_id:agent.id,identity_id:i,minutes:5});
+ }
+ const pending=request(a.id,i,'systemctl restart sshd');
+ assert.equal(pending.status,'pending_approval');
+ const replacement=adminAPI('POST','/api/agents/rotate',{id:a.id});
+ assert.ok(replacement.token.startsWith('sgm_'));
+ assert.notEqual(replacement.token,a.token);
+ assert.equal(leased(a.id,i),false);
+ assert.equal(leased(b.id,i),true);
+ assert.equal(tool({id:a.id},'get_job',{job_id:pending.job_id}).status,'denied');
+ assert.equal(!!allowed(a.id,i),true,'agent grants are preserved across rotation');
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ try{
+  const url='http://127.0.0.1:'+server.address().port+'/mcp';
+  const payload=JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/list'});
+  const send=token=>fetch(url,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:payload});
+  assert.equal((await send(a.token)).status,401);
+  assert.equal((await send(replacement.token)).status,200);
+  assert.equal((await send(b.token)).status,200);
+ }finally{await new Promise(resolve=>server.close(resolve));}
+});
