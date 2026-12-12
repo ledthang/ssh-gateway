@@ -5,14 +5,19 @@ const isObject = value => value !== null && typeof value === 'object' && !Array.
 
 // Accept only the complete structured verdict requested in the prompt. Matching
 // the JSON grammar here also rejects duplicate keys without last-key-wins parsing.
-const verdict = /^[ \t\r\n]*\{[ \t\r\n]*"decision"[ \t\r\n]*:[ \t\r\n]*"(allow|review)"[ \t\r\n]*\}[ \t\r\n]*$/;
+const verdict = /^[ \t\r\n]*\{[ \t\r\n]*"classification"[ \t\r\n]*:[ \t\r\n]*"(safe|risky|unknown)"[ \t\r\n]*,[ \t\r\n]*"risk_score"[ \t\r\n]*:[ \t\r\n]*(0|[1-9][0-9]?|100)[ \t\r\n]*,[ \t\r\n]*"reason"[ \t\r\n]*:[ \t\r\n]*"(read_only|sensitive|side_effect|ambiguous|unsupported|uncertain)"[ \t\r\n]*\}[ \t\r\n]*$/;
+function parseVerdict(content){
+ const match=verdict.exec(content);
+ if(!match||(match[1]==='safe')!==(match[3]==='read_only'))return null;
+ return {classification:match[1],risk_score:Number(match[2]),reason:match[3]};
+}
 function decisionFromPayload(payload) {
  if(!isObject(payload)||!Array.isArray(payload.choices)||payload.choices.length!==1)return null;
  const choice=payload.choices[0],message=choice?.message;
  return isObject(choice)&&choice.finish_reason==='stop'&&isObject(message)&&message.role==='assistant'&&
   message.refusal==null&&message.tool_calls==null&&message.function_call==null&&
   typeof message.content==='string'&&message.content.length<=256
-  ?verdict.exec(message.content)?.[1]??null:null;
+  ?parseVerdict(message.content):null;
 }
 
 async function readReviewDecision(response) {
@@ -40,5 +45,5 @@ async function readReviewDecision(response) {
   reader.releaseLock();
  }
 }
-const readReviewAllow=async response=>await readReviewDecision(response)==='allow';
+const readReviewAllow=async response=>require('./command-approval').autoAllow(await readReviewDecision(response));
 module.exports={readReviewAllow,readReviewDecision};

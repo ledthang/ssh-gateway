@@ -36,3 +36,6 @@ known_hosts
 !favicon.svg
 
 !terminal-telemetry.js
+
+!COMMAND_APPROVAL.md
+!command-approval.js

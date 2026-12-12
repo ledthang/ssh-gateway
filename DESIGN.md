@@ -31,7 +31,7 @@ Account/group SSH grants are authoritative for MCP and ordinary users. Administr
 Only account-owned scoped sgk_ credentials authenticate to MCP. Legacy standalone issuance and authentication are retired. Existing database history is not an authentication compatibility path.
 
 ## Command approval
-The settings page manages the optional provider and displays the actual enforced approval policy and fallback behavior without overriding deterministic SSH authorization or root/standing restrictions. Provider settings are managed in WebUI with explicit enable/disable, destination policy, encrypted credentials and revision checks. Legacy environment configuration is retired. Concise classifier policy and optional Discord user approval remain tracked in #35 and #36.
+The settings page manages the optional provider and displays the actual enforced approval policy and fallback behavior without overriding deterministic SSH authorization or root/standing restrictions. Provider settings are managed in WebUI with explicit enable/disable, destination policy, encrypted credentials and revision checks. Legacy environment configuration is retired. The bundled versioned classifier policy is visible by revision and fixed maximum risk; job rows show bounded risk/reason metadata. Optional Discord user approval remains tracked in #36.
 
 ## Verification
 Use synthetic fixtures and review actual Chromium desktop/narrow screenshots, keyboard focus, error and empty states, multi-tab terminal/SFTP, and user/group/key workflows. Keep authorization fail-closed. CI and scanner findings are evidence, not proof of visual quality or production readiness.

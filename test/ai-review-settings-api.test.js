@@ -10,8 +10,8 @@ const settingsModule=require('../ai-review-settings'),originalInstall=settingsMo
 settingsModule.install=(db,env,_fetch,dir)=>originalInstall(db,env,async (url,options)=>{
  networkCalls++;
  assert.equal(url,provider);
- assert.match(JSON.parse(options.body).messages[0].content,/Connection test/);
- return Response.json({choices:[{finish_reason:'stop',message:{role:'assistant',content:'{"decision":"review"}'}}]});
+ assert.match(JSON.parse(options.body).messages[1].content,/Connection test/);
+ return Response.json({choices:[{finish_reason:'stop',message:{role:'assistant',content:'{"classification":"unknown","risk_score":100,"reason":"uncertain"}'}}]});
 },dir);
 const log=console.log;
 let bootstrap;

@@ -3,7 +3,8 @@ const assert=require('node:assert/strict');
 const test=require('node:test');
 const {readReviewAllow}=require('../ai-review-response');
 
-const answer=(content='{"decision":"allow"}',message={},choice={})=>({
+const safe='{"classification":"safe","risk_score":10,"reason":"read_only"}';
+const answer=(content=safe,message={},choice={})=>({
  choices:[{finish_reason:'stop',message:{role:'assistant',content,...message},...choice}]
 });
 const response=(body,options={})=>new Response(JSON.stringify(body),{
@@ -11,19 +12,27 @@ const response=(body,options={})=>new Response(JSON.stringify(body),{
 });
 
 test('accepts a complete assistant allow verdict with JSON whitespace',async()=>{
- assert.equal(await readReviewAllow(response(answer(' { "decision": "allow" }\n'))),true);
+ assert.equal(await readReviewAllow(response(answer(' { "classification": "safe", "risk_score": 20, "reason": "read_only" }\n'))),true);
 });
 
 test('leaves deferred, incomplete, and ambiguous verdicts for human review',async()=>{
  const invalid=[
+  answer('{"classification":"unknown","risk_score":100,"reason":"uncertain"}'),
+  answer('{"classification":"safe","risk_score":21,"reason":"read_only"}'),
+  answer('{"classification":"safe","risk_score":101,"reason":"read_only"}'),
+  answer('{"classification":"safe","risk_score":-1,"reason":"read_only"}'),
+  answer('{"classification":"safe","risk_score":0.5,"reason":"read_only"}'),
+  answer('{"classification":"safe","risk_score":0,"reason":"sensitive"}'),
+  answer('{"classification":"safe","risk_score":0,"risk_score":0,"reason":"read_only"}'),
+  answer('{"classification":"safe","risk_score":0,"reason":"read_only","extra":true}'),
   answer('{"decision":"review"}'),
   answer('{"decision":"allow","note":"example"}'),
   answer('{"decision":"allow","decision":"allow"}'),
   answer('{"decision":"allow"} trailing text'),
-  answer('{"decision":"allow"}',{role:'user'}),
-  answer('{"decision":"allow"}',{refusal:'unavailable'}),
-  answer('{"decision":"allow"}',{tool_calls:[]}),
-  answer('{"decision":"allow"}',{}, {finish_reason:'length'}),
+  answer(safe,{role:'user'}),
+  answer(safe,{refusal:'unavailable'}),
+  answer(safe,{tool_calls:[]}),
+  answer(safe,{}, {finish_reason:'length'}),
   {choices:[...answer().choices,...answer().choices]},
   {choices:[]},null
  ];

@@ -73,3 +73,7 @@ SSH connection cannot guarantee that a detached remote process stopped.
 ## Command approval provider boundary
 
 Only authenticated human administrators can configure the provider; saved credentials are encrypted and redacted. Public DNS results must all be public IPv4; private addresses require an explicit pin and are connected directly with normal TLS verification. Special-use destinations, redirects and HTTP credentials are prohibited. This limits accidental SSRF but is not a substitute for deployment network egress restrictions: an administrator can intentionally authorize a trusted private endpoint. IPv6 is not supported. The default generated encryption key and database share the private data volume; protect and back up both, and use a separately managed root-of-trust when required. Legacy configuration is disabled on migration and stale provider results cannot approve jobs after a settings revision changes.
+
+## Versioned classifier
+
+`COMMAND_APPROVAL.md` is loaded from the shipped application, hashed into a policy revision, and cannot override deterministic eligibility. Only normalized service enablement and two-property state query shapes are submitted. The model's integer score is not a security boundary; logs, raw service names and arbitrary commands are never sent. Exact request, principal, lease and SSH destination are bound locally to the verdict; queued model approvals are rechecked against the current configuration and policy before dispatch. No actual provider calibration or remote shell sandbox is implied by fixture tests.
