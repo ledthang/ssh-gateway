@@ -11,7 +11,7 @@ This service brokers potentially privileged remote shell access. Assume that age
 - Authentication for API clients and a separately authenticated management plane.
 - An authorization check on every command and every management action.
 - SSH host key pinning or validated known_hosts; independent credentials per SSH identity.
-- Encryption of stored secrets using an externally configured key; secure permissions and rotation.
+- Encryption of stored secrets using protected key material; secure permissions and rotation. Managed SSH private keys are currently plaintext files with restrictive permissions; encrypted SSH key storage remains an explicit release blocker for privileged use.
 - Hard-deny rules and a default deny outcome; no automatic approval of complex shell constructs.
 - Approval/revocation race resistance, expiry enforcement, audit records, bounded command timeouts and output sizes.
 - TLS on all remote network connections to the gateway, CSRF protection where cookie auth applies, and protection against brute force.
@@ -37,7 +37,7 @@ A passing CI run and a clean manual review do not certify production security.
 
 ## Static analysis
 
-Run `npm ci --ignore-scripts` and `npm run lint` from the repository root. CI applies the same rules to standalone JavaScript in the service, browser helpers, CLI, and tests. ESLint checks selected JavaScript hazards, including dynamic evaluation; it does not analyze scripts embedded in HTML or replace a security assessment.
+Run `npm ci --ignore-scripts` and `npm run lint` from the repository root. CI applies the same rules to standalone JavaScript in the service, browser helpers, CLI, and tests. ESLint checks selected JavaScript hazards, including dynamic evaluation and undefined references in backend and native browser modules. HTML pages contain no inline executable scripts; the Web listener enforces a self-only script CSP. Static checks do not replace a security assessment.
 
 ## MCP command policy
 
@@ -81,3 +81,7 @@ Only authenticated human administrators can configure the provider; saved creden
 ## Discord user approval
 
 Discord is an optional trusted external approval channel. The outbound bot uses fixed Discord HTTPS/WSS endpoints, no inbound webhook, and verifies guild, channel, message, bot identity, mapped live human administrator, exact request binding, and one-shot status before dispatch. The configured channel must deny @everyone View Channel, but this does not prove all other roles are trusted; restrict membership and treat explicit disclosure entries as externally shared data. Arbitrary commands are not sent. Disabling, changing configuration or removing a token invalidates old buttons. Previously delivered content cannot be recalled reliably; WebUI remains authoritative. Protect bot credentials, Discord accounts, and the data volume. Real guild validation and independent security review remain required.
+
+## Residual risks and release gate
+
+This is a single-process, single-volume gateway, not a hardened bastion or a distributed scheduler. MFA/SSO and stronger recovery, encryption of managed SSH keys, persistent audit retention/tamper evidence, resource exhaustion review and independent authorization assessment are still required before privileged production use. See [operations](docs/operations.md) and [release readiness](docs/release-readiness.md). Never expose bare Web or MCP ports to untrusted networks. Browser/SFTP access runs with the remote SSH account's actual permissions, not the MCP command policy. Stopping local SSH cannot guarantee termination of detached remote processes.

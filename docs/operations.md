@@ -1,0 +1,47 @@
+# Operations
+
+## Deployment and monitoring
+
+Use a single gateway instance per data directory. Run the non-root image with private volume, read-only root filesystem, dropped capabilities and a small tmpfs as in the sample. Restrict Web/MCP ingress and SSH/provider/Discord egress to intended destinations; use TLS for remote clients. Set `WEB_SECURE_COOKIE=true` for HTTPS. Both listeners expose GET /healthz; the image health check checks both. Health means process/listener availability, not that every SSH host or provider works.
+
+Monitor container restarts, disk usage, failed SSH/authentication and approval events. Audit records and command output live in SQLite and may contain sensitive operational information; export only to private systems. Audit retention/tamper evidence and distributed resource scheduling are not implemented. Avoid uncontrolled data growth and review disk use periodically.
+
+## Backup and restore
+
+Take a consistent **offline backup of the complete data volume**, not only the SQLite file. Stop the container, verify no instance uses the volume, then archive it with a trusted host backup tool preserving ownership and permissions. Include the SQLite WAL/SHM files if present, managed keys/pins and the generated approval key. If using mounted SSH credentials or an external encryption key, back those up separately under equivalent protection. Encrypt backups and restrict restore access.
+
+Restore to an empty private volume with original owner (UID 10001 in the image) and restrictive permissions. Start the matching image in an isolated environment; verify login, host/account inventory, key pinning, credential decryption and disabled/active approval state before production traffic. Never start two instances against the same restored volume. A backup does not revoke remote keys that were authorized after the snapshot; reconcile remote authorized_keys and access assignments.
+
+## Upgrade and rollback
+
+Pin a tested image digest/tag. Back up first, stop service, deploy candidate, then check both health endpoints, first login/session, representative host connect/SFTP, user/group permissions, MCP and optional approval paths. SQLite migrations run at startup. Do not downgrade against a migrated database; restore the matching pre-upgrade volume and image together. Treat existing queued/running/cancelling jobs as interrupted after restart; never blindly retry mutating commands.
+
+Breaking development migrations already shipped: MCP listener separated from Web; legacy standalone agent keys retired; account/group SSH grants authoritative; old leases/cached approvals/pending jobs invalidated on migration and standing reset to denied. Provider environment mode is retired and prior configurations are disabled until explicitly reviewed. Recreate explicit account access and lease, confirm provider settings.
+
+## Administrator recovery
+
+Back up first. A trusted host operator may run:
+
+```sh
+docker compose -f compose.example.yml exec ssh-gateway node bin/reset-admin.js
+```
+
+It generates a temporary administrator password, forces change and revokes that administrator's sessions and API keys, invalidating associated leases. Protect console output and sign in immediately. There is no HTTP password reset endpoint for lost administrator credentials. Stronger recovery/MFA remain release blockers.
+
+## SSH credential lifecycle
+
+Rotation generates a new managed key, retains old active key and verified pin, and switches only after successful test and explicit activation. Remove the displayed retired public key from remote authorized_keys. Revocation disables the identity, cancels affected local sessions/leases and removes the local private key; remote authorization must be removed separately. Cancel rotation also requires removal of its pending remote public key. Generate replacement re-enrolls a disabled draft, requiring verification again.
+
+## Troubleshooting
+
+| Symptom | Checks |
+| --- | --- |
+| Cannot sign in | Volume persisted? First password changed? Secure cookie matches HTTPS? Proxy Host preserved? |
+| SSH unavailable | Account and host enabled, remote network/port, correct username/key, independently verified pin |
+| Files unavailable | Live connected terminal and same authenticated session; switch/reconnect then retry |
+| MCP rejects request | Dedicated port 3001, scoped account-owned key, assignment, mode, active lease |
+| Approval remains pending | Manual/root/standing rules, provider disabled, risk/timeout, credential or config revision |
+| Discord unavailable | Bot token, guild/channel, private channel, mapping and trusted membership; use WebUI |
+| Interrupted/cancelled job | Check remote state before retry; detached remote processes may survive |
+
+Do not attach real logs, credentials, keys, hostnames, addresses or runtime data to public issues.

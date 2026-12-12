@@ -31,12 +31,12 @@ export default [
   },
   {
     files: ["src/**/*.js", "server.js"],
-    languageOptions: { ecmaVersion: 2024, sourceType: "commonjs", globals: Object.fromEntries("Buffer process console setTimeout clearTimeout setInterval clearInterval setImmediate clearImmediate URL URLSearchParams AbortSignal AbortController fetch Response Request Headers TextDecoder TextEncoder ReadableStream structuredClone queueMicrotask global globalThis".split(" ").map(n=>[n,"readonly"])) },
+    languageOptions: { ecmaVersion: 2024, sourceType: "commonjs", globals: Object.fromEntries("__dirname __filename Buffer process console setTimeout clearTimeout setInterval clearInterval setImmediate clearImmediate URL URLSearchParams AbortSignal AbortController fetch Response Request Headers TextDecoder TextEncoder ReadableStream structuredClone queueMicrotask global globalThis".split(" ").map(n=>[n,"readonly"])) },
     rules: {...rules,"no-undef":"error"}
   },
   {
     files: ["public/**/*.mjs"],
-    languageOptions: { ecmaVersion: 2024, sourceType: "module", globals: Object.fromEntries("document window location history navigator console setTimeout clearTimeout setInterval clearInterval requestAnimationFrame cancelAnimationFrame WebSocket Terminal FitAddon URL URLSearchParams FormData Option Event ResizeObserver Blob btoa atob fetch TextDecoder TextEncoder AbortController AbortSignal FileReader".split(" ").map(n=>[n,"readonly"])) },
+    languageOptions: { ecmaVersion: 2024, sourceType: "module", globals: Object.fromEntries("alert CustomEvent document window location history navigator console setTimeout clearTimeout setInterval clearInterval requestAnimationFrame cancelAnimationFrame WebSocket Terminal FitAddon URL URLSearchParams FormData Option Event ResizeObserver Blob btoa atob fetch TextDecoder TextEncoder AbortController AbortSignal FileReader".split(" ").map(n=>[n,"readonly"])) },
     rules: {...rules,"no-undef":"error"}
   }
 ];

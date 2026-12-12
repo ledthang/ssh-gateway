@@ -1,0 +1,51 @@
+# Access and MCP
+
+## Principals and authorization
+
+| Principal | Browser | SSH access |
+| --- | --- | --- |
+| Administrator | Full administration | All enabled accounts for interactive WebUI |
+| User | Workspace | Direct/group SSH account assignments |
+| Service account | No login | Assigned SSH accounts via scoped API keys |
+
+Old viewer records are disabled without elevating privileges. Assign a host's SSH account once to a user or group under Access. API keys inherit their owner's assignment, never expand it. Administrators' MCP keys also require explicit assignments. Keys have selected scopes, expiry (1–365 days) and one-time display. Revoke and replace a compromised key.
+
+Scopes: `web:read`, `ssh:connect`, `sftp:read`, `sftp:write`, `mcp:call`; administrative scopes are `hosts:manage`, `users:manage`, `agents:manage`. Scope selection cannot exceed the owner's current role. Browser SFTP requires the same live authenticated terminal session; scoped API clients can use separate SFTP connections subject to their account access. The MCP listener does not accept browser cookies or standalone legacy keys.
+
+## Execution policy
+
+After adding a service account, create an API key with `mcp:call`, save the credential securely, then grant SSH access to its owning account or group. In that account's Access tab select the key and configure its execution policy:
+
+| Mode | Rules |
+| --- | --- |
+| Denied | Reject MCP execution |
+| Temporary | Default for explicitly assigned SSH accounts; key-specific live lease (1–240 minutes) required |
+| Standing | Explicit opt-in, non-root only, one command and one distinct human approval per request; no AI/direct/cached approval |
+
+For temporary non-root access, standard policy permits deterministic safe operations and eligible classifier decisions; manual policy requires per-command human approval. Root requires a temporary lease and one-shot approval. Root username checks cannot determine remote UID aliases or sudo rights; use least-privileged accounts. Revoking an assignment, lease or credential invalidates affected execution state. Another lease does not revive an old approval.
+
+## MCP protocol
+
+Use POST /mcp on the dedicated listener, with an account-owned `sgk_` key and Authorization: Bearer header. JSON-RPC methods: initialize, ping, tools/list, tools/call, notifications/initialized. The initialize result includes server version. Tool schemas are authoritative via tools/list.
+
+| Tool | Purpose |
+| --- | --- |
+| list_hosts | List assigned enabled SSH accounts |
+| get_access_status | Effective mode and current lease |
+| request_access / get_access_request | Request and track human lease review |
+| execute / execute_batch | Submit command(s); batch 1–10 independent requests, not atomic |
+| get_job / get_approval_status | Poll job state and scoped results |
+| cancel_job | Cancel own pending/queued/running job |
+
+```sh
+curl -fsS http://127.0.0.1:3001/mcp \
+  -H "Authorization: Bearer $AGENT_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_hosts","arguments":{}}}'
+```
+
+`request_access` requires an existing temporary grant, identity_id, minutes (1–240), and purpose (monitoring, diagnostics, maintenance, other). Identical pending requests are deduplicated; expire after 15 minutes; five pending and ten submissions/hour per key. Reviewing or dismissing an access request does not create a lease: grant it separately in Access.
+
+Approval decisions are in Jobs & approvals. API keys cannot approve commands. Human WebUI and optional mapped Discord actions are described in [approval](approval.md). Results may be redacted after revocation.
+
+Job states include pending, queued, running, cancelling, completed, failed, denied, expired, timed_out, revoked, cancelled and interrupted. A cancelled or interrupted local process does not prove remote side effects were prevented. Reconcile before retrying.

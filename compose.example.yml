@@ -2,6 +2,8 @@ services:
   ssh-gateway:
     build: .
     restart: unless-stopped
+    init: true
+    stop_grace_period: 35s
     environment:
       DATA_DIR: /data
       WEB_SECURE_COOKIE: "${WEB_SECURE_COOKIE:-false}"

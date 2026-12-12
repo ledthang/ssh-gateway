@@ -35,3 +35,7 @@ The settings page manages the optional provider and displays the actual enforced
 
 ## Verification
 Use synthetic fixtures and review actual Chromium desktop/narrow screenshots, keyboard focus, error and empty states, multi-tab terminal/SFTP, and user/group/key workflows. Keep authorization fail-closed. CI and scanner findings are evidence, not proof of visual quality or production readiness.
+
+## Implementation ownership
+
+Page markup lives in `login.html`, `app.html` and `ui.html`. Shared auth, dialogs and DOM primitives live under `public/assets/shared`; workspace and administration modules own their respective workflows. `public/assets/styles/main.css` loads ordered stylesheet layers; preserve the cascade and consolidate redundant overrides when changing a component. The Web listener serves an explicit asset allowlist and disallows inline JavaScript. No framework or bundler is required.

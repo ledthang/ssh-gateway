@@ -2,7 +2,7 @@
 const http=require('node:http');
 const accessRequestModule=require('../access/requests');
 const {readWithLimit,send}=require('./response');
-function createMcp({one,many,err,str,num,hash,webAuth,activeAgent,allowed,activeLease,manualApproval,accessRequests,request,cancelJob,version}){
+function createMcp({one,many,err,str,num,hash,webAuth,activeAgent,allowed,activeLease,manualApproval,accessRequests,request,cancelJob,buildVersion}){
 const defs=[
  ['list_hosts','List identities granted to this agent',{type:'object',properties:{}}],
  ['get_access_status','Check access mode and current lease',{type:'object',properties:{identity_id:{type:'integer'}},required:['identity_id']}],
@@ -58,7 +58,7 @@ const mcpServer=http.createServer(async(req,res)=>{
    if(data.method==='notifications/initialized'){res.writeHead(202);return res.end();}
    if(!['initialize','ping','tools/list','tools/call'].includes(data.method))return send(res,200,{jsonrpc:'2.0',id:data.id,error:{code:-32601,message:'Method not found'}});
    let result;
-   if(data.method==='initialize')result={protocolVersion:'2025-03-26',serverInfo:{name:'ssh-gateway-mcp',version},capabilities:{tools:{}}};
+   if(data.method==='initialize')result={protocolVersion:'2025-03-26',serverInfo:{name:'ssh-gateway-mcp',version:buildVersion},capabilities:{tools:{}}};
    else if(data.method==='tools/list')result={tools:defs};
    else if(data.method==='ping')result={};
    else try{result={content:[{type:'text',text:JSON.stringify(tool(agent,data.params?.name,data.params?.arguments||{}))}]};}

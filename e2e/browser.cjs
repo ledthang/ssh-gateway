@@ -16,7 +16,7 @@ const {chromium}=require('playwright');
   browser=await chromium.launch({headless:true});const context=await browser.newContext({viewport:{width:1440,height:900}});
   const page=await context.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));
   await page.goto(base+'/');await page.waitForURL('**/login?next=%2F');
-  await page.locator('#loginForm').waitFor({state:'visible'});assert.equal(await page.locator('link[rel=icon]').getAttribute('href'),'/favicon.svg');assert.equal((await page.request.get(base+'/favicon.svg')).headers()['content-type'],'image/svg+xml');assert.equal(await page.locator('.version').innerText(),'v'+require('../package.json').version);
+  await page.locator('#loginForm').waitFor({state:'visible'});assert.equal(await page.locator('link[rel=icon]').getAttribute('href'),'/favicon.svg');assert.equal((await page.request.get(base+'/favicon.svg')).headers()['content-type'],'image/svg+xml');assert.equal(await page.locator('.version').innerText(),'v'+require('../server').config.buildVersion);
   assert.equal(await page.locator('#terminalArea').count(),0);
   fs.mkdirSync('browser-screenshots',{recursive:true});await page.screenshot({path:'browser-screenshots/login.png'});
   await page.locator('#username').fill('admin');await page.locator('#loginPassword').fill(bootstrap);

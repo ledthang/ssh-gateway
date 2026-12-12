@@ -2,7 +2,7 @@
 const http=require('node:http'),fs=require('node:fs');
 const {readWithLimit,send}=require('./response');
 const {LOGIN_UI,ADMIN_UI,APP_UI,publicAssets}=require('./assets');
-function createWeb({one,many,webAuth,audit,managed,accessRequests,adminAPI,getWebFeatures,handleSettings,version}){
+function createWeb({one,many,webAuth,audit,managed,accessRequests,adminAPI,getWebFeatures,handleSettings,buildVersion}){
 const server=http.createServer(async(req,res)=>{
  try {
   const url=new URL(req.url,'http://localhost'),pathname=url.pathname;
@@ -26,7 +26,7 @@ const server=http.createServer(async(req,res)=>{
    }
    res.writeHead(200,{'content-type':'text/html; charset=utf-8','cache-control':'no-store','x-frame-options':'DENY',
     'content-security-policy':"default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' ws: wss:; font-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"});
-   return res.end((pathname==='/login'?LOGIN_UI:pathname==='/'?APP_UI:ADMIN_UI).replaceAll('__APP_VERSION__',version));
+   return res.end((pathname==='/login'?LOGIN_UI:pathname==='/'?APP_UI:ADMIN_UI).replaceAll('__APP_VERSION__',buildVersion));
   }
   if(!pathname.startsWith('/api/'))return send(res,404,{error:'Not found'});
   if(req.method!=='GET'&&req.method!=='POST')return send(res,405,{error:'Method not allowed'});

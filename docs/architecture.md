@@ -1,0 +1,55 @@
+# Architecture
+
+The product is a single-instance browser-first SSH gateway with a separate optional MCP listener. It has no runtime frontend build step or external asset CDN. Node.js 22, SQLite, system OpenSSH, ssh2, ws and xterm are the principal runtime components.
+
+## Source ownership
+
+```text
+server.js                    Process entry / listeners
+src/
+  application.js             Composition root and service lifecycle
+  config.js                  Deployment config and build metadata
+  core/                      SQLite schema/migrations, validation, authorization
+  auth/identity.js           Users, groups, keys, sessions and CSRF
+  access/requests.js         Temporary-access request inbox
+  ssh/                       Managed credentials, verified transport, workspace,
+                             SFTP and telemetry
+  approval/                  Versioned policy, provider transport, verdict parser,
+                             Discord integration
+  services/                  Command execution, console, Discord decision bridge
+  http/                      Web/MCP listeners, admin/settings handlers,
+                             response helpers and exact asset manifest
+public/assets/
+  shared/                    Auth, dialogs, DOM helpers
+  workspace/                 State, explorer, terminal, files, telemetry, account
+  admin/                     State, navigation, editors, tables, resources,
+                             accounts, managed SSH, console and settings
+  styles/                    Ordered shared and feature stylesheet layers
+app.html / ui.html / login.html    Page markup only
+test/ / e2e/                 Unit, synthetic security and real SSH/browser tests
+bin/reset-admin.js            Local operator recovery
+docs/                        Operator and developer documentation
+```
+
+## Boundaries
+
+The composition root constructs SQLite storage, account auth, authorization, managed SSH, request inbox, execution services, HTTP and Discord integration. Dependencies are passed explicitly; the transport does not own policy. No general-purpose DI framework.
+
+- Web listener authenticates sessions or scoped keys, checks same-origin/CSRF on mutations, then dispatches by route and scope. Admin actions remain server-authorized, never authorized by the UI.
+- MCP listener accepts only scoped account-owned bearer credentials, validates before and after body read, and exposes only MCP/health routes. It cannot serve Web assets or terminal upgrades.
+- Core authorization resolves live principal, account/group assignment, identity and host enabled state, key execution mode, lease and distinct standing approver. Revocation invalidates dependent state.
+- Execution validates exact command bytes, checks policy and lease, reserves a job, then uses the bounded local worker queue. AI/Discord decisions bind to the immutable request and are revalidated before dispatch. Local SSH processes run with pinned host keys.
+- Browser PTY consumes a short-lived single-use ticket, uses ssh2 transport and revalidates live access. Browser SFTP opens a channel on the exact live terminal; scoped API-key SFTP has a separate connection. Telemetry uses a bounded separate channel.
+- Approval providers and Discord are optional outbound services. Their failures never grant authorization.
+
+## Data and lifecycle
+
+SQLite WAL database contains host/account records, principals, grants, leases, jobs, audits and encrypted provider configuration. Managed SSH keys and pinned host keys live on the private volume. Do not replay uncertain queued/running/cancelling commands on restart. Access revocation and process shutdown cannot guarantee remote process-tree termination.
+
+## UI composition
+
+HTML pages contain markup; native modules import shared DOM/auth/dialog primitives and domain-specific state. Page entry points initialize UI. The Web listener serves only exact manifest paths; self-only script CSP prohibits inline scripts. Stylesheets preserve ordered design-system and feature layers. See [DESIGN.md](../DESIGN.md) for the current UX contract.
+
+## Extending safely
+
+Add service logic to the owning domain, transport mapping to HTTP, and a unit/behavior test at the same boundary. Keep SQL mutations transactional when they affect permissions or audit. Never introduce a second independent authorization path. Add new browser assets explicitly to the manifest and syntax/lint checks. Maintain the canonical documentation and [security gate](release-readiness.md).

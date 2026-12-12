@@ -12,7 +12,7 @@ function renderPermissions(root,type,id){
  const target=section(root,'SSH access','permissionRows');
  if(type==='user'&&adminState.latestUsers.find(u=>u.id===id)?.role==='admin'){const note=text('p','Administrators have full interactive SSH access. MCP keys still require explicit assignments below.');note.className='description';target.before(note);}
  const items=adminState.latestGrants.filter(g=>g.subject_type===type&&g.subject_id===id).map(g=>({...g,account:accountName(g.identity_id),source:'Direct',direct:true}));
- if(type==='user'){const memberships=adminState.latestMembers.filter(m=>m.user_id===id);items.push(...latestGrants.filter(g=>g.subject_type==='group'&&memberships.some(m=>m.group_id===g.subject_id)).map(g=>({...g,account:accountName(g.identity_id),source:adminState.latestGroups.find(x=>x.id===g.subject_id)?.name||'Group',direct:false})));}
+ if(type==='user'){const memberships=adminState.latestMembers.filter(m=>m.user_id===id);items.push(...adminState.latestGrants.filter(g=>g.subject_type==='group'&&memberships.some(m=>m.group_id===g.subject_id)).map(g=>({...g,account:accountName(g.identity_id),source:adminState.latestGroups.find(x=>x.id===g.subject_id)?.name||'Group',direct:false})));}
  createTable('permissionRows',items,['account','source'],(g,td)=>{if(g.direct)td.append(button('Revoke',async()=>{if(await UI.confirm('Revoke SSH access?','This removes this direct assignment. Other group or direct assignments may still allow access. Execution state is revoked when effective access is lost.'))await action('/api/users/grant',{identity_id:g.identity_id,subject_type:g.subject_type,subject_id:g.subject_id,enabled:false});}));});
 }
 function renderKeyAccess(root,agent){

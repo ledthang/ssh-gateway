@@ -1,0 +1,24 @@
+# Release readiness
+
+This gateway is intended for controlled self-hosted use. A modular structure and green CI are necessary, not sufficient, for privileged production access.
+
+## Automated gate (per candidate revision)
+
+- [ ] Unit, syntax, lint and production dependency audit pass.
+- [ ] Isolated real SSH integration passes (including host-key verification, PTY and SFTP).
+- [ ] Chromium desktop/narrow flows pass; review actual sanitized screenshots, focus and errors.
+- [ ] Container boots with both health listeners, non-root data and first-run login.
+- [ ] Secret scan and manual public-safe diff review pass.
+
+## Operational and security gate
+
+- [ ] Independently review authorization, revocation races, migration, privilege escalation and resource bounds (#34, #26).
+- [ ] Protect managed SSH private keys at rest and define key recovery/rotation (#27).
+- [ ] Strengthen administrator authentication/recovery (MFA or equivalent controls; #32).
+- [ ] Perform backup/restore and upgrade/rollback exercise against isolated private data.
+- [ ] Verify real SSH fleet compatibility, browser session lifecycle and SFTP behavior (#29, #30, #37).
+- [ ] If enabled, calibrate real AI provider with labeled representative commands (#35), smoke-test actual Discord channel/bot (#36).
+- [ ] Define audit retention/export, monitor disk/resource limits, enforce network segmentation and TLS.
+- [ ] Record exact tested image digest, revision and outstanding accepted risk; approve deployment explicitly.
+
+Known limitations: single-process queue and SQLite storage; no distributed scheduling; no MFA/SSO; no encrypted managed SSH private-key vault; remote detached processes may survive local cancellation; MCP command policy is not a shell sandbox; audit has no tamper evidence/retention; optional providers may be unavailable. See SECURITY.md for threat model. The current CI is regression evidence, not a certification.
