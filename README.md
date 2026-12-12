@@ -50,7 +50,7 @@ The example binds the gateway only to `127.0.0.1:3000`, uses a named data volume
 4. Create an explicit `agent_id × identity_id` grant.
 5. Issue a time-limited lease. Even an enabled grant is insufficient without a live lease.
 6. Configure the MCP client with `Authorization: Bearer <agent-key>` and `http://127.0.0.1:3000/mcp`.
-7. Agent calls `list_hosts`, then `execute`. Requests requiring human approval appear in the UI. Agent checks results with `get_job`. Human approvals can be one-shot or give the **exact same command** a 15-minute grant (still requiring an active identity lease).
+7. Agent calls `list_hosts`, then `execute`. Requests requiring human approval appear in the UI. Agent checks results with `get_job`. Human approvals can be one-shot or grant the **exact same command** for up to 15 minutes, capped by the **original identity lease expiry**. Each command request is pinned to one specific lease; approval cannot be reused after that lease is revoked or expires, even if another lease for the same agent and SSH identity is later created. Revoking one lease does not revoke another agent or SSH user account's access.
 
 The administrator's `ADMIN_TOKEN` **must never** be supplied to an agent or MCP client.
 
