@@ -10,7 +10,7 @@ const {chromium}=require('playwright');
  settingsModule.install=(db,env,_fetch,dir)=>originalInstall(db,env,async url=>{
   assert.equal(url,endpoint);
   if(simulateFailure)return new Response(null,{status:503});
-  return Response.json({choices:[{finish_reason:'stop',message:{role:'assistant',content:'{"decision":"review"}'}}]});
+  return Response.json({choices:[{finish_reason:'stop',message:{role:'assistant',content:'{"classification":"unknown","risk_score":100,"reason":"uncertain"}'}}]});
  },dir);
  console.log=(...args)=>{const line=args.join(' ');if(line.startsWith('Password: '))bootstrap=line.slice(10);};
  const {server,db}=require('../server');

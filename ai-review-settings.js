@@ -1,6 +1,7 @@
 'use strict';
 const {createCipheriv,createDecipheriv,randomBytes}=require('node:crypto');
 const {readReviewDecision}=require('./ai-review-response');
+const approval=require('./command-approval');
 const fs=require('node:fs'),path=require('node:path'),net=require('node:net'),http=require('node:http'),https=require('node:https');
 const {Resolver}=require('node:dns/promises'),{Readable}=require('node:stream');
 
@@ -128,7 +129,7 @@ function install(db,env=process.env,fetcher=providerRequest,dir=env.DATA_DIR){
  };
  function summary(){
   const {secret,...state}=settings();
-  return {...state,can_store_secret:!!key(),secret_unavailable:state.has_secret&&secret===null};
+  return {...state,can_store_secret:!!key(),secret_unavailable:state.has_secret&&secret===null,policy_revision:approval.revision,max_auto_risk:approval.MAX_AUTO_RISK};
  }
  function save(data){
   if(!data||typeof data!=='object'||Array.isArray(data))bad('Invalid command approval settings');
@@ -170,15 +171,15 @@ function install(db,env=process.env,fetcher=providerRequest,dir=env.DATA_DIR){
   try{
    const response=await fetcher(config.endpoint,{method:'POST',redirect:'error',destination_ip:config.destination_ip,isCurrent:()=>unchanged(config),signal:AbortSignal.timeout(config.timeout_ms),
     headers:{'Content-Type':'application/json',...(config.secret?{'Authorization':'Bearer '+config.secret}:{})},
-    body:JSON.stringify({model:config.model,messages,temperature:0,max_tokens:50})});
+    body:JSON.stringify({model:config.model,messages,temperature:0,max_tokens:96})});
    return await readReviewDecision(response);
   }catch{return null;}finally{inFlight--;}
  }
  async function test(){
   const config=settings();
   if(!config.enabled)return {ok:false,error:'Reviewer is not ready. Check the saved configuration.'};
-  const decision=await query(config,[{role:'user',content:'Connection test. Return exactly {"decision":"review"}.'}]);
-  return decision==='review'?{ok:true}:{ok:false,error:'Provider did not return the expected bounded test response.'};
+  const decision=await query(config,[{role:'system',content:approval.prompt},{role:'user',content:'Connection test. Return exactly {"classification":"unknown","risk_score":100,"reason":"uncertain"}.'}]);
+  return decision?.classification==='unknown'&&decision.risk_score===100&&decision.reason==='uncertain'?{ok:true}:{ok:false,error:'Provider did not return the expected bounded test response.'};
  }
  function unchanged(config){
   const current=settings();

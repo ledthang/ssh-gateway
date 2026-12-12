@@ -92,7 +92,7 @@
   <div class="line wide"><button type="submit" class="primary">Save settings</button><button type="button" id="reviewerTest">Test saved connection</button><button type="button" id="reviewerRemoveKey" hidden>Remove saved key</button></div>
  </form>
  <p id="reviewerStatus" class="description" role="status" aria-live="polite"></p>
- <div class="approval-policy"><h3>Approval policy</h3><dl><dt>Eligible read-only commands</dt><dd>May be approved by the configured model, subject to server policy.</dd><dt>Risky or unknown commands</dt><dd>Require human approval unless already covered by an applicable explicit approval.</dd><dt>Provider unavailable</dt><dd>Requests requiring review remain pending for a human decision.</dd><dt>Root and standing access</dt><dd>Always require one-shot human approval. Root also requires a temporary lease.</dd><dt>Hard denials</dt><dd>Cannot be overridden by the model or an approval.</dd></dl><p class="description">These rules are enforced by the gateway. Manage pending requests in Jobs &amp; approvals.</p></div>
+ <div class="approval-policy"><h3>Approval policy</h3><p id="reviewerPolicyVersion" class="description"></p><dl><dt>Eligible read-only commands</dt><dd>Service enablement and bounded runtime-state queries only. A safe verdict at or below the risk limit may auto-approve.</dd><dt>Sensitive reads</dt><dd>Logs, environment, configuration and credential reads require human review unless explicitly approved.</dd><dt>Risky or unknown commands</dt><dd>Require human approval unless already covered by an applicable explicit approval.</dd><dt>Provider unavailable</dt><dd>Requests requiring review remain pending for a human decision.</dd><dt>Root and standing access</dt><dd>Always require one-shot human approval. Root also requires a temporary lease.</dd><dt>Hard denials</dt><dd>Cannot be overridden by the model or an approval.</dd></dl><p class="description">These rules are enforced by the gateway. Manage pending requests in Jobs &amp; approvals.</p></div>
 </section>
 
 <div id="tables"></div><div id="identityTables"></div><datalist id="hostFolders"></datalist></main></div>
@@ -284,14 +284,14 @@ async function action(route,data){
   return value;
  }catch(e){notify(e.message,true);return null;}
 }
-const columnLabels={access_mode:'Access mode',access_state:'Effective access',account_state:'Status',group:'Group',account_count:'Accounts',key_status:'Status',account:'SSH account',subject:'User or group',id:'ID',name:'Name',address:'Address',port:'Port',enabled:'Status',host_id:'Host',username:'Username',agent_id:'API key',identity_id:'SSH account',requested:'Requested access',expires:'Expires',revoked:'Revoked',command:'Command',status:'Status',ts:'Time',actor:'Actor',action:'Action',target:'Target',kind:'Type',role:'Role',must_change:'Password change',description:'Description',members:'Members',subject_type:'Type',subject_id:'User or group',scopes:'Scopes',groups:'Groups',source:'Source',user_id:'Owner'};
+const columnLabels={review_summary:'Risk review',access_mode:'Access mode',access_state:'Effective access',account_state:'Status',group:'Group',account_count:'Accounts',key_status:'Status',account:'SSH account',subject:'User or group',id:'ID',name:'Name',address:'Address',port:'Port',enabled:'Status',host_id:'Host',username:'Username',agent_id:'API key',identity_id:'SSH account',requested:'Requested access',expires:'Expires',revoked:'Revoked',command:'Command',status:'Status',ts:'Time',actor:'Actor',action:'Action',target:'Target',kind:'Type',role:'Role',must_change:'Password change',description:'Description',members:'Members',subject_type:'Type',subject_id:'User or group',scopes:'Scopes',groups:'Groups',source:'Source',user_id:'Owner'};
 const schema={
  hosts:['name','address','port','enabled'],
  identities:['host_id','username','enabled'],
  agents:['name','enabled'],
  grants:['agent_id','identity_id','mode'],
  leases:['agent_id','identity_id','expires'],
- jobs:['agent_id','identity_id','command','status'],
+ jobs:['agent_id','identity_id','command','review_summary','status'],
  audit:['ts','actor','action','target']
 };
 function button(label,onClick){
@@ -334,7 +334,7 @@ function render(state){
    });
   }
   section(root,views[adminView].title,'activityTable');
-  const items=state[adminView].map(j=>({...j,oneShot:j.access_mode==='standing'||state.identities.find(i=>i.id===j.identity_id)?.username==='root'||state.grants.some(g=>g.agent_id===j.agent_id&&g.identity_id===j.identity_id&&g.approval_mode==='manual'),agent_id:agentLabel(state.agents.find(a=>a.id===j.agent_id)),identity_id:state.identities.find(i=>i.id===j.identity_id)?identityLabel(state.identities.find(i=>i.id===j.identity_id)):j.identity_id}));
+  const items=state[adminView].map(j=>({...j,review_summary:j.review_reason?(j.classification+' · '+(j.risk_score??'—')+'/100 · '+j.review_reason.replaceAll('_',' ')):(j.status==='pending'?'Human review':'—'),oneShot:j.access_mode==='standing'||state.identities.find(i=>i.id===j.identity_id)?.username==='root'||state.grants.some(g=>g.agent_id===j.agent_id&&g.identity_id===j.identity_id&&g.approval_mode==='manual'),agent_id:agentLabel(state.agents.find(a=>a.id===j.agent_id)),identity_id:state.identities.find(i=>i.id===j.identity_id)?identityLabel(state.identities.find(i=>i.id===j.identity_id)):j.identity_id}));
   createTable('activityTable',items,schema[adminView],adminView==='jobs'?(j,td)=>{if(j.status==='pending'){td.append(button('Approve once',()=>action('/api/approvals',{job_id:j.id,approve:true})));if(!j.oneShot)td.append(button('Allow 15m',()=>action('/api/approvals',{job_id:j.id,approve:true,minutes:15})));td.append(button('Deny',()=>action('/api/approvals',{job_id:j.id,approve:false})));}if(['pending','queued','running'].includes(j.status))td.append(button('Cancel',()=>action('/api/jobs/cancel',{job_id:j.id})));}:null);
  }
  const pending=state.jobs.filter(j=>j.status==='pending').length+(state.access_requests||[]).filter(r=>r.status==='pending').length;$('pendingCount').hidden=!pending;$('pendingCount').textContent=pending;
@@ -584,6 +584,7 @@ function updateReviewerForm(){
 }
 function showReviewer(state){
  reviewerState=state;
+ $('reviewerPolicyVersion').textContent='Policy '+state.policy_revision+' · maximum auto-approval risk '+state.max_auto_risk+'/100 (fixed security limit)';
  $('reviewerMode').value=state.mode;
  $('reviewerEndpoint').value=state.endpoint||'';
  $('reviewerDestination').value=state.destination_ip||'';

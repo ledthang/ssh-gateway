@@ -40,8 +40,10 @@ test('safe commands require deterministic exact match',()=>{
  assert.equal(classify('systemctl is-active --help','operator'),'review');
 });
 test('AI review candidates are strictly bounded and exclude root',()=>{
- assert.equal(aiCandidate('systemctl status sshd.service --no-pager','operator'),true);
- assert.equal(aiCandidate('journalctl -u sshd.service -n 50 --no-pager','operator'),true);
+ assert.equal(aiCandidate('systemctl status sshd.service --no-pager','operator'),false);
+ assert.equal(aiCandidate('systemctl is-enabled sshd.service','operator'),true);
+ assert.equal(aiCandidate('journalctl -u sshd.service -n 50 --no-pager','operator'),false);
+ assert.equal(aiCandidate('systemctl show sshd.service --property=ActiveState,SubState --no-pager','operator'),true);
  assert.equal(aiCandidate('journalctl -u sshd.service -n 101 --no-pager','operator'),false);
  assert.equal(aiCandidate('systemctl status sshd.service --no-pager; reboot','operator'),false);
  assert.equal(aiCandidate('systemctl status sshd.service --no-pager','root'),false);
@@ -112,8 +114,11 @@ test('AI auto-approval is scoped to exact bounded read-only commands',async()=>{
  let decision='allow',providerCalls=0;
  const ai=http.createServer(async(req,res)=>{
   providerCalls++;
+  const chunks=[];for await(const chunk of req)chunks.push(chunk);
+  const input=JSON.parse(Buffer.concat(chunks)).messages[1].content;
+  assert.ok(!input.includes('sshd.service'),'provider receives operation shape only');
   res.writeHead(200,{'content-type':'application/json'});
-  res.end(JSON.stringify({choices:[{finish_reason:'stop',message:{role:'assistant',content:JSON.stringify({decision})}}]}));
+  res.end(JSON.stringify({choices:[{finish_reason:'stop',message:{role:'assistant',content:JSON.stringify(decision==='allow'?{classification:'safe',risk_score:10,reason:'read_only'}:{classification:'unknown',risk_score:100,reason:'uncertain'})}}]}));
  });
  await new Promise(resolve=>ai.listen(0,'127.0.0.1',resolve));
  configureReviewer('http://127.0.0.1:'+ai.address().port,'ci-reviewer');
@@ -125,7 +130,7 @@ test('AI auto-approval is scoped to exact bounded read-only commands',async()=>{
   adminAPI('POST','/api/toggle',{type:'identity',id:i,enabled:true});
   fixtureGrant({agent_id:a.id,identity_id:i,enabled:true});
   adminAPI('POST','/api/leases',{agent_id:a.id,identity_id:i,minutes:5});
-  const candidate=request(a.id,i,'systemctl status sshd.service --no-pager');
+  const candidate=request(a.id,i,'systemctl is-enabled sshd.service');
   for(let n=0;n<30;n++){
    const status=tool({id:a.id},'get_job',{job_id:candidate.job_id}).status;
    if(status!=='pending')break;
@@ -133,10 +138,12 @@ test('AI auto-approval is scoped to exact bounded read-only commands',async()=>{
   }
   assert.notEqual(tool({id:a.id},'get_job',{job_id:candidate.job_id}).status,'pending');
   decision='review';
-  const conservative=request(a.id,i,'journalctl -u sshd.service -n 10 --no-pager');
+  const conservative=request(a.id,i,'systemctl show sshd.service --property=ActiveState,SubState --no-pager');
   const verdict=()=>db.prepare('SELECT actor,action,target FROM audit WHERE actor=? AND action=? AND target=?').get('ai-reviewer','approval.review',conservative.job_id);
   for(let n=0;n<30&&!verdict();n++)await new Promise(resolve=>setTimeout(resolve,20));
   assert.deepEqual({...verdict()},{actor:'ai-reviewer',action:'approval.review',target:conservative.job_id});
+  const record=db.prepare('SELECT classification,risk_score,reason,policy_revision FROM command_reviews WHERE job_id=?').get(conservative.job_id);
+  assert.equal(record.risk_score,100);assert.equal(record.classification,'unknown');assert.match(record.policy_revision,/^v1-/);
   assert.equal(tool({id:a.id},'get_job',{job_id:conservative.job_id}).status,'pending');
   const harmful=request(a.id,i,'systemctl restart sshd.service');
   await new Promise(resolve=>setTimeout(resolve,80));
@@ -144,7 +151,7 @@ test('AI auto-approval is scoped to exact bounded read-only commands',async()=>{
   const callsBeforeStanding=providerCalls;
   fixtureGrant({agent_id:a.id,identity_id:i,mode:'standing'},'user:'+adminAccount.id);
   decision='allow';
-  const standing=request(a.id,i,'systemctl status sshd.service --no-pager');
+  const standing=request(a.id,i,'systemctl is-enabled sshd.service');
   assert.equal(standing.status,'pending_approval');
   await new Promise(resolve=>setTimeout(resolve,80));
   assert.equal(providerCalls,callsBeforeStanding,'standing command must never reach the reviewer');
@@ -385,13 +392,13 @@ test('hard deny wins even while an AI verdict is pending',async()=>{
   adminAPI('POST','/api/toggle',{type:'identity',id:identity,enabled:true});
   fixtureGrant({agent_id:agent,identity_id:identity,enabled:true});
   adminAPI('POST','/api/leases',{agent_id:agent,identity_id:identity,minutes:5});
-  const command='systemctl status example.service --no-pager';
+  const command='systemctl is-enabled example.service';
   const job=request(agent,identity,command);
   const wait=AbortSignal.timeout(5000);
   await Promise.race([contacted,new Promise((_,reject)=>wait.addEventListener('abort',()=>reject(wait.reason),{once:true}))]);
   adminAPI('POST','/api/command-policy/deny',{agent_id:agent,identity_id:identity,command,enabled:true});
   respond.writeHead(200,{'content-type':'application/json'});
-  respond.end(JSON.stringify({choices:[{finish_reason:'stop',message:{role:'assistant',content:'{"decision":"allow"}'}}]}));
+  respond.end(JSON.stringify({choices:[{finish_reason:'stop',message:{role:'assistant',content:'{"classification":"safe","risk_score":0,"reason":"read_only"}'}}]}));
   // Provider completion is asynchronous. The denied status must remain stable.
   const deadline=Date.now()+100;
   while(Date.now()<deadline){

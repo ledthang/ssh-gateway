@@ -16,7 +16,7 @@ function fixture(t,env={},fetcher){
  return {db,dir,settings,save:data=>settings.save({revision:settings.summary().revision,...data})};
 }
 function outcome(decision='review'){
- return Response.json({choices:[{finish_reason:'stop',message:{role:'assistant',content:JSON.stringify({decision})}}]});
+ return Response.json({choices:[{finish_reason:'stop',message:{role:'assistant',content:JSON.stringify(decision==='review'?{classification:'unknown',risk_score:100,reason:'uncertain'}:{classification:'safe',risk_score:10,reason:'read_only'})}}]});
 }
 test('fresh settings are disabled; legacy environment never becomes an active provider',t=>{
  const {settings:s,save}=fixture(t,{AI_REVIEW_URL:provider,AI_REVIEW_MODEL:'env-model',AI_REVIEW_KEY:exampleKey});
@@ -99,7 +99,7 @@ test('native transport pins address, preserves TLS identity, never follows redir
   hits++;
   if(mode==='redirect'){res.writeHead(302,{Location:'/unexpected'});res.end();return;}
   if(mode==='oversized'){res.writeHead(200,{'content-type':'application/json'});res.end('x'.repeat(17000));return;}
-  res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify({choices:[{finish_reason:'stop',message:{role:'assistant',content:'{"decision":"review"}'}}]}));
+  res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify({choices:[{finish_reason:'stop',message:{role:'assistant',content:'{"classification":"unknown","risk_score":100,"reason":"uncertain"}'}}]}));
  });
  await new Promise(resolve=>fixtureServer.listen(0,'127.0.0.1',resolve));
  t.after(async()=>{fixtureServer.closeAllConnections();await new Promise(resolve=>fixtureServer.close(resolve));});
@@ -111,7 +111,7 @@ test('native transport pins address, preserves TLS identity, never follows redir
   return http.request('http://127.0.0.1:'+fixtureServer.address().port,{...options,lookup:undefined},callback);
  };
  const call=()=>providerRequest(provider,{headers:{'Content-Type':'application/json'},body:'{}',signal:AbortSignal.timeout(1000)},{resolve4:async()=>['8.8.8.8'],request});
- assert.equal(await readReviewDecision(await call()),'review');
+ assert.deepEqual(await readReviewDecision(await call()),{classification:'unknown',risk_score:100,reason:'uncertain'});
  mode='redirect';assert.equal(await readReviewDecision(await call()),null);assert.equal(hits,2);
  mode='oversized';assert.equal(await readReviewDecision(await call()),null);assert.equal(hits,3);
  await assert.rejects(providerRequest(provider,{headers:{},body:'{}',signal:AbortSignal.timeout(1000),isCurrent:()=>false},{resolve4:async()=>['8.8.8.8'],request}),/changed before dispatch/);
