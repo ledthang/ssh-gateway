@@ -484,8 +484,14 @@ test('explicit host suspension attributes console revocation to the administrato
   const other=adminAPI('POST','/api/hosts',{name:'other-host',address:'other.example.com'},'user:1').id;
   const otherIdentity=adminAPI('POST','/api/identities',{host_id:other,username:'operator',key_path:'/fixture/key'}).id;
   const insert=db.prepare("INSERT INTO console_jobs(id,identity_id,status,created,owner_id,credential_source,credential_ref,stdout) VALUES(?,?,'completed',?,?,'key',?,'fixture-output')");
+  // Keep the unrelated result live even if the background monitor runs.
+  const actor=server.auth.authenticate({headers:{cookie:'sg_session='+token}});
+  const key=server.auth.api(actor,'/api/keys/create',{name:'fixture-console',scopes:['ssh:connect']});
+  adminAPI('POST','/api/toggle',{type:'host',id:other,enabled:true});
+  adminAPI('POST','/api/toggle',{type:'identity',id:otherIdentity,enabled:true});
+  server.auth.api(actor,'/api/users/grant',{identity_id:otherIdentity,subject_type:'user',subject_id:1,enabled:true});
   insert.run('fixture-result',identity,Date.now(),2,'99');
-  insert.run('fixture-unrelated',otherIdentity,Date.now(),1,'98');
+  insert.run('fixture-unrelated',otherIdentity,Date.now(),1,String(key.id));
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   const suspend=()=>fetch('http://127.0.0.1:'+server.address().port+'/api/toggle',{method:'POST',headers:{cookie:'sg_session='+token,'x-csrf-token':csrf,'content-type':'application/json'},body:JSON.stringify({type:'host',id:host,enabled:false})});
   assert.equal((await suspend()).status,200);
