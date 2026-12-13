@@ -218,3 +218,51 @@ test('pre-capability database cannot resurrect old leases, approvals or results 
   assert.equal(db.prepare('SELECT revoked FROM leases WHERE id=?').get(lease.id).revoked,1);
  }finally{if(app)await app.close();fs.rmSync(dir,{recursive:true,force:true});}
 });
+
+test('host owner only may share, read settings and manage credentials; admin suspension is independent',async()=>{
+ const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+ const {createApplication}=require('../src/application'),{loadConfig}=require('../src/config'),{hashPassword}=require('../src/auth/identity');
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'owner-boundary-fixture-'));let app;
+ try{
+  app=createApplication(loadConfig({DATA_DIR:dir}));const {db,server,adminAPI}=app,auth=server.auth;
+  const password='Synthetic_fixture_password_1234',hash=hashPassword(password);
+  db.prepare('UPDATE web_users SET password=?,must_change=0 WHERE id=1').run(hash);
+  const create=db.prepare("INSERT INTO web_users(username,password,kind,role,must_change) VALUES(?,?,'human','operator',0)");
+  const owner=Number(create.run('fixture-owner',hash).lastInsertRowid),shared=Number(create.run('fixture-shared',hash).lastInsertRowid);
+  const login=async username=>{let cookie;const result=await auth.login({headers:{}},{setHeader(_k,v){cookie=v.split(';')[0];}},{username,password});return {cookie,'x-csrf-token':result.csrf};};
+  const adminHeaders=await login('admin'),ownerHeaders=await login('fixture-owner'),sharedHeaders=await login('fixture-shared');
+  const adminActor=auth.authenticate({headers:adminHeaders});
+  const key=auth.api(adminActor,'/api/keys/create',{name:'fixture-manager',scopes:['hosts:manage','users:manage']});
+  const h=adminAPI('POST','/api/hosts',{name:'owned-fixture',address:'example.com'},'user:'+owner).id;
+  const other=adminAPI('POST','/api/hosts',{name:'admin-fixture',address:'other.example.com'},'user:1').id;
+  const id=adminAPI('POST','/api/identities',{host_id:h,username:'operator',key_path:'/fixture/key'}).id;
+  const root=adminAPI('POST','/api/identities',{host_id:h,username:'root',key_path:'/fixture/key'}).id;
+  const otherId=adminAPI('POST','/api/identities',{host_id:other,username:'operator',key_path:'/fixture/key'}).id;
+  await new Promise(r=>server.listen(0,'127.0.0.1',r));
+  const base='http://127.0.0.1:'+server.address().port;
+  const post=(route,headers,body)=>fetch(base+route,{method:'POST',headers:{...headers,'content-type':'application/json'},body:JSON.stringify(body)});
+  const grant={identity_id:id,subject_type:'user',subject_id:shared,enabled:true,capabilities:['ssh:connect']};
+  for(const headers of [adminHeaders,sharedHeaders,{authorization:'Bearer '+key.token}]){
+   assert.equal((await post('/api/users/grant',headers,grant)).status,403);
+   assert.equal((await post('/api/managed-ssh/generate',headers,{host_id:h,username:'fixture-new'})).status,403);
+   assert.equal((await fetch(base+'/api/hosts/settings?host_id='+h,{headers})).status,403);
+  }
+  assert.equal((await post('/api/hosts/share',ownerHeaders,{...grant,identity_id:otherId})).status,403);
+  assert.equal((await post('/api/hosts/share',ownerHeaders,{...grant,identity_id:root})).status,403);
+  assert.equal((await post('/api/hosts/share',ownerHeaders,grant)).status,200);
+  assert.equal(auth.hasIdentityPermission(shared,id,'ssh:connect'),true);
+  assert.equal(auth.hasIdentityPermission(owner,id,'ssh:connect'),false);
+  assert.equal((await post('/api/groups/member',ownerHeaders,{group_id:1,user_id:shared,enabled:true})).status,403);
+  const settings=await (await fetch(base+'/api/hosts/settings?host_id='+h,{headers:ownerHeaders})).json();
+  assert.equal(settings.host.owner_id,owner);assert.equal(settings.identities.some(i=>i.id===otherId),false);assert.equal(settings.grants.length,1);
+  assert.equal((await post('/api/hosts/update',adminHeaders,{id:h,name:'changed',address:'example.com',port:22,folder:''})).status,403);
+  assert.equal((await post('/api/hosts/update',ownerHeaders,{id:h,name:'changed',address:'other.example.com',port:22,folder:''})).status,409);
+  assert.equal((await post('/api/hosts/update',ownerHeaders,{id:h,name:'changed',address:'example.com',port:22,folder:''})).status,200);
+  assert.equal((await post('/api/toggle',adminHeaders,{type:'host',id:h,enabled:false})).status,200);
+  assert.equal((await post('/api/toggle',ownerHeaders,{type:'host',id:h,enabled:true})).status,403);
+  assert.equal((await post('/api/toggle',ownerHeaders,{type:'identity',id,enabled:true})).status,403);
+  assert.equal(db.prepare('SELECT suspended FROM hosts WHERE id=?').get(h).suspended,1);
+  assert.equal((await post('/api/hosts/share',ownerHeaders,{...grant,enabled:false})).status,200);
+  assert.equal(auth.hasIdentityPermission(shared,id),false);
+ }finally{if(app)await app.close();fs.rmSync(dir,{recursive:true,force:true});}
+});
