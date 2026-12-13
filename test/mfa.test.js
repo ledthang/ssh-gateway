@@ -9,16 +9,16 @@ test('administrator MFA gate, enrollment, replay and one-time recovery',async()=
  let app;try{
   app=createApplication(loadConfig({DATA_DIR:dir}));const auth=app.server.auth,db=app.db;
   const password='Synthetic_fixture_password_1234';db.prepare("UPDATE web_users SET must_change=0,password=? WHERE username='admin'").run(hashPassword(password));
-  const login=otp=>{let cookie;const res={setHeader(_k,v){cookie=v.split(';')[0];}};const result=auth.login({headers:{}},res,{username:'admin',password,otp});return {result,actor:auth.authenticate({headers:{cookie}})};};
-  const first=login();assert.equal(first.result.user.mfa_required,true);assert.equal(auth.scope(first.actor,'hosts:manage'),false);
-  assert.throws(()=>auth.api(first.actor,'/api/auth/mfa/start',{password:'wrong'}));
-  const {secret}=auth.api(first.actor,'/api/auth/mfa/start',{password});
+  const login=async otp=>{let cookie;const res={setHeader(_k,v){cookie=v.split(';')[0];}};const result=await auth.login({headers:{}},res,{username:'admin',password,otp});return {result,actor:auth.authenticate({headers:{cookie}})};};
+  const first=await login();assert.equal(first.result.user.mfa_required,true);assert.equal(auth.scope(first.actor,'hosts:manage'),false);
+  await assert.rejects(auth.apiHTTP(first.actor,'/api/auth/mfa/start',{password:'wrong'}));
+  const {secret}=await auth.apiHTTP(first.actor,'/api/auth/mfa/start',{password});
   let bits=0,value=0,bytes=[];for(const char of secret){value=(value<<5)|'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(char);bits+=5;if(bits>=8){bytes.push((value>>>(bits-8))&255);bits-=8;}}
   const key=Buffer.from(bytes),step=Math.floor(Date.now()/30000),otp=hotp(key,step);
-  const confirmed=auth.api(first.actor,'/api/auth/mfa/confirm',{otp});assert.equal(confirmed.recovery_codes.length,8);assert.equal(auth.stillActive(first.actor),false);
-  assert.throws(()=>login(),/Invalid username/);assert.throws(()=>login(otp),/Invalid username/);
-  const second=login(confirmed.recovery_codes[0]);assert.equal(second.result.user.mfa_enabled,true);assert.equal(auth.scope(second.actor,'hosts:manage'),true);
-  assert.throws(()=>login(confirmed.recovery_codes[0]),/Invalid username/);
+  const confirmed=await auth.apiHTTP(first.actor,'/api/auth/mfa/confirm',{otp});assert.equal(confirmed.recovery_codes.length,8);assert.equal(auth.stillActive(first.actor),false);
+  await assert.rejects(login(),/Invalid username/);await assert.rejects(login(otp),/Invalid username/);
+  const second=await login(confirmed.recovery_codes[0]);assert.equal(second.result.user.mfa_enabled,true);assert.equal(auth.scope(second.actor,'hosts:manage'),true);
+  await assert.rejects(login(confirmed.recovery_codes[0]),/Invalid username/);
   assert.equal(db.prepare('SELECT COUNT(*) n FROM web_mfa_recovery').get().n,7);
   assert.equal(Buffer.from(db.prepare('SELECT secret FROM web_mfa').get().secret).includes(key),false);key.fill(0);
   // Trusted local recovery must preserve MFA unless explicitly requested.

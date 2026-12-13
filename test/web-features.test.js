@@ -34,11 +34,12 @@ process.env.TEST_ADMIN_API_KEY=server.auth.api(adminAccount,'/api/keys/create',{
  };
  let ws=null;
  try{
-  const h=adminAPI('POST','/api/hosts',{name:'ci-web-host',address:'127.0.0.1',port:Number(process.env.TEST_SSH_PORT)}).id;
+  const h=adminAPI('POST','/api/hosts',{name:'ci-web-host',address:'127.0.0.1',port:Number(process.env.TEST_SSH_PORT)},'user:1').id;
   const i=adminAPI('POST','/api/identities',{host_id:h,username:'testoperator',key_path:process.env.TEST_SSH_KEY}).id;
   adminAPI('POST','/api/toggle',{type:'host',id:h,enabled:true});
   adminAPI('POST','/api/toggle',{type:'identity',id:i,enabled:true});
 
+  server.auth.api(adminAccount,'/api/users/grant',{identity_id:i,subject_type:'user',subject_id:adminAccount.id,enabled:true});
   // Group-granted service user can access only its approved SSH identity.
   const adminActor={id:1,role:'admin',kind:'human',enabled:1,must_change:0,source:'session'};
   const service=server.auth.api(adminActor,'/api/users',{username:'ci-reader',kind:'service',role:'operator'});
@@ -80,7 +81,13 @@ process.env.TEST_ADMIN_API_KEY=server.auth.api(adminAccount,'/api/keys/create',{
   const keys=parseKnownHostKeys(process.env.TEST_KNOWN_HOSTS,'127.0.0.1',Number(process.env.TEST_SSH_PORT));
   assert.ok(keys.length,'SSH host key must be pinned');
 
-  await post('/api/hosts/organize',{id:h,folder:'Test fixtures',favorite:true});
+  const organizationDenied=await fetch(base+'/api/hosts/organize',{method:'POST',headers:auth,body:JSON.stringify({id:h,folder:'Test fixtures',favorite:true})});assert.equal(organizationDenied.status,403);
+  const password='Synthetic_organization_fixture_password_1234';
+  db.prepare('UPDATE web_users SET password=?,must_change=0 WHERE id=1').run(require('../src/auth/identity').hashPassword(password));
+  const login=await fetch(base+'/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:'admin',password})});
+  assert.equal(login.status,200);
+  const logged=await login.json();
+  await post('/api/hosts/organize',{id:h,folder:'Test fixtures',favorite:true},{Cookie:login.headers.get('set-cookie').split(';')[0],'X-CSRF-Token':logged.csrf,'Content-Type':'application/json'});
   const state=await (await fetch(base+'/api/state',{headers:auth})).json();
   assert.equal(state.hosts.find(x=>x.id===h).folder,'Test fixtures');
   assert.equal(state.hosts.find(x=>x.id===h).favorite,1);
