@@ -106,6 +106,17 @@ const server=configureListener(http.createServer(listenerOptions,async(req,res)=
    if(req.method==='POST'&&['/api/users/update','/api/users/reset'].includes(pathname))getWebFeatures().revokeUserSessions(data.id,actorName(actor));
    return send(res,200,result);
   }
+  if(req.method==='POST'&&pathname==='/api/hosts/group-rename'){
+   if(!webAuth.liveHuman(actor))return send(res,403,{error:'Host owner session required'});
+   if(typeof data.from!=='string'||typeof data.to!=='string')return send(res,400,{error:'Invalid group name'});
+   const hosts=many('SELECT id FROM hosts WHERE folder=? AND archived=0',data.from.trim());
+   if(!hosts.length||hosts.some(h=>!webAuth.ownsHost(actor,h.id)))return send(res,403,{error:'Every affected host must be owned by the caller'});
+   return send(res,200,adminAPI(req.method,pathname,data,actorName(actor)));
+  }
+  if(req.method==='POST'&&pathname==='/api/hosts/organize'){
+   if(!webAuth.ownsHost(actor,data.id))return send(res,403,{error:'Host owner session required'});
+   return send(res,200,await getWebFeatures().handle(req,res,pathname,data,actor));
+  }
   const scope=pathname.startsWith('/api/sftp/')?(pathname==='/api/sftp/list'||pathname==='/api/sftp/stat'||pathname==='/api/sftp/download'?'sftp:read':'sftp:write'):
     pathname.startsWith('/api/terminal/')?'ssh:connect':
     pathname.startsWith('/api/console/')?'ssh:connect':
@@ -131,7 +142,7 @@ const server=configureListener(http.createServer(listenerOptions,async(req,res)=
    return send(res,200,adminAPI(req.method,pathname,data,'user:'+approver.id));
   }
   if(pathname.startsWith('/api/console/'))return send(res,200,consoleAPI(req.method,pathname,data,actor));
-  if(req.method==='POST'&&['/api/hosts','/api/hosts/group-rename'].includes(pathname)){
+  if(req.method==='POST'&&pathname==='/api/hosts'){
    if(actor.source!=='session'||actor.kind!=='human'||actor.role!=='admin'||!webAuth.stillActive(actor))return send(res,403,{error:'Human administrator session required'});
    return send(res,200,adminAPI(req.method,pathname,data,'user:'+actor.id));
   }
