@@ -6,7 +6,7 @@ const {LOGIN_UI,ADMIN_UI,APP_UI,publicAssets}=require('./assets');
 const {actorName}=require('../core/principal');
 const {reservedControl,isGrowth,storageError}=require('./control');
 const {ownerInbox}=require('../approval/owner-inbox');
-function createWeb({enrollment,one,many,webAuth,allowed,validJob,audit,managed,accessRequests,adminAPI,getWebFeatures,handleSettings,buildVersion,consoleAPI,retention}){
+function createWeb({enrollment,one,many,webAuth,allowed,validJob,describeApproval,audit,managed,accessRequests,adminAPI,getWebFeatures,handleSettings,buildVersion,consoleAPI,retention}){
 // Workspace inventory must never be derived from the administrative state:
  // avoid loading unrelated execution history, audit data or credential metadata.
  function workspaceState(actor){
@@ -106,11 +106,11 @@ const server=configureListener(http.createServer(listenerOptions,async(req,res)=
    if(!webAuth.liveHuman(actor))return send(res,403,{error:'Live human session required'});
    if(req.method==='POST')return send(res,200,accessRequests.resolve(actor,data));
    if(req.method!=='GET')return send(res,405,{error:'GET or POST required'});
-   return send(res,200,ownerInbox({many,webAuth,allowed,validJob},actor).access_requests);
+   return send(res,200,ownerInbox({many,webAuth,allowed,validJob,describeApproval},actor).access_requests);
   }
   if(pathname==='/api/owner/inbox'){
    if(req.method!=='GET')return send(res,405,{error:'GET required'});
-   return send(res,200,ownerInbox({many,webAuth,allowed,validJob},actor));
+   return send(res,200,ownerInbox({many,webAuth,allowed,validJob,describeApproval},actor));
   }
   if(pathname==='/api/hosts/transfer'){
    if(req.method!=='POST')return send(res,405,{error:'POST required'});

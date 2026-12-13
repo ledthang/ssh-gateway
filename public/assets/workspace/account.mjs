@@ -67,7 +67,9 @@ async function refreshRequests(payload){
    const section=node('section'),command=node('pre',row.command);
    command.style.whiteSpace='pre-wrap';command.style.overflowWrap='anywhere';
    section.style.overflowWrap='anywhere';
-   section.append(node('strong',row.account+'@'+row.host),node('p',row.address+' port '+row.port),
+   const phase=row.approval_phase==='reviewer_in_progress'?'AI review in progress':
+    row.approval_phase==='waiting_for_owner'?'Waiting for host owner':'Review status unavailable';
+   section.append(node('strong',row.account+'@'+row.host),node('p',phase),node('p',row.address+' port '+row.port),
     node('p',row.requester+' via '+row.key+' ('+row.mode+'). Expires '+new Date(row.expires).toLocaleString()+'.'),command);
    for(const [label,approve] of [['Approve once',true],['Deny',false]]){
     const button=node('button',label);button.type='button';

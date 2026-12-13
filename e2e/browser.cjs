@@ -230,6 +230,8 @@ const {chromium}=require('playwright');
    await readerPage.locator('.account-menu summary').click();
    await readerPage.locator('#openRequests').press('Enter');
    await readerPage.locator('#requestsList').getByText('fixture-request@fixture-reader-draft').first().waitFor();
+   await readerPage.locator('#requestsList').getByText('Waiting for host owner',{exact:true}).waitFor();
+   await readerPage.locator('#ownerRequests').getByText(/does not remember the command/).waitFor();
    await readerPage.screenshot({path:'browser-screenshots/owner-requests.png'});
    await readerPage.setViewportSize({width:390,height:844});
    await readerPage.screenshot({path:'browser-screenshots/owner-requests-narrow.png'});

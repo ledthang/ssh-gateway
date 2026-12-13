@@ -5,7 +5,7 @@ The gateway checks the live key, owner, SSH assignment, effective access policy,
 - A few exact non-root diagnostics are directly allowed under standard temporary policy.
 - The optional classifier may approve only normalized service enablement or bounded ActiveState/SubState operation shapes. Logs, general service status, arbitrary shell commands and sensitive reads require human review unless an exact valid human approval already exists.
 - Hard denials cannot be overridden. Root and standing require one-shot human approval. Only the live host owner may approve or deny a pending command. The owner must be independent of both the key recipient and its recorded human issuer.
-- Temporary non-root standard approvals can be reused for the exact command only, capped by the original live lease. The WebUI offers 15 minutes. Manual, root and standing approvals cannot be reused.
+- Temporary non-root standard approvals can be reused for the exact command only, capped by the original live lease. The owner inbox offers one-shot approval. Manual, root and standing approvals cannot be reused.
 
 The immutable built-in prompt is [COMMAND_APPROVAL.md](../COMMAND_APPROVAL.md). The classifier returns a structured classification, integer score (0–100) and reason code; safe/read_only at 0–20 may auto-approve within deterministic eligibility. The score is ordinal, not a calibrated probability. The provider receives only the operation shape, never literal service name, host, user or SSH credentials. Verdicts bind to the exact request/principal/destination/lease and policy/config revision and are rechecked before dispatch. Malformed, stale, risky or unavailable outcomes stay pending.
 
@@ -31,7 +31,7 @@ Only two operation shapes are eligible for model review. Negative fixtures check
 
 ## Owner inbox
 
-Open the Workspace account menu and select Owner inbox. Check the requester, key label, host, destination, SSH account and exact command before choosing Approve once or Deny. Reviewing or dismissing a temporary access request never grants a lease.
+Open the Workspace account menu and select Owner inbox. The inbox distinguishes an active AI review from a request waiting for its host owner. Check the requester, key label, host, destination, SSH account and exact command before choosing Approve once or Deny. Approve once does not remember the command. Reviewing or dismissing a temporary access request never grants a lease. In Administration, Jobs & approvals shows a recorded decision source when known; historical records are not inferred.
 
 Missing ownership, unknown issuance or conflicting roles leave human review unavailable until expiry. No administrator fallback is provided. Use a fresh key issued by an independent human session when provenance is missing. Ownership transfer invalidates pending work. Issuance records cannot detect copied credentials.
 
