@@ -48,3 +48,57 @@ $('selfPasswordForm').addEventListener('submit',async e=>{
 });
 
 export {refreshMyKeys};
+
+const requests=$('ownerRequests'),list=$('requestsList'),statusText=$('requestsStatus');
+let generation=0;
+async function refreshRequests(payload){
+ const current=++generation;
+ list.replaceChildren();
+ statusText.textContent=payload?'Saving…':'Loading…';
+ $('refreshRequests').disabled=true;
+ try{
+  if(payload)await api(payload.job_id?'/api/approvals':'/api/access-requests',payload);
+  if(current!==generation||!requests.open)return;
+  const {commands,access_requests:rows}=await api('/api/owner/inbox');
+  if(current!==generation||!requests.open)return;
+  statusText.textContent=rows.length||commands.length?'':'No pending requests.';
+  if(commands.length)list.append(node('h3','Commands'));
+  for(const row of commands){
+   const section=node('section'),command=node('pre',row.command);
+   command.style.whiteSpace='pre-wrap';command.style.overflowWrap='anywhere';
+   section.style.overflowWrap='anywhere';
+   section.append(node('strong',row.account+'@'+row.host),node('p',row.address+' port '+row.port),
+    node('p',row.requester+' via '+row.key+' ('+row.mode+'). Expires '+new Date(row.expires).toLocaleString()+'.'),command);
+   for(const [label,approve] of [['Approve once',true],['Deny',false]]){
+    const button=node('button',label);button.type='button';
+    button.onclick=async()=>{
+     if(current!==generation||!requests.open)return;
+     if(approve&&!await UI.confirm('Run this command once?',row.account+'@'+row.host+' — '+row.command))return;
+     if(current===generation&&requests.open)void refreshRequests({job_id:row.id,approve});
+    };
+    section.append(button,document.createTextNode(' '));
+   }
+   list.append(section);
+  }
+  if(rows.length)list.append(node('h3','Access requests'));
+  for(const row of rows){
+   const section=node('section');
+   section.append(node('h3',row.account+'@'+row.host),
+    node('p',row.requester+' requests '+row.minutes+' min for '+row.purpose+'. Expires '+new Date(row.expires).toLocaleString()+'.'));
+   for(const [label,decision] of [['Mark reviewed','reviewed'],['Dismiss','dismissed']]){
+    const button=node('button',label);button.type='button';
+    button.onclick=()=>{if(current===generation&&requests.open)void refreshRequests({request_id:row.id,decision});};
+    section.append(button,document.createTextNode(' '));
+   }
+   list.append(section);
+  }
+ }catch(e){if(current===generation)statusText.textContent=e.message;}
+ finally{if(current===generation)$('refreshRequests').disabled=false;}
+}
+$('openRequests').onclick=()=>{
+ $('openRequests').closest('details').open=false;
+ requests.showModal();void refreshRequests();
+};
+$('refreshRequests').onclick=()=>void refreshRequests();
+$('closeRequests').onclick=()=>requests.close();
+requests.onclose=()=>{if(!requests.open){generation++;list.replaceChildren();statusText.textContent='';$('signedIn').closest('summary').focus();}};

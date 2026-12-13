@@ -17,7 +17,7 @@ integration.install=options=>{bridge=options;discordService=install({...options,
 const log=console.log;let bootstrap;
 console.log=(...args)=>{const line=args.join(' ');if(line.startsWith('Password: '))bootstrap=line.slice(10);};
 const {server,db,adminAPI,request}=require('../server');console.log=log;integration.install=install;
-test('Discord configuration and shared approval dispatch use live human authorization and atomic audit',async()=>{
+test('Discord settings cannot disclose or decide commands and legacy deliveries retire',async()=>{
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const base='http://127.0.0.1:'+server.address().port,route='/api/settings/discord';
  const get=(path,headers)=>fetch(base+path,{headers});
@@ -47,20 +47,18 @@ test('Discord configuration and shared approval dispatch use live human authoriz
   server.auth.api(admin,'/api/users/grant',{subject_type:'user',subject_id:user.id,identity_id:identity,enabled:true});
   adminAPI('POST','/api/leases',{agent_id:agent.agent_id,identity_id:identity,minutes:5});
   const job=request(agent.agent_id,identity,command).job_id;
-  const decision={job_id:job,binding:bridge.inspect(job).binding,user_id:1,approve:true,discord_id:person,channel_id:channel,revision:1};
-  assert.ok(decision.binding);
-  assert.throws(()=>bridge.decide({...decision,revision:0}),/authorization changed/);
-  assert.throws(()=>bridge.decide({...decision,binding:'mismatch'}),/unavailable/);
-  assert.equal(bridge.decide(decision).status,'queued');
-  assert.throws(()=>bridge.decide(decision),/unavailable/);
-  assert.equal(db.prepare('SELECT status FROM jobs WHERE id=?').get(job).status,'failed','fixture SSH key is intentionally unavailable');
-  const audit=JSON.parse(db.prepare("SELECT target FROM audit WHERE action='approval.discord'").get().target);
-  assert.deepEqual(audit,{job,decision:'queued',discord_id:person,channel_id:channel});
+  const decision={job_id:job,binding:'fixture-binding',user_id:1,approve:true,discord_id:person,channel_id:channel,revision:1};
+  assert.equal(bridge.inspect(job),null);
+  assert.throws(()=>bridge.decide(decision),/host owner inbox/);
+  assert.throws(()=>adminAPI('POST','/api/approvals',decision,'user:1',decision),/Owner decision required/);
+  assert.equal(db.prepare('SELECT status FROM jobs WHERE id=?').get(job).status,'pending');
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM audit WHERE action='approval.discord'").get().n,0);
+  db.prepare("UPDATE jobs SET status='denied' WHERE id=?").run(job);
   assert.equal(db.prepare('SELECT count(*) n FROM command_grants').get().n,0,'no reusable approvals');
   const pending=request(agent.agent_id,identity,command).job_id;
-  const binding=bridge.inspect(pending).binding;
+  const binding=decision.binding;
   assert.equal((await post(route,{enabled:false,revision:1},headers)).status,200);
-  assert.throws(()=>bridge.decide({...decision,job_id:pending,binding}),/authorization changed/);
+  assert.throws(()=>bridge.decide({...decision,job_id:pending,binding}),/host owner inbox/);
   // Simulate an already queued approval awaiting an execution slot when settings changed.
   db.prepare('INSERT INTO discord_decisions VALUES(?,?,?,?,?,?)').run(pending,1,1,person,channel,binding);
   db.prepare("UPDATE jobs SET status='queued' WHERE id=?").run(pending);
@@ -68,8 +66,8 @@ test('Discord configuration and shared approval dispatch use live human authoriz
   while(Date.now()<deadline&&db.prepare('SELECT status FROM jobs WHERE id=?').get(pending).status!=='pending')await new Promise(resolve=>setTimeout(resolve,50));
   assert.equal(db.prepare('SELECT status FROM jobs WHERE id=?').get(pending).status,'pending');
   assert.equal(db.prepare('SELECT count(*) n FROM discord_decisions WHERE job_id=?').get(pending).n,0);
-  assert.equal((await post('/api/approvals',{job_id:pending,approve:false},headers)).status,200,'WebUI fallback remains authoritative');
-  assert.equal(db.prepare('SELECT status FROM jobs WHERE id=?').get(pending).status,'denied');
+  assert.equal((await post('/api/approvals',{job_id:pending,approve:false},headers)).status,403,'No administrator fallback on an unowned host');
+  assert.equal(db.prepare('SELECT status FROM jobs WHERE id=?').get(pending).status,'pending');
   const {createRetention,LIMITS}=require('../src/core/retention'),{err}=require('../src/core/validation');
   const one=(sql,...v)=>db.prepare(sql).get(...v),many=(sql,...v)=>db.prepare(sql).all(...v),exec=(sql,...v)=>db.prepare(sql).run(...v);
   const auditWrite=(actor,action,target)=>exec('INSERT INTO audit(ts,actor,action,target) VALUES(?,?,?,?)',Date.now(),actor,action,target);
@@ -77,7 +75,7 @@ test('Discord configuration and shared approval dispatch use live human authoriz
   exec('UPDATE jobs SET created=? WHERE id=?',Date.now()-8*86400000,job);
   exec('INSERT INTO discord_deliveries(job_id,revision,binding,exact,channel_id,message_id) VALUES(?,?,?,?,?,?)',job,1,decision.binding,1,channel,'100000000000000005');
   const ret=createRetention({DIR:dir,one,many,exec,transaction,audit:auditWrite,err,space:()=>LIMITS.reserveBytes+1024});ret.sweep();
-  assert.equal(one('SELECT command FROM jobs WHERE id=?',job).command,null);assert.equal(bridge.inspect(job).binding,null);
+  assert.equal(one('SELECT command FROM jobs WHERE id=?',job).command,null);assert.equal(bridge.inspect(job),null);
   assert.equal((await (await get(route,headers)).json()).cleanup_pending,1);
   await discordService.tick();assert.equal(retired.length,1);assert.equal((await (await get(route,headers)).json()).cleanup_pending,0);
  }finally{await server.shutdown();if(server.listening)await new Promise(resolve=>server.close(resolve));db.close();fs.rmSync(dir,{recursive:true,force:true});}

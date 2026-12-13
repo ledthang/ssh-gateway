@@ -1,6 +1,7 @@
 'use strict';
 
 const {randomUUID}=require('node:crypto');
+const {canResolveAccess}=require('../approval/owner-inbox');
 const ttl=15*60_000;
 const purposes=['monitoring','diagnostics','maintenance','other'];
 const idPattern=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -9,7 +10,7 @@ function validate(input,keys){
  if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(k=>!keys.includes(k)))
   fail('Invalid access request fields');
 }
-function install({db,one,many,exec,audit,allowed,admit=()=>{}}){
+function install({db,one,webAuth,exec,audit,allowed,admit=()=>{}}){
  db.exec(`CREATE TABLE IF NOT EXISTS access_requests(
   id TEXT PRIMARY KEY,agent_id INTEGER NOT NULL,identity_id INTEGER NOT NULL,
   minutes INTEGER NOT NULL,purpose TEXT NOT NULL,created INTEGER NOT NULL,expires INTEGER NOT NULL,
@@ -56,11 +57,6 @@ function install({db,one,many,exec,audit,allowed,admit=()=>{}}){
   if(!row||!allowed(agent,row.identity_id))fail('Access request not found',404);
   return view(row);
  }
- function list(){
-  expire(Date.now());
-  return many("SELECT * FROM access_requests ORDER BY (status='pending') DESC,created DESC LIMIT 200").map(row=>({...view(row),agent_id:row.agent_id,
-   status:row.status==='pending'&&!allowed(row.agent_id,row.identity_id)?'revoked':row.status}));
- }
  function resolve(actor,input){
   validate(input,['request_id','decision']);
   const {request_id:id,decision}=input;
@@ -68,10 +64,10 @@ function install({db,one,many,exec,audit,allowed,admit=()=>{}}){
   expire(Date.now());
   return transaction(()=>{
    const row=one('SELECT * FROM access_requests WHERE id=?',id);
-   if(!row||row.status!=='pending'||!allowed(row.agent_id,row.identity_id))fail('Access request is no longer pending',409);
+   if(!row||!canResolveAccess({one,webAuth},actor,id)||!allowed(row.agent_id,row.identity_id))fail('Access request is no longer pending',409);
    const result=exec("UPDATE access_requests SET status=? WHERE id=? AND status='pending' AND expires>?",decision,id,Date.now());
    if(result.changes!==1)fail('Access request is no longer pending',409);
-   audit(actor,'access.request.'+decision,id);
+   audit('user:'+actor.id,'access.request.'+decision,id);
    return view({...row,status:decision});
   });
  }
@@ -80,6 +76,6 @@ function install({db,one,many,exec,audit,allowed,admit=()=>{}}){
   else if(agent!==null)exec("UPDATE access_requests SET status='revoked' WHERE status='pending' AND agent_id=?",agent);
   else if(identity!==null)exec("UPDATE access_requests SET status='revoked' WHERE status='pending' AND identity_id=?",identity);
  }
- return {submit,lookup,list,resolve,revoke};
+ return {submit,lookup,resolve,revoke};
 }
 module.exports={install,purposes};

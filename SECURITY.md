@@ -39,13 +39,19 @@ A passing CI run and a clean manual review do not certify production security.
 
 Run `npm ci --ignore-scripts` and `npm run lint` from the repository root. CI applies the same rules to standalone JavaScript in the service, browser helpers, CLI, and tests. ESLint checks selected JavaScript hazards, including dynamic evaluation and undefined references in backend and native browser modules. HTML pages contain no inline executable scripts; the Web listener enforces a self-only script CSP. Static checks do not replace a security assessment.
 
+## Owner inbox
+
+GET `/api/owner/inbox` returns pending metadata to live human owner sessions. It excludes the credential recipient and the human who issued the key. Issuance through a management key and older credentials have no verified human issuer and are omitted. A copied bearer token authenticates as the same key. The gateway cannot identify an unrecorded holder or prove that a reviewer never obtained a copy. Keep service keys under separate custody from the host owner. If custody is uncertain, revoke the key before further review. This invalidates all copies, queued work, leases and remembered approvals for that agent. Review the service account's existing shares before issuing a replacement because account permissions are shared across its keys. A replacement does not inherit the prior agent's lease or remembered decisions. Check remote effects separately if execution already started.
+
+The inbox projection is read-only. GET and POST `/api/access-requests` list and acknowledge eligible temporary access requests. Resolution rechecks the live owner, issuer, recipient, expiry and effective access inside the write transaction. Neither review nor dismissal issues a lease or grants access. It returns up to 200 candidates per queue before live access checks and includes the exact command for eligible owners while omitting output and credential IDs. POST `/api/approvals` requires a live independent owner session with CSRF protection. Decisions recheck the pending request and current authority in a transaction. Dispatch verifies the original request binding, approver, effective access and lease. Reusable decisions are also destination-bound.
+
 ## MCP command policy
 
 A valid agent credential and enabled identity assignment are prerequisites. Temporary access also requires a live lease; explicitly granted standing access is non-root and one-shot human-approved. Command approval never creates access. A hard denial takes precedence over the
 built-in exact read-only rules, the optional reviewer and human approvals.
 Commands containing ASCII control characters are rejected. Complex commands never
 qualify for automatic approval by the built-in classifier or reviewer; they need
-explicit human approval. A distinct human administrator may opt to reuse eligible temporary approval for the exact command on that lease, up to its expiry.
+explicit human approval. An independent host owner may opt to reuse eligible temporary approval for the exact command on that lease, up to its expiry.
 
 A human administrator with a browser session and CSRF token can set or remove an
 exact deny with `POST /api/command-policy/deny` and the JSON fields `agent_id`,
@@ -56,7 +62,7 @@ records the administrator and scope, not the command. Adding a deny invalidates
 matching pending jobs, queued jobs and remembered approvals, and terminates any
 matching local SSH process. Removing it does not revive previous approvals.
 
-The same administrator can set a more restrictive, per-job human approval mode
+An administrator can set a more restrictive, per-job human approval mode
 with `POST /api/command-policy/mode` and JSON fields `agent_id`, `identity_id`
 and `mode` (`manual` or `standard`). Manual mode disables built-in auto-allow,
 reviewer auto-approval and approval reuse. Standard retains the bounded default
@@ -78,7 +84,7 @@ Only authenticated human administrators can configure the provider; saved creden
 
 ## Discord user approval
 
-Discord is an optional trusted external approval channel. The outbound bot uses fixed Discord HTTPS/WSS endpoints, no inbound webhook, and verifies guild, channel, message, bot identity, mapped live human administrator, exact request binding, and one-shot status before dispatch. The configured channel must deny @everyone View Channel, but this does not prove all other roles are trusted; restrict membership and treat explicit disclosure entries as externally shared data. Arbitrary commands are not sent. Disabling, changing configuration or removing a token invalidates old buttons. Previously delivered content cannot be recalled reliably; WebUI remains authoritative. Protect bot credentials, Discord accounts, and the data volume. Real guild validation and independent security review remain required.
+The Discord bridge supplies no command data and rejects decisions. Existing messages may remain visible. Outbound configuration and connection tests are separate from approval authority.
 
 ## Residual risks and release gate
 

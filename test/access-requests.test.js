@@ -14,6 +14,8 @@ function fixtureGrant(data,actor){
 }
 function fixtureKey(name){
  const actor={id:1,role:'admin',kind:'human',enabled:1,must_change:0,source:'session'};
+ actor.sessionHash='fixture-session';
+ db.prepare("INSERT OR IGNORE INTO web_sessions VALUES(?,1,'fixture',?)").run(actor.sessionHash,Date.now()+60000);
  const owner=server.auth.api(actor,'/api/users',{username:name,kind:'service',role:'operator'}).user;
  const key=server.auth.api(actor,'/api/keys/create',{user_id:owner.id,name:'mcp',scopes:['mcp:call'],expires_days:1});
  return {...key,keyId:key.id,id:key.agent_id,ownerId:owner.id};
@@ -36,6 +38,8 @@ test('access requests are bounded and isolated; only a human can resolve, and no
  adminAPI('POST','/api/toggle',{type:'identity',id:identity,enabled:true});
  const setGrant=enabled=>fixtureGrant({agent_id:agent.id,identity_id:identity,enabled});
  setGrant(true);
+ const ownerId=Number(db.prepare("INSERT INTO web_users(username,password,kind,role) VALUES('fixture-owner',?,'human','operator')").run(hashPassword('synthetic-inbox-passphrase')).lastInsertRowid);
+ db.prepare('INSERT OR REPLACE INTO host_ownership VALUES(?,?,?)').run(host,ownerId,Date.now());
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  await new Promise(resolve=>mcpServer.listen(0,'127.0.0.1',resolve));
  const webURL='http://127.0.0.1:'+server.address().port,mcpURL='http://127.0.0.1:'+mcpServer.address().port;
@@ -70,11 +74,15 @@ test('access requests are bounded and isolated; only a human can resolve, and no
  assert.equal((await send(webURL,'/api/access-requests',resolution,authHeader(adminKey))).status,403);
  const login=await send(webURL,'/api/auth/login',{username:'admin',password:'synthetic-inbox-passphrase'});
  assert.equal(login.status,200);
- const cookie=login.headers.get('set-cookie').split(';')[0],{csrf}=await login.json(),headers={Cookie:cookie,'X-CSRF-Token':csrf,Origin:webURL};
+ const adminHeaders={Cookie:login.headers.get('set-cookie').split(';')[0],'X-CSRF-Token':(await login.json()).csrf,Origin:webURL};
+ assert.deepEqual(await (await send(webURL,'/api/access-requests',undefined,adminHeaders)).json(),[]);
+ assert.equal((await send(webURL,'/api/access-requests',resolution,adminHeaders)).status,409);
+ const ownerLogin=await send(webURL,'/api/auth/login',{username:'fixture-owner',password:'synthetic-inbox-passphrase'});
+ const cookie=ownerLogin.headers.get('set-cookie').split(';')[0],{csrf}=await ownerLogin.json(),headers={Cookie:cookie,'X-CSRF-Token':csrf,Origin:webURL};
  assert.equal((await send(webURL,'/api/access-requests',resolution,{Cookie:cookie})).status,403);
  const list=await send(webURL,'/api/access-requests',undefined,headers);
  assert.equal(list.status,200);
- assert.equal((await list.json())[0].request_id,ticket.request_id);
+ assert.equal((await list.json())[0].id,ticket.request_id);
  const reviewed=await send(webURL,'/api/access-requests',resolution,headers);
  assert.equal(reviewed.status,200);
  assert.equal((await reviewed.json()).status,'reviewed');
@@ -83,7 +91,7 @@ test('access requests are bounded and isolated; only a human can resolve, and no
  assert.equal(data(await call('get_access_status',{identity_id:identity})).active_lease,false);
  assert.equal(db.prepare('SELECT COUNT(*) n FROM leases').get().n,0);
  assert.equal(db.prepare('SELECT COUNT(*) n FROM jobs').get().n,0);
- assert.equal(db.prepare("SELECT actor FROM audit WHERE action='access.request.reviewed' AND target=?").get(ticket.request_id).actor,'user:1');
+ assert.equal(db.prepare("SELECT actor FROM audit WHERE action='access.request.reviewed' AND target=?").get(ticket.request_id).actor,'user:'+ownerId);
  const expiring=data(await call('request_access',input));
  db.prepare('UPDATE access_requests SET expires=? WHERE id=?').run(Date.now()-1000,expiring.request_id);
  assert.equal(data(await call('get_access_request',{request_id:expiring.request_id})).status,'expired');

@@ -19,7 +19,9 @@ function fixtureGrant(data,actor){
  return adminAPI('POST','/api/grants',data,actor);
 }
 function fixtureKey(name){
- const actor={id:1,role:'admin',kind:'human',enabled:1,must_change:0,source:'session'};
+ db.prepare("INSERT OR IGNORE INTO web_users(username,kind,role) VALUES('fixture-issuer','human','admin')").run();
+ const actor={...db.prepare("SELECT * FROM web_users WHERE username='fixture-issuer'").get(),source:'session',sessionHash:'fixture-issuer'};
+ db.prepare("INSERT OR REPLACE INTO web_sessions VALUES(?,?,'fixture',?)").run(actor.sessionHash,actor.id,Date.now()+600000);
  const owner=server.auth.api(actor,'/api/users',{username:name,kind:'service',role:'operator'}).user;
  const key=server.auth.api(actor,'/api/keys/create',{user_id:owner.id,name:'mcp',scopes:['mcp:call'],expires_days:1});
  return {...key,keyId:key.id,id:key.agent_id,ownerId:owner.id};
@@ -29,7 +31,7 @@ function fixtureKey(name){
  await new Promise(r=>mcpServer.listen(0,'127.0.0.1',r));
  const url='http://127.0.0.1:'+mcpServer.address().port+'/mcp';
  try{
-  const h=adminAPI('POST','/api/hosts',{name:'ci-example',address:'127.0.0.1',port:Number(process.env.TEST_SSH_PORT)}).id;
+  const h=adminAPI('POST','/api/hosts',{name:'ci-example',address:'127.0.0.1',port:Number(process.env.TEST_SSH_PORT)},'user:1').id;
   const i=adminAPI('POST','/api/identities',{host_id:h,username:'testoperator',key_path:process.env.TEST_SSH_KEY}).id;
   const a=fixtureKey('ci-agent');
   adminAPI('POST','/api/toggle',{type:'host',id:h,enabled:true});

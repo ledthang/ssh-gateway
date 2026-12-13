@@ -1,7 +1,7 @@
 'use strict';
 const path=require('node:path');
 const {createHostLifecycle}=require('../services/host-lifecycle');
-function createAdminAPI({one,many,exec,audit,transaction,uuid,hash,err,str,num,webAuth,managed,target,activeAgent,allowed,humanAdmin,standingReviewer,validJob,executionPolicies,clearStanding,revoke,revokeLease,invalidCommand,hardDenied,manualApproval,running,terminate,execute,cancelJob,revokeConsole,getWebFeatures,retention}){
+function createAdminAPI({one,many,exec,audit,transaction,uuid,hash,err,str,num,webAuth,managed,target,activeAgent,allowed,humanAdmin,reviewOwner,destinationBinding,validJob,executionPolicies,clearStanding,revoke,revokeLease,invalidCommand,hardDenied,manualApproval,running,terminate,execute,cancelJob,revokeConsole,getWebFeatures,retention}){
 const lifecycle=createHostLifecycle({one,many,exec,audit,transaction,str,num,err,managed,clearStanding,revoke,revokeConsole,getWebFeatures});
 const atomicRoutes=new Set(['/api/hosts','/api/hosts/transfer','/api/identities','/api/grants','/api/toggle','/api/leases','/api/leases/revoke']);
 function adminAPI(method,route,d,actor='admin',source=null){
@@ -13,7 +13,7 @@ function dispatch(method,route,d,actor,source){
   hosts:many('SELECT h.*,o.owner_id,u.username AS owner_name FROM hosts h LEFT JOIN host_ownership o ON o.host_id=h.id LEFT JOIN web_users u ON u.id=o.owner_id WHERE h.archived=0'),identities:many('SELECT id,host_id,username,enabled FROM identities WHERE archived=0'),
   agents:many('SELECT a.id,a.name,a.enabled,k.id key_id,k.user_id,k.name key_name,k.expires key_expires,k.revoked key_revoked,u.username owner_name FROM agents a JOIN web_keys k ON k.agent_id=a.id JOIN web_users u ON u.id=k.user_id'),grants:executionPolicies(),
   leases:many('SELECT * FROM leases WHERE revoked=0 AND expires>?',Date.now()),
-  jobs:many('SELECT j.id,j.agent_id,j.identity_id,j.command,j.status,j.created,j.expires,j.exit_code,j.access_mode,r.classification,r.risk_score,r.reason review_reason,r.policy_revision FROM jobs j LEFT JOIN command_reviews r ON r.job_id=j.id ORDER BY j.created DESC LIMIT 100'),
+  jobs:many('SELECT j.id,j.agent_id,j.identity_id,j.command,j.status,j.created,j.expires,j.exit_code,j.access_mode,r.classification,r.risk_score,r.reason review_reason,r.policy_revision FROM jobs j LEFT JOIN command_reviews r ON r.job_id=j.id WHERE j.status<>\'pending\' ORDER BY j.created DESC LIMIT 100'),
   storage:retention.status(),audit:many('SELECT * FROM audit ORDER BY id DESC LIMIT 100'),managed_ssh:managed.metadata()};
  if(method!=='POST')err('Not found',404);
  const lifecycleResult=lifecycle(route,d,actor);if(lifecycleResult)return lifecycleResult;
@@ -146,31 +146,26 @@ function dispatch(method,route,d,actor,source){
   return{ok:true};
  }
  if(route==='/api/approvals'){
-  const id=str(d.job_id,80),j=one("SELECT * FROM jobs WHERE id=? AND status='pending'",id);if(!j)err('Pending request not found',404);
-  if(j.expires<=Date.now())err('Approval expired',409);
-  const t=allowed(j.agent_id,j.identity_id),status=d.approve===true?'queued':'denied';
-  if(status==='queued'&&!validJob(j,t,false))err('Access revoked',403);
-  if(status==='queued'&&hardDenied(j.agent_id,j.identity_id,j.command))err('Command denied by policy',403);
-  let approver=null;
-  if(status==='queued'){
-   if(j.access_mode==='standing'&&d.minutes!==undefined)err('Standing access approvals are one-shot');
-   approver=humanAdmin(actor);
-   if(!standingReviewer(j.agent_id,approver))err('A distinct human administrator must approve the command',403);
-  }
+  if(source||typeof d.approve!=='boolean')err('Owner decision required',403);
+  const id=str(d.job_id,80),status=d.approve?'queued':'denied';
   transaction(()=>{
+  const j=one("SELECT * FROM jobs WHERE id=? AND status='pending'",id);if(!j)err('Pending request not found',404);
+  if(j.expires<=Date.now())err('Approval expired',409);
+  const t=allowed(j.agent_id,j.identity_id);
+  const uid=typeof actor==='string'&&/^user:([1-9][0-9]*)$/.exec(actor);
+  const approver=uid&&Number(uid[1]);
+  if(!j.request_binding||!validJob(j,t,false)||!reviewOwner(j.agent_id,j.identity_id,approver,j.created))err('Independent host owner required',403);
+  if(status==='queued'&&hardDenied(j.agent_id,j.identity_id,j.command))err('Command denied by policy',403);
+  if(status==='queued'&&j.access_mode==='standing'&&d.minutes!==undefined)err('Standing access approvals are one-shot');
    const changed=exec("UPDATE jobs SET status=?,standing_approver=?,approval_user=? WHERE id=? AND status='pending' AND expires>?",status,j.access_mode==='standing'?approver:null,approver,id,Date.now());
    if(changed.changes!==1)err('Pending request not found or expired',409);
    if(status==='queued'&&d.minutes!==undefined){
     if(t.username==='root')err('Root approvals are one-shot');
     if(manualApproval(j.agent_id,j.identity_id))err('Manual policy requires a separate approval for each job',409);
     const minutes=num(d.minutes,1,240);
-    exec('INSERT INTO command_grants(agent_id,identity_id,command_hash,expires,lease_id,approval_user) VALUES(?,?,?,?,?,?) ON CONFLICT(agent_id,identity_id,command_hash) DO UPDATE SET expires=excluded.expires,lease_id=excluded.lease_id,approval_user=excluded.approval_user',j.agent_id,j.identity_id,hash(j.command),Math.min(Date.now()+minutes*60000,one('SELECT expires FROM leases WHERE id=?',j.lease_id).expires),j.lease_id,approver);
+    exec('INSERT INTO command_grants(agent_id,identity_id,command_hash,expires,lease_id,approval_user,destination_binding) VALUES(?,?,?,?,?,?,?) ON CONFLICT(agent_id,identity_id,command_hash) DO UPDATE SET expires=excluded.expires,lease_id=excluded.lease_id,approval_user=excluded.approval_user,destination_binding=excluded.destination_binding',j.agent_id,j.identity_id,hash(j.command),Math.min(Date.now()+minutes*60000,one('SELECT expires FROM leases WHERE id=?',j.lease_id).expires),j.lease_id,approver,destinationBinding(j.agent_id,t));
    }
    audit(actor,'approval.'+status,id);
-   if(source){
-    if(status==='queued')exec('INSERT INTO discord_decisions(job_id,revision,user_id,discord_id,channel_id,binding) VALUES(?,?,?,?,?,?)',id,source.revision,source.user_id,source.discord_id,source.channel_id,source.binding);
-    audit(actor,'approval.discord',JSON.stringify({job:id,decision:status,discord_id:source.discord_id,channel_id:source.channel_id}));
-   }
   });
   if(status==='queued')void execute(id);return{status};
  }

@@ -4,7 +4,8 @@ const {readWithLimit,send,listenerOptions,gate,configureListener}=require('./res
 const {LOGIN_UI,ADMIN_UI,APP_UI,publicAssets}=require('./assets');
 const {actorName}=require('../core/principal');
 const {reservedControl,isGrowth,storageError}=require('./control');
-function createWeb({one,many,webAuth,audit,managed,accessRequests,adminAPI,getWebFeatures,handleSettings,buildVersion,consoleAPI,retention}){
+const {ownerInbox}=require('../approval/owner-inbox');
+function createWeb({one,many,webAuth,allowed,validJob,audit,managed,accessRequests,adminAPI,getWebFeatures,handleSettings,buildVersion,consoleAPI,retention}){
 // Workspace inventory must never be derived from the administrative state:
  // avoid loading unrelated execution history, audit data or credential metadata.
  function workspaceState(actor){
@@ -83,6 +84,21 @@ const server=configureListener(http.createServer(listenerOptions,async(req,res)=
    if(!webAuth.scope(actor,'web:read')||!webAuth.stillActive(actor))return send(res,403,{error:'Permission denied'});
    return send(res,200,workspaceState(actor));
   }
+  if(pathname==='/api/approvals'){
+   if(req.method!=='POST')return send(res,405,{error:'POST required'});
+   if(!webAuth.liveHuman(actor))return send(res,403,{error:'Human owner session required'});
+   return send(res,200,adminAPI('POST',pathname,data,'user:'+actor.id));
+  }
+  if(pathname==='/api/access-requests'){
+   if(!webAuth.liveHuman(actor))return send(res,403,{error:'Live human session required'});
+   if(req.method==='POST')return send(res,200,accessRequests.resolve(actor,data));
+   if(req.method!=='GET')return send(res,405,{error:'GET or POST required'});
+   return send(res,200,ownerInbox({many,webAuth,allowed,validJob},actor).access_requests);
+  }
+  if(pathname==='/api/owner/inbox'){
+   if(req.method!=='GET')return send(res,405,{error:'GET required'});
+   return send(res,200,ownerInbox({many,webAuth,allowed,validJob},actor));
+  }
   if(pathname==='/api/hosts/transfer'){
    if(req.method!=='POST')return send(res,405,{error:'POST required'});
    if(!webAuth.liveHuman(actor)||actor.role!=='admin')return send(res,403,{error:'Human administrator session required'});
@@ -143,24 +159,14 @@ const server=configureListener(http.createServer(listenerOptions,async(req,res)=
     pathname.startsWith('/api/terminal/')?'ssh:connect':
     pathname.startsWith('/api/console/')?'ssh:connect':
     pathname==='/api/state'?'web:read':
-    pathname.startsWith('/api/agents')||pathname.startsWith('/api/leases')||pathname.startsWith('/api/grants')||pathname.startsWith('/api/approvals')||pathname.startsWith('/api/command-policy/')||pathname==='/api/access-requests'||pathname==='/api/jobs/cancel'?'agents:manage':
+    pathname.startsWith('/api/agents')||pathname.startsWith('/api/leases')||pathname.startsWith('/api/grants')||pathname.startsWith('/api/approvals')||pathname.startsWith('/api/command-policy/')||pathname==='/api/jobs/cancel'?'agents:manage':
     'hosts:manage';
   if(!webAuth.scope(actor,scope))return send(res,403,{error:'Permission denied'});
-  if(req.method==='GET'&&pathname==='/api/access-requests'){
-   if(actor.source!=='session'||actor.kind!=='human'||actor.role!=='admin'||!webAuth.stillActive(actor))
-    return send(res,403,{error:'Human administrator session required'});
-   return send(res,200,accessRequests.list());
-  }
-  if(req.method==='POST'&&(pathname==='/api/approvals'||pathname==='/api/access-requests'||['/api/command-policy/deny','/api/command-policy/mode'].includes(pathname)||pathname==='/api/grants'&&data.mode==='standing')){
+  if(req.method==='POST'&&(['/api/command-policy/deny','/api/command-policy/mode'].includes(pathname)||pathname==='/api/grants'&&data.mode==='standing')){
    // Approvals must come from a current human browser session, never an API key.
    const approver=actor.source==='session'?webAuth.authenticate(req):null;
    if(approver?.source!=='session'||approver.kind!=='human'||approver.role!=='admin'||!webAuth.scope(approver,'agents:manage')||!webAuth.csrf(approver,req))
     return send(res,403,{error:'Human administrator session required'});
-   if(pathname==='/api/access-requests')return send(res,200,accessRequests.resolve('user:'+approver.id,data));
-   if(pathname==='/api/approvals'&&data.approve===true){
-    const owner=one('SELECT k.user_id FROM jobs j JOIN web_keys k ON k.agent_id=j.agent_id WHERE j.id=?',data.job_id);
-    if(owner?.user_id===approver.id)return send(res,403,{error:'A distinct human administrator must approve the command'});
-   }
    return send(res,200,adminAPI(req.method,pathname,data,'user:'+approver.id));
   }
   if(pathname.startsWith('/api/console/'))return send(res,200,consoleAPI(req.method,pathname,data,actor));
@@ -172,8 +178,7 @@ const server=configureListener(http.createServer(listenerOptions,async(req,res)=
   if(feature!==false)return send(res,200,feature);
   if(actor.role!=='admin')return send(res,403,{error:'Admin-only management API'});
   const result=adminAPI(req.method,pathname,data,actorName(actor));
-  if(req.method==='GET'&&pathname==='/api/state'&&actor.kind==='human'&&actor.source==='session'&&webAuth.scope(actor,'agents:manage')&&webAuth.stillActive(actor))
-   result.access_requests=accessRequests.list();
+
   return send(res,200,result);
  }catch(e){
   if(storageError(e))retention.fault();
