@@ -56,6 +56,7 @@ test('one-use grants bind a live owner to an exact destination, username and pin
  const {id}=await call('generate',{host_id:host,username:'operator'});
  assert.equal(managed.canConnect(id),false);
  await assert.rejects(call('activate',{id,enable_host:true}),{status:409});
+ await assert.rejects(call('test',{id}),{status:409});
  await assert.rejects(call('pin',{id,fingerprint:wrong.fingerprint}),{status:403});
  assert.equal(calls,0);
  await assert.rejects(call('scan',{id}),{status:422});

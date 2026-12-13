@@ -121,8 +121,8 @@ function install({db,DIR,one,many,exec,audit,webAuth,revokeIdentity,runCommand=r
   return rows;
  }
  async function test(t,id){
-  checkPolicy(t,id);
   if(!fs.existsSync(knownPath(id)))fail('Verify the host fingerprint first',409);
+  checkPolicy(t,id);
   if(!fs.existsSync(privatePath(id)))fail('Managed private key is unavailable',409);
   let runtime,trust;
   try{
