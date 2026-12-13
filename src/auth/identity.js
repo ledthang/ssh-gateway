@@ -3,6 +3,7 @@ const crypto=require('node:crypto');
 const {actorName}=require('../core/principal');
 const N=Date.now,random=()=>crypto.randomBytes(32).toString('base64url'),digest=s=>crypto.createHash('sha256').update(s).digest('hex');
 const csrfFor=token=>digest('ssh-gateway/csrf/v2:'+token);
+const ACCESS_BITS=Object.freeze({'ssh:connect':1,'sftp:read':2,'sftp:write':4,'mcp:call':8});
 const SCOPES=['web:read','ssh:connect','sftp:read','sftp:write','hosts:manage','users:manage','agents:manage','mcp:call'];
 const fail=(msg,status=400)=>{const e=Error(msg);e.status=status;throw e};
 function hashPassword(p){
@@ -49,11 +50,13 @@ function install(db,log=console.log,revokeRunning=()=>{},onAccessRemoved=()=>{},
   "CREATE TABLE IF NOT EXISTS web_users(id INTEGER PRIMARY KEY,username TEXT NOT NULL UNIQUE,password TEXT,kind TEXT NOT NULL CHECK(kind IN ('human','service')),role TEXT NOT NULL CHECK(role IN ('admin','operator')),enabled INTEGER NOT NULL DEFAULT 1,must_change INTEGER NOT NULL DEFAULT 0)",
   "CREATE TABLE IF NOT EXISTS web_groups(id INTEGER PRIMARY KEY,name TEXT NOT NULL UNIQUE,description TEXT DEFAULT '')",
   "CREATE TABLE IF NOT EXISTS web_members(user_id INTEGER NOT NULL REFERENCES web_users(id) ON DELETE CASCADE,group_id INTEGER NOT NULL REFERENCES web_groups(id) ON DELETE CASCADE,PRIMARY KEY(user_id,group_id))",
-  "CREATE TABLE IF NOT EXISTS web_permissions(identity_id INTEGER NOT NULL REFERENCES identities(id) ON DELETE CASCADE,subject_type TEXT NOT NULL,subject_id INTEGER NOT NULL,PRIMARY KEY(identity_id,subject_type,subject_id))",
+  "CREATE TABLE IF NOT EXISTS web_permissions(identity_id INTEGER NOT NULL REFERENCES identities(id) ON DELETE CASCADE,subject_type TEXT NOT NULL,subject_id INTEGER NOT NULL,capabilities INTEGER NOT NULL DEFAULT 15 CHECK(capabilities BETWEEN 0 AND 15),PRIMARY KEY(identity_id,subject_type,subject_id))",
   "CREATE TABLE IF NOT EXISTS web_sessions(hash TEXT PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES web_users(id) ON DELETE CASCADE,csrf TEXT NOT NULL,expires INTEGER NOT NULL)",
   "CREATE TABLE IF NOT EXISTS web_keys(id INTEGER PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES web_users(id) ON DELETE CASCADE,name TEXT NOT NULL,hash TEXT NOT NULL UNIQUE,scopes TEXT NOT NULL,expires INTEGER NOT NULL,revoked INTEGER DEFAULT 0,last_used INTEGER)",
   "CREATE TABLE IF NOT EXISTS web_attempts(username TEXT PRIMARY KEY,count INTEGER NOT NULL,since INTEGER NOT NULL)"
  ].join(';')+';');
+ // Older development data receives no new capability automatically.
+ if(!db.prepare('PRAGMA table_info(web_permissions)').all().some(c=>c.name==='capabilities'))db.exec('ALTER TABLE web_permissions ADD COLUMN capabilities INTEGER NOT NULL DEFAULT 0 CHECK(capabilities BETWEEN 0 AND 15)');
  if(!db.prepare('PRAGMA table_info(web_keys)').all().some(c=>c.name==='agent_id'))
   db.exec('ALTER TABLE web_keys ADD COLUMN agent_id INTEGER');
  // Old read-only accounts are disabled; an administrator may explicitly
@@ -100,8 +103,13 @@ function install(db,log=console.log,revokeRunning=()=>{},onAccessRemoved=()=>{},
   if(actor.role==='operator')return ['web:read','ssh:connect','sftp:read','sftp:write'].includes(permission);
   return permission==='web:read';
  };
- const hasIdentityPermission=(uid,id)=>!!get("SELECT 1 FROM web_permissions p WHERE p.identity_id=? AND ((p.subject_type='user' AND p.subject_id=?) OR (p.subject_type='group' AND EXISTS(SELECT 1 FROM web_members m WHERE m.group_id=p.subject_id AND m.user_id=?))) LIMIT 1",id,uid,uid);
- const canIdentity=(actor,id)=>!!actor&&scope(actor,'ssh:connect')&&hasIdentityPermission(actor.id,id);
+ const hasIdentityPermission=(uid,id,permission)=>{
+  const bit=permission===undefined?15:ACCESS_BITS[permission];
+  if(!bit||!Object.hasOwn(ACCESS_BITS,permission)&&permission!==undefined)return false;
+  return !!get("SELECT 1 FROM web_permissions p WHERE p.identity_id=? AND (p.capabilities & ?)<>0 AND ((p.subject_type='user' AND p.subject_id=?) OR (p.subject_type='group' AND EXISTS(SELECT 1 FROM web_members m WHERE m.group_id=p.subject_id AND m.user_id=?))) LIMIT 1",id,bit,uid,uid);
+ };
+ const canIdentity=(actor,id,permission='ssh:connect')=>!!actor&&scope(actor,permission)&&hasIdentityPermission(actor.id,id,permission);
+ const visibleIdentity=(actor,id)=>Object.keys(ACCESS_BITS).some(permission=>canIdentity(actor,id,permission));
  const csrf=(actor,req)=>actor?.source!=='session'||typeof req.headers['x-csrf-token']==='string'&&digest(req.headers['x-csrf-token'])===actor.csrf;
  const sameOrigin=req=>{if(!req.headers.origin)return true;try{return new URL(req.headers.origin).host===req.headers.host}catch{return false}};
  const secure=process.env.WEB_SECURE_COOKIE==='true';
@@ -245,8 +253,16 @@ function install(db,log=console.log,revokeRunning=()=>{},onAccessRemoved=()=>{},
    mustAdmin(a);const identity=requireId(b.identity_id),sid=requireId(b.subject_id),type=b.subject_type;
    if(!['user','group'].includes(type)||!get('SELECT id FROM identities WHERE id=? AND archived=0',identity))fail('Invalid grant');
    if(!get('SELECT id FROM '+(type==='user'?'web_users':'web_groups')+' WHERE id=?',sid))fail('Unknown target',404);
-   if(b.enabled)run('INSERT OR IGNORE INTO web_permissions(identity_id,subject_type,subject_id) VALUES(?,?,?)',identity,type,sid);
-   else{run('DELETE FROM web_permissions WHERE identity_id=? AND subject_type=? AND subject_id=?',identity,type,sid);if(type==='user')onAccessRemoved(sid,identity,actorName(a));else for(const member of all('SELECT user_id FROM web_members WHERE group_id=?',sid))onAccessRemoved(member.user_id,identity,actorName(a));}
+   if(typeof b.enabled!=='boolean')fail('Grant enabled must be boolean');
+   if(b.enabled){
+    // The existing all-access grant UI remains supported until Host Settings is replaced.
+    const permissions=b.capabilities===undefined?Object.keys(ACCESS_BITS):b.capabilities;
+    if(!Array.isArray(permissions)||!permissions.length||new Set(permissions).size!==permissions.length||permissions.some(p=>typeof p!=='string'||!Object.hasOwn(ACCESS_BITS,p)))fail('Invalid SSH capabilities');
+    const mask=permissions.reduce((value,p)=>value|ACCESS_BITS[p],0);
+    run('INSERT INTO web_permissions(identity_id,subject_type,subject_id,capabilities) VALUES(?,?,?,?) ON CONFLICT(identity_id,subject_type,subject_id) DO UPDATE SET capabilities=excluded.capabilities',identity,type,sid,mask);
+   }else run('DELETE FROM web_permissions WHERE identity_id=? AND subject_type=? AND subject_id=?',identity,type,sid);
+   // Replacing a grant can remove an individual capability even when the row remains.
+   if(type==='user')onAccessRemoved(sid,identity,actorName(a));else for(const member of all('SELECT user_id FROM web_members WHERE group_id=?',sid))onAccessRemoved(member.user_id,identity,actorName(a));
    return {ok:true};
   }
   if(route==='/api/keys/create'){
@@ -347,6 +363,6 @@ function install(db,log=console.log,revokeRunning=()=>{},onAccessRemoved=()=>{},
   if(actor.source==='key')return !mfaRequired(actor.id)&&!!get('SELECT id FROM web_keys WHERE id=? AND user_id=? AND revoked=0 AND expires>?',actor.key_id,actor.id,N());
   return false;
  };
- return {authenticate:auth,scope,canIdentity,hasIdentityPermission,csrf,sameOrigin,login,logout,api,apiHTTP,read,user,stillActive,rotateCsrf,mfaRequired};
+ return {authenticate:auth,scope,canIdentity,visibleIdentity,hasIdentityPermission,csrf,sameOrigin,login,logout,api,apiHTTP,read,user,stillActive,rotateCsrf,mfaRequired};
 }
 module.exports={install,hashPassword,verifyPassword};
