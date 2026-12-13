@@ -4,7 +4,7 @@ The gateway checks the live key, owner, SSH assignment, effective access policy,
 
 - A few exact non-root diagnostics are directly allowed under standard temporary policy.
 - The optional classifier may approve only normalized service enablement or bounded ActiveState/SubState operation shapes. Logs, general service status, arbitrary shell commands and sensitive reads require human review unless an exact valid human approval already exists.
-- Hard denials cannot be overridden. Root and standing require one-shot human approval; standing additionally requires an approver distinct from the requester's linked account.
+- Hard denials cannot be overridden. Root and standing require one-shot human approval. Human approval (WebUI or Discord) requires an approver distinct from the requesting API key's linked account.
 - Temporary non-root standard approvals can be reused for the exact command only, capped by the original live lease. The WebUI offers 15 minutes. Manual, root and standing approvals cannot be reused.
 
 The immutable built-in prompt is [COMMAND_APPROVAL.md](../COMMAND_APPROVAL.md). The classifier returns a structured classification, integer score (0–100) and reason code; safe/read_only at 0–20 may auto-approve within deterministic eligibility. The score is ordinal, not a calibrated probability. The provider receives only the operation shape, never literal service name, host, user or SSH credentials. Verdicts bind to the exact request/principal/destination/lease and policy/config revision and are rechecked before dispatch. Malformed, stale, risky or unavailable outcomes stay pending.

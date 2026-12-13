@@ -2,6 +2,13 @@
   "name": "ssh-gateway",
   "version": "0.3.0",
   "private": true,
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ledthang/ssh-gateway.git"
+  },
+  "bugs": { "url": "https://github.com/ledthang/ssh-gateway/issues" },
+  "homepage": "https://github.com/ledthang/ssh-gateway#readme",
   "description": "Browser SSH manager with multi-tab PTY terminal, host explorer, SFTP and optional MCP",
   "engines": {
     "node": ">=22.13.0"

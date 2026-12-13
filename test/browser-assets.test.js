@@ -21,3 +21,12 @@ test('browser module imports and stylesheet imports resolve within the explicit 
   for(const match of matches){const target=new URL(match[1],'https://example.com'+url).pathname;assert.ok(publicAssets[target],url+' -> '+target);}
  }
 });
+
+test('license metadata and shipped notice paths are present',()=>{
+ const pkg=require('../package.json'),lock=require('../package-lock.json');
+ assert.equal(pkg.license,'MIT');assert.equal(lock.packages[''].license,pkg.license);
+ for(const url of ['/licenses/project.txt','/licenses/xterm.txt','/licenses/addon-fit.txt']){
+  assert.match(fs.readFileSync(publicAssets[url],'utf8'),/Permission is hereby granted/i,url);
+ }
+ assert.ok(fs.existsSync(path.join(root,'THIRD_PARTY_NOTICES.md')));
+});

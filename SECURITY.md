@@ -46,8 +46,7 @@ none are created by command approval. A hard denial takes precedence over the
 built-in exact read-only rules, the optional reviewer and human approvals.
 Commands containing ASCII control characters are rejected. Complex commands never
 qualify for automatic approval by the built-in classifier or reviewer; they need
-explicit human approval. A human may opt to reuse approval for the exact command
-on that lease, up to its expiry.
+explicit human approval. A distinct human administrator may opt to reuse eligible temporary approval for the exact command on that lease, up to its expiry.
 
 A human administrator with a browser session and CSRF token can set or remove an
 exact deny with `POST /api/command-policy/deny` and the JSON fields `agent_id`,
@@ -84,7 +83,7 @@ Discord is an optional trusted external approval channel. The outbound bot uses 
 
 ## Residual risks and release gate
 
-This is a single-process, single-volume gateway, not a hardened bastion or a distributed scheduler. Passkey/SSO support (optional future work), administrator MFA enrollment and recovery rehearsal, independent external key protection and restore rehearsal, persistent audit retention/tamper evidence, resource exhaustion review and independent authorization assessment are still required before privileged production use. See [operations](docs/operations.md) and [release readiness](docs/release-readiness.md). Never expose bare Web or MCP ports to untrusted networks. Browser/SFTP access runs with the remote SSH account's actual permissions, not the MCP command policy. Stopping local SSH cannot guarantee termination of detached remote processes.
+This is a single-process, single-volume gateway, not a hardened bastion or a distributed scheduler. Passkey/SSO support (optional future work), administrator MFA enrollment and recovery rehearsal, independent external key protection and restore rehearsal, deployment audit retention policy/tamper evidence, resource exhaustion review and independent authorization assessment are still required before privileged production use. See [operations](docs/operations.md) and [release readiness](docs/release-readiness.md). Never expose bare Web or MCP ports to untrusted networks. Browser/SFTP access runs with the remote SSH account's actual permissions, not the MCP command policy. Stopping local SSH cannot guarantee termination of detached remote processes.
 
 ## Administrator MFA
 

@@ -21,7 +21,8 @@ src/
                              response helpers and exact asset manifest
 public/assets/
   shared/                    Auth, dialogs, DOM helpers
-  workspace/                 State, explorer, terminal, files, telemetry, account
+  workspace/                 State, explorer, terminal, file controller/model,
+                             telemetry, account
   admin/                     State, navigation, editors, tables, resources,
                              accounts, managed SSH, console and settings
   styles/                    Ordered shared and feature stylesheet layers

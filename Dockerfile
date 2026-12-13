@@ -5,7 +5,7 @@ ARG BUILD_REVISION=""
 ENV SSH_GATEWAY_BUILD_REVISION=$BUILD_REVISION
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund
-COPY COMMAND_APPROVAL.md server.js ui.html app.html login.html favicon.svg ./
+COPY LICENSE THIRD_PARTY_NOTICES.md COMMAND_APPROVAL.md server.js ui.html app.html login.html favicon.svg ./
 COPY src/ ./src/
 COPY public/ ./public/
 COPY bin/reset-admin.js bin/audit-retention.js ./bin/

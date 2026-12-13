@@ -4,7 +4,7 @@
 
 Use a single gateway instance per data directory. Run the non-root image with private volume, read-only root filesystem, dropped capabilities and a small tmpfs as in the sample. Restrict Web/MCP ingress and SSH/provider/Discord egress to intended destinations; use TLS for remote clients. Set `WEB_SECURE_COOKIE=true` for HTTPS. Both listeners expose GET /healthz; the image health check checks both. Health means process/listener availability, not that every SSH host or provider works.
 
-Monitor container restarts, disk usage, failed SSH/authentication and approval events. Audit records and command output live in SQLite and may contain sensitive operational information; export only to private systems. Audit retention/tamper evidence and distributed resource scheduling are not implemented. Avoid uncontrolled data growth and review disk use periodically.
+Monitor container restarts, disk usage, failed SSH/authentication and approval events. Audit records and command output live in SQLite and may contain sensitive operational information; export only to private systems. Offline audit export and retention are available; tamper evidence, automatic retention and distributed resource scheduling are not implemented. Avoid uncontrolled data growth and review disk use periodically.
 
 On SIGTERM/SIGINT, the process stops accepting new connections, stops dispatching queued commands, terminates tracked local command processes and closes workspace sessions, then closes SQLite after the listeners and services settle. A 30-second hard deadline bounds shutdown; compose allows 35 seconds. Incomplete command work is marked interrupted rather than replayed. Remote descendants may survive local process termination: always reconcile remote state before resubmitting.
 
