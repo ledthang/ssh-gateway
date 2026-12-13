@@ -64,7 +64,11 @@ function dispatch(method,route,d,actor,source){
    if(d.type==='identity'){managed.beforeToggle(id,!!on);if(on)managed.assertEnable(id);}
    if(d.type==='host')for(const item of many('SELECT id FROM identities WHERE host_id=?',id))managed.beforeToggle(item.id,!!on);
   if(!one('SELECT id FROM '+table+' WHERE id=? AND archived=0',id))err('Not found',404);
-  exec('UPDATE '+table+' SET enabled=? WHERE id=?',on,id);
+  if(d.type==='host')exec('UPDATE hosts SET enabled=?,suspended=? WHERE id=?',on,on?0:1,id);
+  else{
+   if(on&&one('SELECT h.suspended FROM identities i JOIN hosts h ON h.id=i.host_id WHERE i.id=?',id)?.suspended)err('Host suspended by administrator',403);
+   exec('UPDATE '+table+' SET enabled=? WHERE id=?',on,id);
+  }
   if(!on&&d.type==='host')for(const i of many('SELECT id FROM identities WHERE host_id=?',id)){clearStanding(null,i.id);revoke(null,i.id);revokeConsole(i.id);getWebFeatures().revokeSessions(i.id,actor);}
   if(!on&&d.type==='identity'){clearStanding(null,id);revoke(null,id);revokeConsole(id);getWebFeatures().revokeSessions(id,actor);}
   if(!on&&d.type==='agent'){clearStanding(id,null);revoke(id,null);}
