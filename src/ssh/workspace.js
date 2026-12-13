@@ -199,7 +199,7 @@ function installWebFeatures(server, deps) {
     }
     if (pathname === '/api/hosts/organize') {
       const id = requestNumber(body.id), host = one('SELECT id FROM hosts WHERE id=? AND archived=0', id);
-      if (!host) throw Object.assign(new Error('Host not found'), { status: 404 });
+      if (!host || !webAuth.ownsHost(actor,id)) throw Object.assign(new Error('Host owner session required'), { status: 403 });
       const folder = String(body.folder || '').trim();
       if (folder.length > 80 || /[\0\r\n]/.test(folder))
         throw Object.assign(new Error('Invalid folder name'), { status: 400 });
