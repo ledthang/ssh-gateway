@@ -6,7 +6,9 @@ import {remoteJoin,sameContext,validName,MAX_SELECTION,MAX_TRANSFER_BYTES} from 
 import {createFileRequests} from './file-requests.mjs';
 import {renderFileCrumbs,renderFileTable,renderFileSelection} from './file-view.mjs';
 let listing=null,loadedDir='.';
-const chosen=new Map();
+const chosen=new Map(),preview=$('textPreview');
+const PREVIEW_LIMIT=64*1024;
+let previewFile=null;
 
 // A pane generation cannot be revived by reopening the same session.
 function captureContext(){
@@ -22,6 +24,9 @@ function updateFileControls(){
  for(const id of ['upload','mkdir','uploadFile'])$(id).disabled=!writable||!!busy;
  $('fileProgress').hidden=!busy;$('fileActivity').textContent=busy?.label||'';
  const selected=chosen.size===1?[...chosen.values()][0]:null,valid=active&&!busy&&!!selected&&currentContext(selected.context);
+ if(preview.open&&(!currentContext(previewFile?.context)||selected!==previewFile))closePreview();
+ $('filePreview').disabled=!valid||selected.is_dir||selected.size>PREVIEW_LIMIT;
+ $('filePreview').title=valid&&!selected.is_dir&&selected.size>PREVIEW_LIMIT?'Preview requires a file of at most 64 KiB':'Read-only text preview';
  $('fileOpen').disabled=!valid;$('fileRename').disabled=!valid||!writable;$('fileDelete').disabled=!writable||!!busy||!chosen.size||![...chosen.values()].every(f=>currentContext(f.context));
 }
 const requests=createFileRequests({api,capture:captureContext,isCurrent:currentContext,onChange:updateFileControls});
@@ -32,11 +37,44 @@ function syncSelection(){
  updateFileControls();
 }
 function setFileSelection(file){chosen.clear();if(file&&currentContext(file.context))chosen.set(file.name,file);syncSelection();}
-function resetFilePane(){listing=null;loadedDir='.';chosen.clear();$('sftpHidden').setAttribute('aria-pressed','false');$('fileSearch').value='';$('fileSort').value='name';$('fileCrumbs').replaceChildren();syncSelection();}
+function resetFilePane(){closePreview();listing=null;loadedDir='.';chosen.clear();$('sftpHidden').setAttribute('aria-pressed','false');$('fileSearch').value='';$('fileSort').value='name';$('fileCrumbs').replaceChildren();syncSelection();}
 function toggleFile(file,checked){if(!currentContext(file.context))return;if(checked){if(chosen.size>=MAX_SELECTION&&!chosen.has(file.name)){notice('Select at most '+MAX_SELECTION+' entries',true);syncSelection();return;}chosen.set(file.name,file);}else chosen.delete(file.name);syncSelection();}
 function selectedFile(){const file=state.fileSelection;return file&&currentContext(file.context)?file:null;}
 function openFile(){const file=selectedFile();if(!file||paneBusy())return;if(file.is_dir){$('remoteDir').value=remoteJoin(file.path,file.name);void browse();}else void download(file.name);}
 $('fileOpen').onclick=openFile;
+function clearPreview(){
+ previewFile=null;
+ $('textPreviewName').textContent='';
+ $('textPreviewStatus').textContent='';
+ $('textPreviewSource').value='';
+ $('textPreviewContent').hidden=true;
+}
+function closePreview(){
+ clearPreview();
+ if(preview.open)preview.close();
+}
+preview.addEventListener('close',()=>{if(!preview.open)clearPreview();});
+$('filePreview').onclick=async()=>{
+ const file=selectedFile();
+ if(!file||file.is_dir||file.size>PREVIEW_LIMIT||paneBusy()||preview.open)return;
+ clearPreview();previewFile=file;
+ $('textPreviewName').textContent=file.name;
+ $('textPreviewStatus').textContent='Loading preview…';
+ preview.showModal();
+ const live=()=>preview.open&&previewFile===file&&selectedFile()===file;
+ try{
+  const result=await sftp('preview',{path:remoteJoin(file.path,file.name)});
+  if(!live())return;
+  if(typeof result.text!=='string'||result.text.length>PREVIEW_LIMIT)throw Error('Invalid preview');
+  $('textPreviewSource').value=result.text;
+  $('textPreviewContent').hidden=false;
+  $('textPreviewStatus').textContent=result.text?'':'This file is empty.';
+ }catch(error){
+  if(!live())return;
+  $('textPreviewStatus').textContent=error.status===413?'This file is too large to preview. Download it instead.':
+   error.status===415?'This file is not supported for text preview. Download it instead.':'Could not load this preview.';
+ }
+};
 $('fileRename').onclick=async()=>{const file=selectedFile();if(!file||paneBusy())return;const name=await UI.input('Rename','Choose a new name for '+file.name,file.name);if(file!==selectedFile())return notice('Connection or directory changed; try again.',true);if(!validName(name)||name===file.name)return;try{await sftp('rename',{path:remoteJoin(file.path,file.name),to:remoteJoin(file.path,name)});if(currentContext(file.context))await browse();}catch(e){if(currentContext(file.context))notice(e.message,true);}};
 $('fileDelete').onclick=async()=>{
  const items=[...chosen.values()],context=captureContext();if(!items.length||!currentContext(context)||paneBusy())return;

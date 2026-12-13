@@ -2,6 +2,7 @@
 const labels=Object.freeze({
  list:'Loading directory…',
  download:'Downloading…',
+ preview:'Reading preview…',
  upload:'Uploading…',
  rename:'Renaming…',
  remove:'Deleting…',

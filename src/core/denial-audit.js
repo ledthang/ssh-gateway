@@ -4,7 +4,7 @@ const {actorName}=require('./principal');
 // Fixed operation names only. Never persist arbitrary request URLs, query strings,
 // request bodies, commands, filenames, credentials or remote error text.
 const routes=new Map([
- ['/api/terminal/ticket','identity_id'],['/api/sftp/list','identity_id'],['/api/sftp/stat','identity_id'],['/api/sftp/download','identity_id'],['/api/sftp/upload','identity_id'],['/api/sftp/mkdir','identity_id'],['/api/sftp/rename','identity_id'],['/api/sftp/remove','identity_id'],
+ ['/api/terminal/ticket','identity_id'],['/api/sftp/list','identity_id'],['/api/sftp/stat','identity_id'],['/api/sftp/preview','identity_id'],['/api/sftp/download','identity_id'],['/api/sftp/upload','identity_id'],['/api/sftp/mkdir','identity_id'],['/api/sftp/rename','identity_id'],['/api/sftp/remove','identity_id'],
  ['/api/console/execute','identity_id'],['/api/console/cancel','job_id'],['/api/hosts/settings','host_id'],['/api/hosts/recovery','host_id'],['/api/hosts/recovery/console','host_id'],
  ['/api/hosts/share','identity_id'],['/api/users/grant','identity_id'],['/api/hosts/transfer','id'],['/api/hosts/update','id'],['/api/hosts/archive','id'],['/api/identities/archive','id'],['/api/toggle','id'],
  ['/api/managed-ssh/generate','host_id'],['/api/managed-ssh/details','id'],['/api/managed-ssh/scan','id'],['/api/managed-ssh/pin','id'],['/api/managed-ssh/test','id'],['/api/managed-ssh/activate','id'],['/api/managed-ssh/rotate','id'],['/api/managed-ssh/revoke','id'],['/api/managed-ssh/cancel-rotation','id'],['/api/managed-ssh/regenerate','id'],
