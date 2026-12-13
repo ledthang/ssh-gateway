@@ -41,7 +41,7 @@ function revoke(a=null,i=null){
 function revokeLostAccountAccess(uid,identity){
  const keys=many('SELECT agent_id FROM web_keys WHERE user_id=? AND agent_id IS NOT NULL',uid);
  const ids=identity===null?many('SELECT id FROM identities').map(i=>i.id):[identity];
- for(const key of keys)for(const id of ids)if(!webAuth.hasIdentityPermission(uid,id)){
+ for(const key of keys)for(const id of ids)if(!webAuth.hasIdentityPermission(uid,id,'mcp:call')){
   exec("UPDATE grants SET enabled=0,mode='denied' WHERE agent_id=? AND identity_id=? AND mode='standing'",key.agent_id,id);
   exec('UPDATE jobs SET result_revoked=1 WHERE agent_id=? AND identity_id=?',key.agent_id,id);
   revoke(key.agent_id,id);
@@ -53,7 +53,7 @@ function executionPolicies(){
  (p.subject_type='user' AND p.subject_id=k.user_id) OR
  (p.subject_type='group' AND EXISTS(SELECT 1 FROM web_members m WHERE m.group_id=p.subject_id AND m.user_id=k.user_id))
  WHERE k.agent_id IS NOT NULL AND k.revoked=0`);
- return pairs.map(p=>{
+ return pairs.filter(p=>webAuth.hasIdentityPermission(p.user_id,p.identity_id,'mcp:call')).map(p=>{
   const t=target(p.agent_id,p.identity_id);
   return {...p,enabled:t?.ge??0,mode:t?.mode??'denied',approval_mode:manualApproval(p.agent_id,p.identity_id)?'manual':'standard',effective_mode:allowed(p.agent_id,p.identity_id)?.mode??'denied'};
  });
