@@ -40,13 +40,13 @@ test('owner inbox filters by live ownership, key provenance, effective access an
  assert.equal(auth.validJob({...approved,command:'different'},target),false);
  assert.equal(auth.validJob(approved,{...target,port:2222}),false);
  assert.equal(auth.validJob({...approved,approval_user:admin.id},target),false);
- const inbox=a=>ownerInbox({...storage,webAuth,...auth},a);
+ const inbox=a=>ownerInbox({...storage,webAuth,...auth,describeApproval:r=>({phase:r.status==='pending'?'waiting_for_owner':'unavailable'})},a);
  const empty={commands:[],access_requests:[]};
  assert.deepEqual(inbox(admin),empty);
  assert.deepEqual(inbox(other),empty);
  assert.throws(()=>inbox({...owner,source:'key'}),{status:403});
  const expected={host:'fixture',account:'operator',requester:'worker',created:now,expires:end};
- const full={commands:[{...expected,id:'job',command:'fixture',address:'example.com',port:22,key:'fixture',mode:'temporary'}],access_requests:[{...expected,id:'request',minutes:5,purpose:'other'}]};
+ const full={commands:[{...expected,id:'job',command:'fixture',address:'example.com',port:22,key:'fixture',mode:'temporary',approval_phase:'waiting_for_owner'}],access_requests:[{...expected,id:'request',minutes:5,purpose:'other'}]};
  assert.deepEqual(inbox(owner),full);
  db.exec("UPDATE leases SET revoked=1");
  exec("INSERT INTO leases VALUES('replacement',?,1,?,0)",agent,end);

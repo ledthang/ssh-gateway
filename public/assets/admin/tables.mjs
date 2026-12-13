@@ -21,7 +21,7 @@ function addActions(td,label){
  });
  trigger.setAttribute('aria-label','Manage '+label);td.replaceChildren(trigger);
 }
-const columnLabels={review_summary:'Risk review',access_mode:'Access mode',access_state:'Effective access',account_state:'Status',group:'Group',account_count:'Accounts',key_status:'Status',account:'SSH account',subject:'User or group',id:'ID',name:'Name',address:'Address',port:'Port',enabled:'Status',host_id:'Host',username:'Username',agent_id:'API key',identity_id:'SSH account',requested:'Requested access',expires:'Expires',revoked:'Revoked',command:'Command',status:'Status',ts:'Time',actor:'Actor',action:'Action',target:'Target',kind:'Type',role:'Role',must_change:'Password change',description:'Description',members:'Members',subject_type:'Type',subject_id:'User or group',scopes:'Scopes',groups:'Groups',source:'Source',user_id:'Owner'};
+const columnLabels={review_summary:'Approval / risk',access_mode:'Access mode',access_state:'Effective access',account_state:'Status',group:'Group',account_count:'Accounts',key_status:'Status',account:'SSH account',subject:'User or group',id:'ID',name:'Name',address:'Address',port:'Port',enabled:'Status',host_id:'Host',username:'Username',agent_id:'API key',identity_id:'SSH account',requested:'Requested access',expires:'Expires',revoked:'Revoked',command:'Command',status:'Status',ts:'Time',actor:'Actor',action:'Action',target:'Target',kind:'Type',role:'Role',must_change:'Password change',description:'Description',members:'Members',subject_type:'Type',subject_id:'User or group',scopes:'Scopes',groups:'Groups',source:'Source',user_id:'Owner'};
 const schema={
  hosts:['name','address','port','enabled'],
  identities:['host_id','username','enabled'],

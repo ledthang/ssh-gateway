@@ -80,7 +80,11 @@ function render(state){
   }
  }else if(['jobs','audit'].includes(adminState.adminView)){
   section(root,views[adminState.adminView].title,'activityTable');
-  const items=state[adminState.adminView].map(j=>({...j,review_summary:j.review_reason?(j.classification+' · '+(j.risk_score??'—')+'/100 · '+j.review_reason.replaceAll('_',' ')):(j.status==='pending'?'Human review':'—'),oneShot:j.access_mode==='standing'||state.identities.find(i=>i.id===j.identity_id)?.username==='root'||state.grants.some(g=>g.agent_id===j.agent_id&&g.identity_id===j.identity_id&&g.approval_mode==='manual'),agent_id:agentLabel(state.agents.find(a=>a.id===j.agent_id)),identity_id:state.identities.find(i=>i.id===j.identity_id)?identityLabel(state.identities.find(i=>i.id===j.identity_id)):j.identity_id}));
+  const sources=new Map([['built_in','Built-in policy'],['remembered','Remembered within lease'],['ai_reviewer','AI reviewer'],['human_webui','Owner via WebUI']]);
+  const items=state[adminState.adminView].map(j=>({...j,review_summary:[
+   sources.get(j.approval_source)??'Decision source not recorded',
+   j.review_reason?j.classification+' ('+(j.risk_score??'—')+'/100): '+j.review_reason.replaceAll('_',' '):''
+  ].filter(Boolean).join(' / '),agent_id:agentLabel(state.agents.find(a=>a.id===j.agent_id)),identity_id:state.identities.find(i=>i.id===j.identity_id)?identityLabel(state.identities.find(i=>i.id===j.identity_id)):j.identity_id}));
   createTable('activityTable',items,schema[adminState.adminView],adminState.adminView==='jobs'?(j,td)=>{if(['queued','running'].includes(j.status))td.append(button('Cancel',()=>action('/api/jobs/cancel',{job_id:j.id})));}:null);
  }
  const pending=state.jobs.filter(j=>j.status==='pending').length;$('pendingCount').hidden=!pending;$('pendingCount').textContent=pending;
