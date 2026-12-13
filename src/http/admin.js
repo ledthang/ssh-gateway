@@ -3,7 +3,7 @@ const path=require('node:path');
 const {createHostLifecycle}=require('../services/host-lifecycle');
 function createAdminAPI({one,many,exec,audit,transaction,uuid,hash,err,str,num,webAuth,managed,target,activeAgent,allowed,humanAdmin,standingReviewer,validJob,executionPolicies,clearStanding,revoke,revokeLease,invalidCommand,hardDenied,manualApproval,running,terminate,execute,cancelJob,revokeConsole,getWebFeatures,retention}){
 const lifecycle=createHostLifecycle({one,many,exec,audit,transaction,str,num,err,managed,clearStanding,revoke,revokeConsole,getWebFeatures});
-const atomicRoutes=new Set(['/api/hosts','/api/identities','/api/grants','/api/toggle','/api/leases','/api/leases/revoke']);
+const atomicRoutes=new Set(['/api/hosts','/api/hosts/transfer','/api/identities','/api/grants','/api/toggle','/api/leases','/api/leases/revoke']);
 function adminAPI(method,route,d,actor='admin',source=null){
  if(method==='POST'&&atomicRoutes.has(route))return transaction(()=>dispatch(method,route,d,actor,source));
  return dispatch(method,route,d,actor,source);
@@ -33,6 +33,31 @@ function dispatch(method,route,d,actor,source){
    audit(actor,'host.owner.assign',id+':'+uid);
   }
   audit(actor,'host.create',id);return {id};
+ }
+ if(route==='/api/hosts/transfer'){
+  if(!humanAdmin(actor))err('Human administrator session required',403);
+  const id=num(d.host_id),next=num(d.owner_id);
+  if(d.confirm!==true||!(d.expected_owner_id===null||Number.isSafeInteger(d.expected_owner_id)&&d.expected_owner_id>0))err('Explicit confirmation and expected owner required');
+  if(!one('SELECT id FROM hosts WHERE id=? AND archived=0',id))err('Host not found',404);
+  const prior=one('SELECT owner_id FROM host_ownership WHERE host_id=?',id)?.owner_id??null;
+  if(prior!==d.expected_owner_id)err('Host ownership changed; refresh and retry',409);
+  if(prior===next)err('Choose a different owner',409);
+  if(!one("SELECT id FROM web_users WHERE id=? AND kind='human' AND enabled=1 AND must_change=0",next)||webAuth.mfaRequired(next))err('New owner must be an active human with completed account setup',403);
+  // Transfer never conveys the former owner's shares or approval history.
+  // The new owner may explicitly enroll fresh shares and leases.
+  const accounts=many('SELECT id FROM identities WHERE host_id=?',id);
+  for(const account of accounts){
+   managed.beforeToggle(account.id,false);
+   exec('UPDATE managed_ssh SET verified=0 WHERE identity_id=?',account.id);
+   exec('DELETE FROM web_permissions WHERE identity_id=?',account.id);
+   clearStanding(null,account.id);
+   revoke(null,account.id);
+   revokeConsole(account.id);
+   getWebFeatures().revokeSessions(account.id,actor);
+  }
+  exec('INSERT INTO host_ownership(host_id,owner_id,assigned_at) VALUES(?,?,?) ON CONFLICT(host_id) DO UPDATE SET owner_id=excluded.owner_id,assigned_at=excluded.assigned_at',id,next,Date.now());
+  audit(actor,'host.owner.transfer',JSON.stringify({host_id:id,previous_owner_id:prior,owner_id:next,shares_reset:true}));
+  return {host_id:id,owner_id:next,previous_owner_id:prior,shares_reset:true};
  }
  if(route==='/api/identities'){
   const user=str(d.username,32),key=str(d.key_path,2048);managed.ensureLegacyPath(key);
