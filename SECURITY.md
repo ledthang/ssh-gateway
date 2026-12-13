@@ -123,3 +123,8 @@ Operator-mounted keys are usable only inside a dedicated configured directory, w
 Storage admission covers new Web operations and MCP access requests. Reserved control slots require a current administrative credential and applicable scope/CSRF. Ancillary metadata is bounded, and storage failure during process callbacks pauses execution and terminates tracked local processes. Core host/grant/lease and identity API mutations are transactionally audited. Offline operator recovery remains necessary if storage cannot accept even revocation writes; no guarantee is made against an already-full filesystem or an authenticated flood.
 
 Managed-key state transitions commit with audit evidence; revocation/rotation invalidates dependent execution inside the transaction before retiring local key files. Terminal revocation records distinguish initiator from connection owner. Offline emergency audit export can relieve recent audit pressure while preserving at least the most recent hour and requiring durable export before deletion.
+
+
+## Local serial console boundary
+
+Serial access is direct console input, not SSH or MCP command approval. Grant it only to trusted human operators. The standalone worker binds one driver descriptor until shutdown or device fault; ending a browser session does not release and reopen that descriptor. A replacement with a recycled Linux device number cannot be reattached by the running worker. A fresh worker start is a new physical trust decision, so verify the adapter and mapping first. Validate the actual device and cable before connecting it to a production console: open/close may change modem signals and reset some targets. PTY tests do not measure those signals.
