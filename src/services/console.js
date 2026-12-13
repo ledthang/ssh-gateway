@@ -2,7 +2,7 @@
 const path=require('node:path');
 const {spawn}=require('node:child_process');
 const {prepareCommand}=require('../ssh/connection');
-function createConsole({one,many,exec,audit,err,DIR,webAuth,uuid,str,num,retention}){
+function createConsole({one,many,exec,audit,err,DIR,webAuth,uuid,str,num,retention,transaction}){
 const consoleRunning=new Map(),tasks=new Set();
 let stopping=false;
 function consoleTarget(identityId){
@@ -10,7 +10,7 @@ function consoleTarget(identityId){
 }
 function reference(actor){return actor?.source==='session'?actor.sessionHash:actor?.source==='key'?String(actor.key_id):null;}
 function live(job){
- if(!job||job.result_revoked||!job.credential_ref||!consoleTarget(job.identity_id))return false;
+ if(retention.failed()||!job||job.result_revoked||!job.credential_ref||!consoleTarget(job.identity_id))return false;
  const owner=webAuth.user(job.owner_id);
  if(!owner||owner.role!=='admin'||!owner.enabled||owner.must_change||webAuth.mfaRequired(owner.id))return false;
  const actor={...owner,source:job.credential_source};
@@ -25,8 +25,8 @@ function live(job){
 function revokeJob(id){
  const job=one('SELECT * FROM console_jobs WHERE id=?',id);
  if(!job||job.result_revoked)return;
- exec("UPDATE console_jobs SET result_revoked=1,stdout=NULL,stderr=NULL,credential_ref=NULL,status=CASE WHEN status IN ('queued','running','cancelling') THEN 'revoked' ELSE status END WHERE id=?",id);
  const child=consoleRunning.get(id);if(child)try{process.kill(-child.pid,'SIGKILL');}catch{}
+ exec("UPDATE console_jobs SET result_revoked=1,stdout=NULL,stderr=NULL,credential_ref=NULL,status=CASE WHEN status IN ('queued','running','cancelling') THEN 'revoked' ELSE status END WHERE id=?",id);
  audit('system','console.revoke',id);
 }
 function owned(id,actor){
@@ -44,8 +44,7 @@ function consoleAPI(method,route,d,actor){
   if(!consoleTarget(identity)||!webAuth.canIdentity(actor,identity))err('Host or SSH identity disabled',403);
   if(one("SELECT COUNT(*) n FROM console_jobs WHERE status IN ('queued','running','cancelling')").n>=4)err('Too many simultaneous console jobs',429);
   const id=uuid();
-  exec("INSERT INTO console_jobs(id,identity_id,command,status,created,owner_id,credential_source,credential_ref) VALUES (?,?,?,'queued',?,?,?,?)",id,identity,command,Date.now(),actor.id,actor.source,reference(actor));
-  audit(who,'console.request',id);void runConsoleCommand(id);return {job_id:id,status:'queued'};
+  transaction(()=>{exec("INSERT INTO console_jobs(id,identity_id,command,status,created,owner_id,credential_source,credential_ref) VALUES (?,?,?,'queued',?,?,?,?)",id,identity,command,Date.now(),actor.id,actor.source,reference(actor));audit(who,'console.request',id);});void runConsoleCommand(id);return {job_id:id,status:'queued'};
  }
  if(method==='POST'&&route==='/api/console/cancel'){const id=str(d.job_id,80);owned(id,actor);return cancelConsole(id,who);}
  if(method==='GET'&&route.startsWith('/api/console/jobs/')){
@@ -56,11 +55,11 @@ function consoleAPI(method,route,d,actor){
  err('Not found',404);
 }
 const monitor=setInterval(()=>{
- try{for(const job of many("SELECT * FROM console_jobs WHERE result_revoked=0 AND credential_ref IS NOT NULL"))if(!live(job))revokeJob(job.id);}catch{for(const child of consoleRunning.values())try{process.kill(-child.pid,'SIGKILL');}catch{}}
+ try{for(const job of many("SELECT * FROM console_jobs WHERE result_revoked=0 AND credential_ref IS NOT NULL"))if(!live(job)||(['running','cancelling'].includes(job.status)&&!consoleRunning.has(job.id)))revokeJob(job.id);}catch{retention.fault();for(const child of consoleRunning.values())try{process.kill(-child.pid,'SIGKILL');}catch{}}
 },1000);monitor.unref();
 function runConsoleCommand(id){
  if(stopping){exec("UPDATE console_jobs SET status='interrupted',completed=? WHERE id=? AND status='queued'",Date.now(),id);return Promise.resolve();}
- const task=executeConsole(id);tasks.add(task);task.then(()=>tasks.delete(task),()=>tasks.delete(task));return task;
+ const task=executeConsole(id).catch(()=>{retention.fault();const child=consoleRunning.get(id);if(child)try{process.kill(-child.pid,'SIGKILL');}catch{}});tasks.add(task);task.then(()=>tasks.delete(task),()=>tasks.delete(task));return task;
 }
 async function executeConsole(id){
  const j=one('SELECT * FROM console_jobs WHERE id=?',id);
@@ -71,14 +70,14 @@ async function executeConsole(id){
  if(!prepared){
   exec("UPDATE console_jobs SET status='failed',stderr=?,completed=? WHERE id=?",'Invalid SSH credentials or host key configuration',Date.now(),id);return;
  }
+ try{exec("UPDATE console_jobs SET status='running' WHERE id=?",id);}catch(error){prepared.cleanup();throw error;}
  let child;try{child=spawn('/usr/bin/ssh',prepared.args,{env:{PATH:'/usr/bin:/bin',HOME:path.resolve(DIR)},stdio:['ignore','pipe','pipe'],detached:true});}catch{prepared.cleanup();exec("UPDATE console_jobs SET status='failed',stderr='SSH process could not start',completed=? WHERE id=?",Date.now(),id);return;}
  child.once('close',prepared.cleanup);child.once('error',prepared.cleanup);
  consoleRunning.set(id,child);
- exec("UPDATE console_jobs SET status='running' WHERE id=?",id);
  let stdout='',stderr='',reason=null;
  const append=(old,b)=>(old+b.toString()).slice(0,65536);
- child.stdout.on('data',b=>{if(!live(one('SELECT * FROM console_jobs WHERE id=?',id))){revokeJob(id);return;}stdout=append(stdout,b);exec('UPDATE console_jobs SET stdout=? WHERE id=? AND result_revoked=0',stdout,id);});
- child.stderr.on('data',b=>{if(!live(one('SELECT * FROM console_jobs WHERE id=?',id))){revokeJob(id);return;}stderr=append(stderr,b);exec('UPDATE console_jobs SET stderr=? WHERE id=? AND result_revoked=0',stderr,id);});
+ function output(stream,b){try{if(!live(one('SELECT * FROM console_jobs WHERE id=?',id))){revokeJob(id);return;}if(stream==='stdout')stdout=append(stdout,b);else stderr=append(stderr,b);exec('UPDATE console_jobs SET '+stream+'=? WHERE id=? AND result_revoked=0',stream==='stdout'?stdout:stderr,id);}catch{retention.fault();try{process.kill(-child.pid,'SIGKILL');}catch{}}}
+ child.stdout.on('data',b=>output('stdout',b));child.stderr.on('data',b=>output('stderr',b));
  const timeout=setTimeout(()=>{reason='timed_out';try{process.kill(-child.pid,'SIGKILL')}catch{}},30000);
  const result=await new Promise(resolve=>{
   child.once('error',e=>resolve({code:null,error:e.message}));

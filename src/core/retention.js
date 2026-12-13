@@ -72,7 +72,7 @@ function createRetention({DIR,one,many,exec,transaction,audit,err,limits=LIMITS,
   }
   if(current.admission_blocked)err('Command admission paused: storage pressure',503);
  }
- function maintain(){try{if(!status().reasons.includes('disk_reserve')){sweep();degraded=false;}}catch{fault();}}
+ function maintain(){try{if(!status().reasons.includes('disk_reserve')){sweep();if(degraded){transaction(()=>audit('system','storage.recovered','maintenance'));degraded=false;}}}catch{fault();}}
  function start(){if(timer)return;maintain();timer=setInterval(maintain,60000);timer.unref();}
  function stop(){if(timer)clearInterval(timer);timer=null;}
  return {status,admit,admitWrite,fault,failed,sweep,start,stop};

@@ -160,7 +160,7 @@ function request(a,i,cmd){
  if(status==='queued')void execute(id);else if(!manual&&aiCandidate(cmd,t.username))void aiReview(id);
  return {job_id:id,status:status==='pending'?'pending_approval':status};
 }
-function execute(id){return stopping?Promise.resolve():track(executeJob(id));}
+function execute(id){return stopping||retention.failed()?Promise.resolve():track(executeJob(id).catch(()=>{retention.fault();terminate(id,'revoked');}));}
 async function executeJob(id){
  if(running.size>=4)return;
  const j=one('SELECT * FROM jobs WHERE id=?',id);if(!j||j.status!=='queued')return;
@@ -180,10 +180,10 @@ async function executeJob(id){
  if(!prepared){
   exec("UPDATE jobs SET status='failed',stderr='SSH configuration invalid or missing' WHERE id=?",id);return;
  }
+ try{exec("UPDATE jobs SET status='running' WHERE id=?",id);}catch(error){prepared.cleanup();throw error;}
  let child;try{child=spawn('/usr/bin/ssh',prepared.args,{env:{PATH:'/usr/bin:/bin',HOME:path.resolve(DIR)},stdio:['ignore','pipe','pipe'],detached:true});}catch{prepared.cleanup();exec("UPDATE jobs SET status='failed',stderr='SSH process could not start' WHERE id=?",id);return;}
  child.once('close',prepared.cleanup);child.once('error',prepared.cleanup);
  running.set(id,{child,a:j.agent_id,i:j.identity_id,leaseId:j.lease_id,command:j.command,job:j,reason:null});
- exec("UPDATE jobs SET status='running' WHERE id=?",id);
  let out='',errors='';
  child.stdout.on('data',b=>out=(out+b.toString()).slice(0,65536));
  child.stderr.on('data',b=>errors=(errors+b.toString()).slice(0,65536));
@@ -215,17 +215,20 @@ let stopMonitor=null;
 function start(){
  if(stopMonitor||stopping)return;
  const leaseMonitor=setInterval(()=>{
- for(const [jobId,p] of running)if(!validJob(one('SELECT * FROM jobs WHERE id=?',jobId)||p.job,allowed(p.a,p.i)))terminate(jobId,'revoked');
+ try{for(const [jobId,p] of running)if(retention.failed()||!validJob(one('SELECT * FROM jobs WHERE id=?',jobId)||p.job,allowed(p.a,p.i)))terminate(jobId,'revoked');}catch{retention.fault();for(const id of running.keys())terminate(id,'revoked');}
 },1000);
 leaseMonitor.unref();
 // Resume queued jobs when a worker slot becomes available; expire unapproved requests.
 const queueMonitor=setInterval(()=>{
- exec("UPDATE jobs SET status='expired' WHERE status='pending' AND expires<=?",Date.now());
+ if(retention.failed())return;try{
+   for(const job of many("SELECT id FROM jobs WHERE status IN ('running','cancelling')"))if(!running.has(job.id))transaction(()=>{exec("UPDATE jobs SET status='interrupted',result_revoked=1,stdout=NULL,stderr=NULL WHERE id=?",job.id);audit('system','command.interrupted',job.id);});
+   exec("UPDATE jobs SET status='expired' WHERE status='pending' AND expires<=?",Date.now());
  for(const job of many("SELECT id FROM jobs WHERE status='queued' ORDER BY created LIMIT 4")){
   if(running.size>=4)break;
   void execute(job.id);
  }
-},500);
+}catch{retention.fault();for(const id of running.keys())terminate(id,'revoked');}
+ },500);
 queueMonitor.unref();
  stopMonitor=()=>{clearInterval(leaseMonitor);clearInterval(queueMonitor);stopMonitor=null;};
 }

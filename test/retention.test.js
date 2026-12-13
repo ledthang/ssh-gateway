@@ -11,7 +11,7 @@ test('retention preserves active jobs and audit, removes terminal dependencies a
   db.exec("INSERT INTO command_reviews VALUES('old','v1',1,'binding','safe',0,'read_only',1); INSERT INTO discord_decisions VALUES('old',1,1,'fixture','fixture','binding'); INSERT INTO discord_deliveries VALUES('old',0)");
   s.audit('fixture','security.event','old');let free=0;
   const ret=createRetention({...s,DIR,err,space:()=>free,clock:()=>now,limits:{...LIMITS,reserveBytes:100}});
-  assert.throws(()=>ret.admit(),{status:503});free=1000;
+  assert.throws(()=>ret.admit(),{status:503});assert.throws(()=>ret.admitWrite(),{status:503});free=1000;
   assert.equal(ret.sweep().admission_blocked,false);
   assert.equal(s.one("SELECT id FROM jobs WHERE id='old'"),undefined);
   assert.equal(s.one("SELECT stdout FROM jobs WHERE id='live'").stdout,'keep');
@@ -20,6 +20,7 @@ test('retention preserves active jobs and audit, removes terminal dependencies a
   assert.equal(s.one("SELECT job_id FROM discord_decisions WHERE job_id='old'"),undefined);
   assert.ok(s.one("SELECT job_id FROM discord_deliveries WHERE job_id='old'"));
   assert.ok(s.one("SELECT id FROM audit WHERE action='security.event'"));
+  ret.fault();assert.equal(ret.failed(),true);assert.throws(()=>ret.admitWrite(),{status:503});assert.ok(ret.status().reasons.includes('storage_fault'));
  }finally{s.db.close();fs.rmSync(DIR,{recursive:true,force:true});}
 });
 test('reserved request capacity remains available for control',()=>{

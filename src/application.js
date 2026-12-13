@@ -29,7 +29,7 @@ function createApplication(config=loadConfig()){
  const {mcpServer,tool}=createMcp({...shared,...execution});
  const handleSettings=createSettingsHandler(shared);
  const server=createWeb({...shared,adminAPI,handleSettings,consoleAPI:consoleService.consoleAPI});
- webFeatures=require('./ssh/workspace').installWebFeatures(server,{db,DIR,one,many,exec,audit,webAuth});
+ webFeatures=require('./ssh/workspace').installWebFeatures(server,{db,DIR,one,many,exec,audit,webAuth,retention});
  server.webFeatures=webFeatures;server.auth=webAuth;
  discord=createDiscordBridge({...shared,...execution,adminAPI});
  retention.start();execution.start();

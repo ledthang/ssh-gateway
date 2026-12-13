@@ -28,17 +28,17 @@ function validateIdentity(value) {
 }
 
 function installWebFeatures(server, deps) {
-  const { db, DIR, one, many, exec, audit, webAuth } = deps;
+  const { db, DIR, one, many, exec, audit, webAuth, retention } = deps;
   ensureSchema(db);
   const knownHosts = process.env.SSH_KNOWN_HOSTS || path.resolve(DIR, 'known_hosts');
-  const getTarget = id => one(
+  const getTarget = id => retention?.failed()?null:one(
     'SELECT i.id,i.username,i.key_path,h.id host_id,h.name host_name,h.address,h.port FROM identities i ' +
     'JOIN hosts h ON h.id=i.host_id WHERE i.id=? AND i.enabled=1 AND h.enabled=1', id);
   const sessions = new Map();
   const tickets = new Map();
   let shuttingDown=false;
   const safeAudit=(...args)=>{if(!shuttingDown)audit(...args);};
-  const backgroundAudit=(...args)=>{try{safeAudit(...args);}catch{/* Revocation must still close the connection. */}};
+  const backgroundAudit=(...args)=>{try{safeAudit(...args);}catch{retention?.fault();}};
   const wss = new WebSocketServer({
     noServer: true, maxPayload: 32768, perMessageDeflate: false,
     handleProtocols: protocols => protocols.has('ssh-gateway') ? 'ssh-gateway' : false
@@ -110,8 +110,8 @@ function installWebFeatures(server, deps) {
             if (error) { emit({ type: 'error', message: error.message }); return ws.close(1011); }
             if(sessions.get(sessionId)!==session||!authorized(session)){stream.close();conn.end();return;}
             session.channel = stream;
-            try{exec('UPDATE hosts SET last_connected=? WHERE id=?', Date.now(), t.host_id);}catch{stopSession(sessionId,session,'storage');return;}
-            try{safeAudit(actorName(session.actor), 'terminal.open', sessionId);}catch{stopSession(sessionId,session,'audit');return;}
+            try{exec('UPDATE hosts SET last_connected=? WHERE id=?', Date.now(), t.host_id);}catch{retention?.fault();stopSession(sessionId,session,'storage');return;}
+            try{safeAudit(actorName(session.actor), 'terminal.open', sessionId);}catch{retention?.fault();stopSession(sessionId,session,'audit');return;}
             emit({ type: 'ready', session_id: sessionId });
             stream.on('data', data => emit({ type: 'data', data: data.toString('utf8') }));
             stream.stderr.on('data', data => emit({ type: 'data', data: data.toString('utf8') }));

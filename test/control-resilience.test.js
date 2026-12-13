@@ -13,3 +13,15 @@ test('reserved capacity requires authenticated scoped administrator and CSRF',()
  assert.equal(isGrowth('/api/toggle',{enabled:false}),false);assert.equal(isGrowth('/api/toggle',{enabled:true}),true);
  assert.equal(isGrowth('/api/sftp/upload',{}),true);assert.equal(isGrowth('/api/keys/revoke',{}),false);
 });
+
+test('audited host mutation rolls back on a synthetic audit write failure',async()=>{
+ const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+ const {createApplication}=require('../src/application'),{loadConfig}=require('../src/config');
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'control-audit-fixture-'));let app;
+ try{
+  app=createApplication(loadConfig({DATA_DIR:dir}));
+  app.db.exec("CREATE TEMP TRIGGER fail_fixture_audit BEFORE INSERT ON audit WHEN NEW.action='host.create' BEGIN SELECT RAISE(ABORT,'fixture audit failure'); END");
+  assert.throws(()=>app.adminAPI('POST','/api/hosts',{name:'example-host',address:'example.com'},'user:1'),/fixture audit failure/);
+  assert.equal(app.db.prepare('SELECT COUNT(*) n FROM hosts').get().n,0);
+ }finally{if(app)await app.close();fs.rmSync(dir,{recursive:true,force:true});}
+});
