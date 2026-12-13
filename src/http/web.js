@@ -1,6 +1,7 @@
 'use strict';
 const http=require('node:http'),fs=require('node:fs');
-const {readWithLimit,send,listenerOptions,gate,configureListener}=require('./response');
+const {readWithLimit,send:sendResponse,listenerOptions,gate,configureListener}=require('./response');
+const {createDenialAudit}=require('../core/denial-audit');
 const {LOGIN_UI,ADMIN_UI,APP_UI,publicAssets}=require('./assets');
 const {actorName}=require('../core/principal');
 const {reservedControl,isGrowth,storageError}=require('./control');
@@ -18,8 +19,13 @@ function createWeb({enrollment,one,many,webAuth,allowed,validJob,audit,managed,a
   return {enrollment:enrollment.pending(actor),hosts:hosts.filter(h=>owned.has(h.id)||visible.has(h.id)).map(({owner_id,...h})=>({...h,can_manage:owned.has(h.id)})),identities,
    agents:[],grants:[],leases:[],jobs:[],audit:[],managed_ssh:[]};
  }
- const admit=gate(32,4,8);
+ const admit=gate(32,4,8),recordDenial=createDenialAudit({audit,retention});
 const server=configureListener(http.createServer(listenerOptions,async(req,res)=>{
+ let auditActor=null,auditPath='',auditData=null;
+ const send=(response,status,body)=>{
+  if(auditActor)recordDenial(auditActor,req.method,auditPath,auditData,status);
+  return sendResponse(response,status,body);
+ };
  try {
   const url=new URL(req.url,'http://localhost'),pathname=url.pathname;
   if(pathname==='/healthz')return send(res,200,{ok:true});
@@ -66,6 +72,8 @@ const server=configureListener(http.createServer(listenerOptions,async(req,res)=
    if(!webAuth.csrf(current,req))return send(res,403,{error:'Invalid CSRF token'});
    actor=current;
   }
+  auditActor=actor;auditPath=pathname;
+  auditData=req.method==='GET'?{host_id:Number(url.searchParams.get('host_id'))}:data;
   if(pathname==='/api/auth/logout'){if(req.method!=='POST')return send(res,405,{error:'POST required'});getWebFeatures().revokeCredential(actor);const result=webAuth.logout(res,actor);audit(actorName(actor),'web.logout',actor.id);return send(res,200,result);}
   if(pathname==='/api/auth/me')return send(res,200,webAuth.read(actor,pathname));
   if(pathname==='/api/auth/session'&&req.method==='GET')return send(res,200,webAuth.rotateCsrf(actor));
