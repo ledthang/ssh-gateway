@@ -21,7 +21,11 @@ Files keeps compact controls: path breadcrumbs, filter, sort, checkboxes and a b
 
 The footer samples the active connected Linux host using a separate bounded SSH exec channel, not the interactive PTY. CPU and network rates require two samples; unavailable metrics are not zero. Poll visible active sessions only, without extending idle timeout. Stop on disconnect or revocation.
 
+Host Settings exposes managed SSH keys only to the owner. Key setup requires independent host fingerprint verification and a connection test before activation. Show retired public keys for remote removal. Keep the selected SSH account and recipient after sharing changes while both remain available.
+
 ## Administration
+
+User and group SSH assignments are read-only in Administration. Owners change sharing in Host Settings. Host administration displays the current owner and requires explicit confirmation before transfer to another human account.
 Shared header/account menu and a stable sidebar:
 - Manage: Hosts; Users (including Groups).
 - Operations: Jobs & approvals; Audit log; Command console.
@@ -31,7 +35,7 @@ Resource lists lead to details with contextual actions and named selectors. Rout
 
 Users offers three creation types: User, Service account, Administrator. Service accounts cannot log in interactively. Old viewer records are disabled without privilege elevation; do not offer Viewer as a new role. Details expose Overview, Access and API keys. Groups expose Members and Permissions.
 
-Account/group SSH grants are authoritative for MCP and ordinary users. Administrator interactive access is implicit; administrator MCP keys require explicit assignments. Keys narrow access via scopes and per-key execution policy. Default MCP execution requires a temporary lease; standing requires one-shot approval, and root cannot use standing. The Access tab separates direct/inherited SSH assignments from the selected key's execution policy and active leases. Denying a key does not revoke its owning account's grant; removing an assignment revokes dependent execution state only if effective access is lost. No standalone Agents, Agent permissions or Legacy keys routes.
+Account/group SSH grants are authoritative for every principal. Administration and ownership alone confer no terminal, SFTP or MCP access. The workspace uses scoped inventory; owners can open Host Settings for their hosts, including drafts, and manage sharing with explicit per-account capability checkboxes. Shared users cannot open Host Settings. File split requires read capability and write controls require write capability. Keys narrow access via scopes and per-key execution policy. Default MCP execution requires a temporary lease; standing requires one-shot approval, and root cannot use standing. The Access tab separates direct/inherited SSH assignments from the selected key's execution policy and active leases. Denying a key does not revoke its owning account's grant; removing an assignment revokes dependent execution state only if effective access is lost. No standalone Agents, Agent permissions or Legacy keys routes.
 
 Only account-owned scoped sgk_ credentials authenticate to MCP. Legacy standalone issuance and authentication are retired. Existing database history is not an authentication compatibility path.
 

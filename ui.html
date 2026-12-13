@@ -54,15 +54,6 @@
  <form id="groupForm" class="controls"><input name="name" placeholder="Group name" required><input name="description" placeholder="Description"><button>Create group</button></form>
  <form id="membershipForm" class="controls"><input name="user_id" type="number" required placeholder="User ID"><input name="group_id" type="number" required placeholder="Group ID"><select name="enabled"><option value="true">Add member</option><option value="false">Remove member</option></select><button>Apply membership</button></form>
  <div id="groupsList"></div>
- <h2>SSH Permission Grants (User / Group → SSH Identity)</h2>
- <form id="userGrantForm" class="controls">
-  <select name="subject_type"><option value="group">Group</option><option value="user">User</option></select>
-  <input name="subject_id" type="number" required placeholder="Group/User ID">
-  <input name="identity_id" type="number" required placeholder="SSH Identity ID">
-  <select name="enabled"><option value="true">Allow</option><option value="false">Revoke</option></select>
-  <button>Apply grant</button>
- </form>
- <div id="userGrants"></div>
  <h2>Per-user API keys</h2>
  <form id="apiKeyForm" class="form-grid">
   <label class="field">Owner<input name="user_id" type="number" required placeholder="Owner user ID"></label>

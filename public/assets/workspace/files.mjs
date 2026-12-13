@@ -1,6 +1,6 @@
 import {$,node} from '../shared/dom.mjs';
 import {UI} from '../shared/dialog.mjs';
-import {state,notice,api} from './state.mjs';
+import {state,notice,api,hasCapability} from './state.mjs';
 import {connectedTab} from './shell.mjs';
 import {remoteJoin,sameContext,validName,MAX_SELECTION,MAX_TRANSFER_BYTES} from './file-model.mjs';
 import {createFileRequests} from './file-requests.mjs';
@@ -11,17 +11,18 @@ const chosen=new Map();
 // A pane generation cannot be revived by reopening the same session.
 function captureContext(){
  const tab=connectedTab();
- return tab&&state.view==='terminal'&&state.filesOpen&&state.fileSession===tab.sessionId
+ return tab&&hasCapability(tab.identity,'sftp:read')&&state.view==='terminal'&&state.filesOpen&&state.fileSession===tab.sessionId
   ?{session:tab.sessionId,identity:tab.identity,dir:$('remoteDir').value,generation:state.browseSequence}:null;
 }
 function currentContext(context){return sameContext(context,captureContext());}
 function paneBusy(){const context=captureContext();return !!context&&requests.pendingFor(context.session);}
 function updateFileControls(){
- const tab=connectedTab(),active=!!tab&&state.filesOpen&&state.view==='terminal',busy=active&&requests.pendingFor(tab.sessionId);
+ const tab=connectedTab(),active=!!tab&&hasCapability(tab.identity,'sftp:read')&&state.filesOpen&&state.view==='terminal',busy=active&&requests.pendingFor(tab.sessionId),writable=active&&hasCapability(tab.identity,'sftp:write');
  for(const id of ['sftpReload','sftpParent','sftpGo','upload','mkdir','remoteDir','uploadFile','fileSearch','fileSort'])$(id).disabled=!active||!!busy;
+ for(const id of ['upload','mkdir','uploadFile'])$(id).disabled=!writable||!!busy;
  $('fileProgress').hidden=!busy;$('fileActivity').textContent=busy?.label||'';
  const selected=chosen.size===1?[...chosen.values()][0]:null,valid=active&&!busy&&!!selected&&currentContext(selected.context);
- $('fileOpen').disabled=!valid;$('fileRename').disabled=!valid;$('fileDelete').disabled=!active||!!busy||!chosen.size||![...chosen.values()].every(f=>currentContext(f.context));
+ $('fileOpen').disabled=!valid;$('fileRename').disabled=!valid||!writable;$('fileDelete').disabled=!writable||!!busy||!chosen.size||![...chosen.values()].every(f=>currentContext(f.context));
 }
 const requests=createFileRequests({api,capture:captureContext,isCurrent:currentContext,onChange:updateFileControls});
 const sftp=requests.run;
