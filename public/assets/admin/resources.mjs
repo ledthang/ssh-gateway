@@ -25,6 +25,9 @@ async function action(route,data){
 }
 function render(state){
  adminState.latestState=state;refreshChoices();
+ const pressure=$('storagePressure'),storage=state.storage;
+ pressure.hidden=!storage;
+ if(storage){const free=storage.free_bytes===null?'unknown':(storage.free_bytes/1048576).toFixed(0)+' MiB';pressure.textContent=(storage.admission_blocked?'Command admission paused: '+storage.reasons.join(', ').replaceAll('_',' ')+'. ':'Storage: ')+free+' free · '+(storage.payload_bytes===undefined?'unknown':(storage.payload_bytes/1048576).toFixed(1)+' MiB')+' retained command payload · '+(storage.audit_rows??'unknown')+' audit rows';pressure.classList.toggle('error',!!storage.admission_blocked);}
  const choices=$('consoleIdentity');const previous=choices.value;choices.replaceChildren();
  const enabledHosts=new Map(state.hosts.filter(h=>h.enabled).map(h=>[h.id,h]));
  for(const identity of state.identities.filter(i=>i.enabled&&enabledHosts.has(i.host_id))){

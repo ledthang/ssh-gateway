@@ -141,6 +141,17 @@ function fixtureKey(name){
   assert.match(consoleResult.stdout,/uid=/);
   const consoleAudit=db.prepare("SELECT COUNT(*) n FROM audit WHERE action='console.finish' AND target=?").get(consoleRun.job_id).n;
   assert.equal(consoleAudit,1);
+  const another=server.auth.api(adminAccount,'/api/keys/create',{name:'synthetic-console-other',scopes:['ssh:connect'],expires_days:1});
+  const otherHeaders={Authorization:'Bearer '+another.token,'Content-Type':'application/json'};
+  assert.equal((await fetch(apiUrl+'/api/console/jobs/'+consoleRun.job_id,{headers:otherHeaders})).status,404);
+  assert.equal((await fetch(apiUrl+'/api/console/cancel',{method:'POST',headers:otherHeaders,body:JSON.stringify({job_id:consoleRun.job_id})})).status,404);
+  const revokeRun=await (await fetch(apiUrl+'/api/console/execute',{method:'POST',headers:otherHeaders,body:JSON.stringify({identity_id:i,command:'sleep 20'})})).json();
+  assert.equal(db.prepare('SELECT status FROM console_jobs WHERE id=?').get(revokeRun.job_id).status,'running');
+  server.auth.api(adminAccount,'/api/keys/revoke',{id:another.id});
+  const revokeDeadline=Date.now()+3000;
+  while(Date.now()<revokeDeadline&&db.prepare('SELECT status FROM console_jobs WHERE id=?').get(revokeRun.job_id).status!=='revoked')await new Promise(r=>setTimeout(r,50));
+  const revokedConsole=db.prepare('SELECT status,stdout,stderr,result_revoked FROM console_jobs WHERE id=?').get(revokeRun.job_id);
+  assert.equal(revokedConsole.status,'revoked');assert.equal(revokedConsole.stdout,null);assert.equal(revokedConsole.stderr,null);assert.equal(revokedConsole.result_revoked,1);
   const blocked=await fetch(apiUrl+'/api/console/execute',{method:'POST',
     headers:{'Content-Type':'application/json'},
     body:JSON.stringify({identity_id:i,command:'id'})});

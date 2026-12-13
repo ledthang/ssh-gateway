@@ -37,7 +37,7 @@ function owned(id,actor){
 }
 function consoleAPI(method,route,d,actor){
  if(actor?.role!=='admin'||!reference(actor)||!webAuth.stillActive(actor)||!webAuth.scope(actor,'ssh:connect'))err('Active administrator credential required',403);
- const who='user:'+actor.id;
+ const who=actor.source==='key'?'key:'+actor.key_id+':user:'+actor.id:'user:'+actor.id;
  if(method==='POST'&&route==='/api/console/execute'){
   const identity=num(d.identity_id),command=str(d.command,4096);
   retention.admit();
@@ -56,7 +56,7 @@ function consoleAPI(method,route,d,actor){
  err('Not found',404);
 }
 const monitor=setInterval(()=>{
- for(const job of many("SELECT * FROM console_jobs WHERE result_revoked=0 AND credential_ref IS NOT NULL"))if(!live(job))revokeJob(job.id);
+ try{for(const job of many("SELECT * FROM console_jobs WHERE result_revoked=0 AND credential_ref IS NOT NULL"))if(!live(job))revokeJob(job.id);}catch{for(const child of consoleRunning.values())try{process.kill(-child.pid,'SIGKILL');}catch{}}
 },1000);monitor.unref();
 function runConsoleCommand(id){
  if(stopping){exec("UPDATE console_jobs SET status='interrupted',completed=? WHERE id=? AND status='queued'",Date.now(),id);return Promise.resolve();}
@@ -90,7 +90,7 @@ async function executeConsole(id){
  const status=stopping?'interrupted':previous==='cancelling'?'cancelled':reason==='timed_out'?'timed_out':
   !consoleTarget(j.identity_id)?'revoked':result.code===0?'completed':'failed';
  if(!live(one('SELECT * FROM console_jobs WHERE id=?',id))){revokeJob(id);return;}
- audit('user:'+j.owner_id,'console.finish',id);
+ audit(j.credential_source==='key'?'key:'+j.credential_ref+':user:'+j.owner_id:'user:'+j.owner_id,'console.finish',id);
  exec("UPDATE console_jobs SET status=?,stdout=?,stderr=?,exit_code=?,completed=? WHERE id=?",
   status,stdout,(stderr+(result.error||'')).slice(0,65536),result.code,Date.now(),id);
 }

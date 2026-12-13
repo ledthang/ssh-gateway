@@ -69,7 +69,15 @@ function install({db,dir,env=process.env,adminId,inspect,decide,transport=rest,c
   const token=unseal(row?.secret_box,key());
   return {...cfg,revision:row?.revision??0,enabled:!!row?.enabled&&!!token,configured:!!row?.enabled,has_token:!!row?.secret_box,token};
  }
- function summary(){const {token,...cfg}=settings();return {...cfg,connected:ready&&connectRevision===cfg.revision,status:cfg.enabled?status:'Disabled',can_store_secret:!!key(),cleanup_pending:db.prepare('SELECT COUNT(*) n FROM discord_deliveries WHERE finished=0 AND message_id IS NOT NULL AND (revision<>? OR exact=0 OR job_id NOT IN (SELECT id FROM jobs WHERE status=\'pending\' AND expires>?))').get(cfg.revision,Date.now()).n,delivery_uncertain:db.prepare('SELECT COUNT(*) n FROM discord_deliveries WHERE message_id IS NULL AND finished=0').get().n};}
+ function retirementNeeded(c,row){
+  const j=inspect(row.job_id);
+  return !c.enabled||row.revision!==c.revision||j?.status!=='pending'||j.expires<=Date.now()||j.binding!==row.binding||!c.approvers.every(a=>adminId(a.username)===a.user_id);
+ }
+ function summary(){
+  const {token,...cfg}=settings();
+  const known=db.prepare('SELECT * FROM discord_deliveries WHERE finished=0 AND message_id IS NOT NULL').all();
+  return {...cfg,connected:ready&&connectRevision===cfg.revision,status:cfg.enabled?status:'Disabled',can_store_secret:!!key(),cleanup_pending:known.filter(row=>retirementNeeded(cfg,row)).length,delivery_uncertain:db.prepare('SELECT COUNT(*) n FROM discord_deliveries WHERE message_id IS NULL AND finished=0').get().n};
+ }
  function authorizedDecision(record){if(closed)return false;const c=settings();return c.enabled&&c.disclose_destination===true&&record.revision===c.revision&&record.channel_id===c.channel_id&&c.approvers.some(a=>a.discord_id===record.discord_id&&a.user_id===record.user_id&&adminId(a.username)===a.user_id);}
  function save(data){
   const old=settings();
@@ -170,10 +178,7 @@ function install({db,dir,env=process.env,adminId,inspect,decide,transport=rest,c
    const c=settings();
    // Retire stale messages even if delivery is disabled or the channel changed.
    // A removed/replaced token may no longer own them; retain the warning rather than pretending deletion succeeded.
-   if(c.token)for(const row of db.prepare('SELECT * FROM discord_deliveries WHERE message_id IS NOT NULL AND finished=0 ORDER BY revision LIMIT 50').all()){
-    const j=inspect(row.job_id);
-    const live=c.enabled&&row.revision===c.revision&&j?.status==='pending'&&j.expires>Date.now()&&j.binding===row.binding&&c.approvers.every(a=>adminId(a.username)===a.user_id);
-    if(live)continue;
+   if(c.token)for(const row of db.prepare('SELECT * FROM discord_deliveries WHERE message_id IS NOT NULL AND finished=0 ORDER BY revision').all().filter(row=>retirementNeeded(c,row)).slice(0,3)){
     try{await transport(c.token,'PATCH','/channels/'+row.channel_id+'/messages/'+row.message_id,{content:'SSH request closed. Review history in WebUI.',components:[],allowed_mentions:{parse:[]}});db.prepare('UPDATE discord_deliveries SET finished=1 WHERE job_id=?').run(row.job_id);}catch{/* Keep outstanding for retry and operator visibility. */}
     if(settings().revision!==c.revision)return;
    }
@@ -188,6 +193,7 @@ function install({db,dir,env=process.env,adminId,inspect,decide,transport=rest,c
     if(current(c))db.prepare('UPDATE discord_settings SET enabled=0,revision=revision+1 WHERE id=1').run();
     disconnect(30000);return;
    }
+   if(db.prepare('SELECT COUNT(*) n FROM discord_deliveries WHERE finished=0').get().n>=500){status='Notification backlog full; review cleanup in WebUI';return;}
    const pending=db.prepare("SELECT id FROM jobs WHERE status='pending' AND created<=? AND expires>? AND NOT EXISTS(SELECT 1 FROM discord_deliveries d WHERE d.job_id=jobs.id) ORDER BY created LIMIT 3").all(Date.now()-3000,Date.now());
    for(const {id} of pending){
     if(!current(c))return;const j=inspect(id);if(!j||j.status!=='pending'||!j.binding||j.expires<=Date.now())continue;

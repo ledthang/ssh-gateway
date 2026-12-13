@@ -81,3 +81,15 @@ test('disconnect leaves requests pending and old socket events cannot approve',a
  const f=fixture(t);await f.start();const old=f.socket();old.emit('message','{"op":7}');
  assert.equal(f.service.summary().connected,false);f.click();await settle();assert.equal(f.decisions(),0);assert.equal(f.job.status,'pending');
 });
+
+test('channel audience policy change invalidates buttons and retires prior message',async t=>{
+ const f=fixture(t);await f.start();f.privacy(false);await f.service.tick();
+ assert.equal(f.service.summary().enabled,false);assert.equal(f.service.summary().cleanup_pending,1);
+ await f.service.tick();assert.equal(f.service.summary().cleanup_pending,0);
+ assert.equal(f.service.authorizedDecision({revision:1,channel_id:channel,discord_id:person,user_id:1}),false);
+ assert.ok(f.calls.some(x=>x.method==='PATCH'&&x.body.components.length===0&&!x.body.content.includes(f.job.command)));
+});
+test('expired notification is retired even when configuration stays unchanged',async t=>{
+ const f=fixture(t);await f.start();f.job.expires=Date.now()-1;
+ assert.equal(f.service.summary().cleanup_pending,1);await f.service.tick();assert.equal(f.service.summary().cleanup_pending,0);
+});

@@ -43,6 +43,7 @@ function createRetention({DIR,one,many,exec,transaction,audit,err,limits=LIMITS,
     }
     deleted+=exec('DELETE FROM '+row.kind+' WHERE id=?',row.id).changes;total--;
    }
+   exec('DELETE FROM discord_deliveries WHERE finished=1 AND job_id NOT IN (SELECT id FROM jobs)');
    if(redacted||deleted)audit('system','history.retention',JSON.stringify({redacted,deleted}));
   });
   return measure();
