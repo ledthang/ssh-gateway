@@ -74,6 +74,24 @@ function transaction(work){
 }
 function migrateAccountAccess({db,one,transaction}){
 db.exec('CREATE INDEX IF NOT EXISTS web_keys_agent_id ON web_keys(agent_id)');
+ if(!db.prepare('PRAGMA table_info(hosts)').all().some(c=>c.name==='suspended'))db.exec('ALTER TABLE hosts ADD COLUMN suspended INTEGER NOT NULL DEFAULT 0 CHECK(suspended IN (0,1))');
+ // Ownership is a relationship, never an account role. Existing hosts are not
+ // assigned an owner implicitly; this foundation grants no new authority.
+ db.exec(`CREATE TABLE IF NOT EXISTS host_ownership(
+  host_id INTEGER PRIMARY KEY REFERENCES hosts(id),
+  owner_id INTEGER NOT NULL REFERENCES web_users(id),
+  assigned_at INTEGER NOT NULL
+ );
+ CREATE INDEX IF NOT EXISTS host_ownership_owner ON host_ownership(owner_id);
+ CREATE TRIGGER IF NOT EXISTS host_owner_insert_guard BEFORE INSERT ON host_ownership
+ WHEN NOT EXISTS(SELECT 1 FROM web_users WHERE id=NEW.owner_id AND kind='human' AND enabled=1)
+ BEGIN SELECT RAISE(ABORT,'Host owner must be an enabled human account'); END;
+ CREATE TRIGGER IF NOT EXISTS host_owner_update_guard BEFORE UPDATE ON host_ownership
+ WHEN NEW.host_id<>OLD.host_id OR NOT EXISTS(SELECT 1 FROM web_users WHERE id=NEW.owner_id AND kind='human' AND enabled=1)
+ BEGIN SELECT RAISE(ABORT,'Invalid host ownership change'); END;
+ CREATE TRIGGER IF NOT EXISTS host_owner_kind_guard BEFORE UPDATE OF kind ON web_users
+ WHEN NEW.kind<>'human' AND EXISTS(SELECT 1 FROM host_ownership WHERE owner_id=OLD.id)
+ BEGIN SELECT RAISE(ABORT,'Host owner must remain a human account'); END;`);
  // Development breaking change: retire all standalone MCP credentials. Keep
  // history, but disable orphan principals and invalidate their execution state.
  transaction(()=>{
