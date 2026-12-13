@@ -66,6 +66,39 @@ const server=configureListener(http.createServer(listenerOptions,async(req,res)=
   if(webAuth.mfaRequired(actor.id))return send(res,403,{error:'Administrator authenticator enrollment required'});
   if(req.method==='POST'&&isGrowth(pathname,data))retention.admitWrite();
   if(pathname.startsWith('/api/settings/'))return await handleSettings(req,res,pathname,data,actor);
+  if(pathname==='/api/hosts/settings'){
+   if(req.method!=='GET')return send(res,405,{error:'GET required'});
+   return send(res,200,webAuth.hostSettings(actor,Number(url.searchParams.get('host_id'))));
+  }
+  if(pathname==='/api/hosts/share'||pathname==='/api/users/grant'){
+   if(req.method!=='POST')return send(res,405,{error:'POST required'});
+   const result=await webAuth.apiHTTP(actor,pathname,data,()=>audit(actorName(actor),'host.share.change',JSON.stringify({identity_id:data.identity_id,subject_type:data.subject_type,subject_id:data.subject_id,enabled:data.enabled,capabilities:data.capabilities??null})));
+   return send(res,200,result);
+  }
+  if(pathname.startsWith('/api/managed-ssh/')){
+   if(req.method!=='POST')return send(res,405,{error:'POST required'});
+   return send(res,200,await managed.handle(pathname,data,actor));
+  }
+  if(req.method==='POST'&&['/api/hosts/update','/api/hosts/archive','/api/identities/archive'].includes(pathname)){
+   const isIdentity=pathname.startsWith('/api/identities/');
+   if(!(isIdentity?webAuth.ownsIdentity(actor,data.id):webAuth.ownsHost(actor,data.id)))return send(res,403,{error:'Host owner session required'});
+   if(pathname==='/api/hosts/update'){
+    const host=one('SELECT address,port FROM hosts WHERE id=?',data.id);
+    if(data.address!==host.address||Number(data.port)!==host.port)return send(res,409,{error:'Destination changes require a new enrollment'});
+   }
+   return send(res,200,adminAPI(req.method,pathname,data,actorName(actor)));
+  }
+  // Mounted credentials are operator-provisioned only; arbitrary file paths
+  // are not accepted from a host owner (including an administrator).
+  if(req.method==='POST'&&['/api/identities','/api/identities/update'].includes(pathname))return send(res,403,{error:'Use managed SSH enrollment'});
+  if(req.method==='POST'&&pathname==='/api/toggle'&&data.type==='identity'){
+   if(!webAuth.ownsIdentity(actor,data.id))return send(res,403,{error:'Host owner session required'});
+   return send(res,200,adminAPI(req.method,pathname,data,actorName(actor)));
+  }
+  if(req.method==='POST'&&pathname==='/api/toggle'&&data.type==='host'){
+   if(!webAuth.liveHuman(actor)||actor.role!=='admin')return send(res,403,{error:'Human administrator session required'});
+   return send(res,200,adminAPI(req.method,pathname,data,actorName(actor)));
+  }
   if(pathname.startsWith('/api/users')||pathname.startsWith('/api/groups')||pathname.startsWith('/api/keys')){
    const result=req.method==='GET'?webAuth.read(actor,pathname+url.search):await webAuth.apiHTTP(actor,pathname,data,()=>audit(actorName(actor),'web.identity.'+pathname.slice(5),data.id??data.user_id??data.username??''));
    // Disabling an account or changing its privileges disconnects live SSH sessions.
@@ -98,11 +131,7 @@ const server=configureListener(http.createServer(listenerOptions,async(req,res)=
    return send(res,200,adminAPI(req.method,pathname,data,'user:'+approver.id));
   }
   if(pathname.startsWith('/api/console/'))return send(res,200,consoleAPI(req.method,pathname,data,actor));
-  if(pathname.startsWith('/api/managed-ssh/')){
-   if(req.method!=='POST')return send(res,405,{error:'POST required'});
-   return send(res,200,await managed.handle(pathname,data,actor));
-  }
-  if(req.method==='POST'&&['/api/hosts','/api/hosts/update','/api/hosts/archive','/api/hosts/group-rename','/api/identities/update','/api/identities/archive'].includes(pathname)){
+  if(req.method==='POST'&&['/api/hosts','/api/hosts/group-rename'].includes(pathname)){
    if(actor.source!=='session'||actor.kind!=='human'||actor.role!=='admin'||!webAuth.stillActive(actor))return send(res,403,{error:'Human administrator session required'});
    return send(res,200,adminAPI(req.method,pathname,data,'user:'+actor.id));
   }
