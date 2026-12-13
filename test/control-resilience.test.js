@@ -38,3 +38,25 @@ test('login audit failure rolls back new session and never issues a session cook
   app.db.exec('DROP TRIGGER fail_login_audit');const ok=await login();assert.equal(ok.status,200);assert.ok(ok.headers.get('set-cookie'));assert.equal(app.db.prepare('SELECT COUNT(*) n FROM web_sessions').get().n,1);
  }finally{if(app)await app.close();fs.rmSync(dir,{recursive:true,force:true});}
 });
+
+test('online login rejects excess work, preserves control access and rechecks password after derivation',async()=>{
+ const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+ const {createApplication}=require('../src/application'),{loadConfig}=require('../src/config'),{hashPassword}=require('../src/auth/identity');
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'auth-budget-fixture-'));let app;
+ try{
+  app=createApplication(loadConfig({DATA_DIR:dir}));const {db,server}=app,auth=server.auth;
+  const password='Synthetic_fixture_password_1234',replacement=hashPassword('Synthetic_replacement_1234');
+  db.prepare('UPDATE web_users SET password=?,must_change=0 WHERE id=1').run(hashPassword(password));
+  let cookie;await auth.login({headers:{}},{setHeader(_k,v){cookie=v.split(';')[0];}},{username:'admin',password});
+  await new Promise(r=>server.listen(0,'127.0.0.1',r));
+  const res={setHeader(){assert.fail('Stale password must not issue a cookie');}};
+  const login=()=>auth.login({headers:{}},res,{username:'admin',password});
+  const first=assert.rejects(login(),{status:401}),second=assert.rejects(login(),{status:401});
+  await assert.rejects(login(),{status:429});
+  db.prepare('UPDATE web_users SET password=? WHERE id=1').run(replacement);
+  const control=await fetch('http://127.0.0.1:'+server.address().port+'/api/auth/me',{headers:{cookie}});
+  assert.equal(control.status,200);
+  await Promise.all([first,second]);
+  await assert.rejects(login(),{status:401});
+ }finally{if(app)await app.close();fs.rmSync(dir,{recursive:true,force:true});}
+});
