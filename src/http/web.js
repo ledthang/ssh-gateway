@@ -4,7 +4,8 @@ const {readWithLimit,send,listenerOptions,gate,configureListener}=require('./res
 const {LOGIN_UI,ADMIN_UI,APP_UI,publicAssets}=require('./assets');
 const {actorName}=require('../core/principal');
 const {reservedControl,isGrowth,storageError}=require('./control');
-function createWeb({one,many,webAuth,audit,managed,accessRequests,adminAPI,getWebFeatures,handleSettings,buildVersion,consoleAPI,retention}){
+const {ownerInbox}=require('../approval/owner-inbox');
+function createWeb({one,many,webAuth,allowed,validJob,audit,managed,accessRequests,adminAPI,getWebFeatures,handleSettings,buildVersion,consoleAPI,retention}){
 // Workspace inventory must never be derived from the administrative state:
  // avoid loading unrelated execution history, audit data or credential metadata.
  function workspaceState(actor){
@@ -82,6 +83,10 @@ const server=configureListener(http.createServer(listenerOptions,async(req,res)=
    if(req.method!=='GET')return send(res,405,{error:'GET required'});
    if(!webAuth.scope(actor,'web:read')||!webAuth.stillActive(actor))return send(res,403,{error:'Permission denied'});
    return send(res,200,workspaceState(actor));
+  }
+  if(pathname==='/api/owner/inbox'){
+   if(req.method!=='GET')return send(res,405,{error:'GET required'});
+   return send(res,200,ownerInbox({many,webAuth,allowed,validJob},actor));
   }
   if(pathname==='/api/hosts/transfer'){
    if(req.method!=='POST')return send(res,405,{error:'POST required'});

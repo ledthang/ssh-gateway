@@ -68,6 +68,13 @@ function install(db,log=console.log,revokeRunning=()=>{},onAccessRemoved=()=>{},
  }
  if(!db.prepare('PRAGMA table_info(web_keys)').all().some(c=>c.name==='agent_id'))
   db.exec('ALTER TABLE web_keys ADD COLUMN agent_id INTEGER');
+ // Unknown issuers deliberately have no row. Never infer them from the recipient.
+ db.exec(`CREATE TABLE IF NOT EXISTS review_key_issuers(
+  key_id INTEGER PRIMARY KEY REFERENCES web_keys(id) ON DELETE CASCADE,
+  agent_id INTEGER NOT NULL UNIQUE REFERENCES agents(id) ON DELETE CASCADE,
+  recipient_id INTEGER NOT NULL REFERENCES web_users(id) ON DELETE CASCADE,
+  issuer_id INTEGER NOT NULL REFERENCES web_users(id) ON DELETE CASCADE
+ )`);
  // Old read-only accounts are disabled; an administrator may explicitly
  // assign the User/Service account type and enable them. Never promote on boot.
  db.exec("UPDATE web_users SET enabled=0 WHERE role='viewer'; DELETE FROM web_sessions WHERE user_id IN (SELECT id FROM web_users WHERE role='viewer'); UPDATE web_keys SET revoked=1 WHERE user_id IN (SELECT id FROM web_users WHERE role='viewer');");
@@ -314,6 +321,7 @@ function install(db,log=console.log,revokeRunning=()=>{},onAccessRemoved=()=>{},
     const agent=run('INSERT INTO agents(name,hash,enabled) VALUES(?,?,1)','user-'+uid+'-key-'+keyId,digest(token));
     agentId=Number(agent.lastInsertRowid);
     run('UPDATE web_keys SET agent_id=? WHERE id=?',agentId,keyId);
+    if(liveHuman(a))run('INSERT INTO review_key_issuers(key_id,agent_id,recipient_id,issuer_id) VALUES(?,?,?,?)',keyId,agentId,uid,a.id);
    }
    return {id:keyId,token,expires,agent_id:agentId};
   }
