@@ -1,7 +1,7 @@
 'use strict';
 const {createHash}=require('node:crypto');
 function digest(fields){return createHash('sha256').update(JSON.stringify(fields)).digest('hex');}
-function createAuthorization({one,webAuth,num}){
+function createAuthorization({one,webAuth,num,canConnect}){
 function target(agent,identity){
  return one('SELECT i.id,i.host_id,i.username,i.key_path,i.enabled ie,h.address,h.port,h.enabled he,COALESCE(g.enabled,1) ge,COALESCE(g.mode,\'temporary\') mode FROM identities i JOIN hosts h ON h.id=i.host_id LEFT JOIN grants g ON g.identity_id=i.id AND g.agent_id=? WHERE i.id=?',agent,identity);
 }
@@ -22,7 +22,7 @@ function allowed(a,i){
  const principal=activeAgent('id',a);
  const t=principal&&webAuth.hasIdentityPermission(principal.user_id,i,'mcp:call')&&target(a,i);
  // Legacy executors see standing as disabled (enabled=0), including after rollback.
- return t&&t.ie===1&&t.he===1&&((t.mode==='temporary'&&t.ge===1)||(t.mode==='standing'&&t.ge===0&&t.username!=='root'))?t:null;
+ return t&&t.ie===1&&t.he===1&&(!canConnect||canConnect(i))&&((t.mode==='temporary'&&t.ge===1)||(t.mode==='standing'&&t.ge===0&&t.username!=='root'))?t:null;
 }
 function humanAdmin(actor){
  const match=typeof actor==='string'&&/^user:([1-9][0-9]*)$/.exec(actor);

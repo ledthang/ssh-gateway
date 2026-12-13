@@ -3,10 +3,11 @@ const path=require('node:path');
 const {spawn}=require('node:child_process');
 const {prepareCommand}=require('../ssh/connection');
 const {createConsoleMonitor,metadata}=require('./console-monitor');
-function createConsole({one,many,exec,audit,err,DIR,webAuth,uuid,str,num,retention,transaction}){
+function createConsole({managed,one,many,exec,audit,err,DIR,webAuth,uuid,str,num,retention,transaction}){
 const consoleRunning=new Map(),tasks=new Set();
 let stopping=false;
 function consoleTarget(identityId){
+ if(managed&&!managed.canConnect(identityId))return null;
  return one('SELECT i.id,i.username,i.key_path,h.address,h.port FROM identities i JOIN hosts h ON h.id=i.host_id WHERE i.id=? AND i.enabled=1 AND h.enabled=1',identityId);
 }
 function reference(actor){return actor?.source==='session'?actor.sessionHash:actor?.source==='key'?String(actor.key_id):null;}

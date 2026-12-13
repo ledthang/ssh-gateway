@@ -8,7 +8,7 @@
  <div class="grow"></div><details class="account-menu"><summary><span id="signedIn">Account</span></summary><div class="account-menu-panel"><button type="button" id="openRequests">Owner inbox</button><button id="accountButton" type="button">My account</button><a id="adminLink" href="/admin" hidden>Administration</a><button id="logout" type="button">Log out</button></div></details>
 </header>
 <div class="app"><aside aria-label="Workspace sidebar"><div class="explorer-body">
- <div class="explorer-head"><div class="explorer-title"><h2>Connections</h2><span id="connectionCount" class="muted"></span><a id="addHost" class="header-link" href="/admin#hosts" hidden>Add host</a></div>
+ <div class="explorer-head"><div class="explorer-title"><h2>Connections</h2><span id="connectionCount" class="muted"></span><button type="button" id="claimServer" class="quiet" hidden>Add server</button><a id="addHost" class="header-link" href="/admin#hosts" hidden>Add host</a></div>
  <input type="search" id="filter" placeholder="Search hosts or accounts" aria-label="Search connections">
  <div class="line explorer-filters"><select id="groups" class="grow" aria-label="Filter folder"><option value="">All folders</option></select><button id="reload" class="quiet" aria-label="Refresh connections">Refresh</button></div>
  <div class="line explorer-filters"><label><input type="checkbox" id="favorites">Favorites only</label><span class="grow"></span><button id="toggleFolders" class="quiet" type="button">Collapse all</button></div></div>

@@ -31,7 +31,7 @@ function installWebFeatures(server, deps) {
   const { db, DIR, one, many, exec, audit, webAuth, retention, transaction } = deps;
   ensureSchema(db);
   const knownHosts = process.env.SSH_KNOWN_HOSTS || path.resolve(DIR, 'known_hosts');
-  const getTarget = id => retention?.failed()?null:one(
+  const getTarget = id => retention?.failed()||(deps.managed&&!deps.managed.canConnect(id))?null:one(
     'SELECT i.id,i.username,i.key_path,h.id host_id,h.name host_name,h.address,h.port FROM identities i ' +
     'JOIN hosts h ON h.id=i.host_id WHERE i.id=? AND i.enabled=1 AND h.enabled=1', id);
   const sessions = new Map();

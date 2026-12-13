@@ -1,3 +1,4 @@
+import {UI} from '../shared/dialog.mjs';
 import {$,node} from '../shared/dom.mjs';
 import {GatewayAuth} from '../shared/auth.mjs';
 import {state,notice,api,identity,hostFor} from './state.mjs';
@@ -7,6 +8,16 @@ import {openHostSettings} from './host-settings.mjs';
 
 async function load(){
  const result=await api('/api/workspace/state');state.hosts=result.hosts;state.identities=result.identities;
+ const grant=result.enrollment,claim=$('claimServer');
+ claim.hidden=!grant;
+ claim.onclick=grant?async()=>{
+  try{
+   const name=await UI.input('Add server',grant.username+'@'+grant.address+' port '+grant.port+'. This creates a disabled draft and uses your one-time permission.');
+   if(!name)return;
+   const created=await api('/api/enrollment/claim',{name,id:grant.id});
+   await load();await openHostSettings(created.id,load);
+  }catch(e){notice(e.message,true);}
+ }:null;
  const folders=[...new Set(state.hosts.map(h=>h.folder).filter(Boolean))].sort();
  const selected=$('groups').value;$('groups').replaceChildren(new Option('All folders',''));
  for(const folder of folders)$('groups').add(new Option(folder,folder));
