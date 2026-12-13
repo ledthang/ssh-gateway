@@ -43,6 +43,10 @@ function privateChannel(channel,c){
   });
 }
 function notification(job,c){
+ if(job.web_only){
+  const buttons=c.web_url?[{type:1,components:[{type:2,style:5,label:'Open owner inbox',url:c.web_url+'/'}]}]:[];
+  return {exact:false,payload:{content:'An SSH approval is pending. Review it in the authenticated WebUI owner inbox.',allowed_mentions:{parse:[]},components:buttons}};
+ }
  const commandVisible=c.disclose.includes(job.command)&&allowedCommand(job.command),destinationVisible=c.disclose_destination===true;
  const exact=commandVisible&&destinationVisible;
  const content=['SSH approval requested','Request: '+job.id,'Expires: <t:'+Math.floor(job.expires/1000)+':R>',...(commandVisible?['Command: `'+job.command+'`']:[]),...(destinationVisible&&commandVisible?['Target: '+safeLabel(job.target)]:[]),...(!exact?['Review in WebUI.']:[])].join('\n');
@@ -51,7 +55,7 @@ function notification(job,c){
  if(c.web_url)buttons.push({type:2,style:5,label:'Open WebUI',url:c.web_url+'/admin#jobs'});
  return {exact,payload:{content,allowed_mentions:{parse:[]},components:buttons.length?[{type:1,components:buttons}]:[]}};
 }
-function install({db,dir,env=process.env,adminId,inspect,decide,transport=rest,connect=url=>new WebSocket(url,{maxPayload:1024*1024,followRedirects:false,handshakeTimeout:5000}),autoStart=true}){
+function install({db,dir,env=process.env,adminId,inspect,decide,ownerScoped=false,pendingJobs,transport=rest,connect=url=>new WebSocket(url,{maxPayload:1024*1024,followRedirects:false,handshakeTimeout:5000}),autoStart=true}){
  db.exec("CREATE TABLE IF NOT EXISTS discord_settings(id INTEGER PRIMARY KEY CHECK(id=1),revision INTEGER NOT NULL,enabled INTEGER NOT NULL,config TEXT NOT NULL,secret_box TEXT); CREATE TABLE IF NOT EXISTS discord_deliveries(job_id TEXT PRIMARY KEY,revision INTEGER NOT NULL,binding TEXT NOT NULL,exact INTEGER NOT NULL,channel_id TEXT NOT NULL,message_id TEXT,finished INTEGER NOT NULL DEFAULT 0)");
  const get=db.prepare('SELECT * FROM discord_settings WHERE id=1');
  const empty={guild_id:'',channel_id:'',web_url:'',approvers:[],disclose:[],disclose_destination:false};
@@ -59,6 +63,10 @@ function install({db,dir,env=process.env,adminId,inspect,decide,transport=rest,c
  const prior=get.get();if(prior&&!Object.hasOwn(JSON.parse(prior.config),'disclose_destination')){
   const config={...JSON.parse(prior.config),disclose:[],disclose_destination:false};
   db.prepare('UPDATE discord_settings SET revision=revision+1,config=? WHERE id=1').run(JSON.stringify(config));
+ }
+ if(ownerScoped&&prior&&!JSON.parse(prior.config).owner_scoped_notices){
+  const current=get.get(),config={...JSON.parse(current.config),owner_scoped_notices:true};
+  db.prepare('UPDATE discord_settings SET enabled=0,revision=revision+1,config=? WHERE id=1').run(JSON.stringify(config));
  }
  const key=()=>storageKey(env,dir);
  let socket=null,heartbeat=null,handshake=null,reconnectAt=0,ready=false,botId=null,busy=false,closed=false,generation=0,connectRevision=null,seq=null,ack=true,status='Disabled';
@@ -73,14 +81,14 @@ function install({db,dir,env=process.env,adminId,inspect,decide,transport=rest,c
  }
  function retirementNeeded(c,row){
   if(!c.enabled||row.revision!==c.revision)return true;
-  try{const j=inspect(row.job_id);return j?.status!=='pending'||j.expires<=Date.now()||j.binding!==row.binding||!c.approvers.every(a=>adminId(a.username)===a.user_id);}catch{return true;}
+  try{const j=inspect(row.job_id,c);return (ownerScoped&&row.exact===1)||j?.status!=='pending'||j.expires<=Date.now()||j.binding!==row.binding||!c.approvers.every(a=>adminId(a.username)===a.user_id);}catch{return true;}
  }
  function summary(){
   const {token,...cfg}=settings();
   const known=db.prepare('SELECT * FROM discord_deliveries WHERE finished=0 AND message_id IS NOT NULL').all();
   return {...cfg,connected:ready&&connectRevision===cfg.revision,status:cfg.enabled?status:'Disabled',can_store_secret:!!key(),cleanup_pending:known.filter(row=>retirementNeeded(cfg,row)).length,delivery_uncertain:db.prepare('SELECT COUNT(*) n FROM discord_deliveries WHERE message_id IS NULL AND finished=0').get().n};
  }
- function authorizedDecision(record){if(closed)return false;const c=settings();return c.enabled&&c.disclose_destination===true&&record.revision===c.revision&&record.channel_id===c.channel_id&&c.approvers.some(a=>a.discord_id===record.discord_id&&a.user_id===record.user_id&&adminId(a.username)===a.user_id);}
+ function authorizedDecision(record){if(closed||ownerScoped)return false;const c=settings();return c.enabled&&c.disclose_destination===true&&record.revision===c.revision&&record.channel_id===c.channel_id&&c.approvers.some(a=>a.discord_id===record.discord_id&&a.user_id===record.user_id&&adminId(a.username)===a.user_id);}
  function save(data){
   const old=settings();
   if(!Number.isInteger(data.revision)||data.revision!==old.revision)bad('Discord settings changed. Refresh before saving.',409);
@@ -101,6 +109,7 @@ function install({db,dir,env=process.env,adminId,inspect,decide,transport=rest,c
    if(data.disclose_destination!==undefined&&typeof data.disclose_destination!=='boolean')bad('Invalid destination disclosure');
    config={guild_id:data.guild_id,channel_id:data.channel_id,web_url,approvers,disclose:[...new Set(data.disclose)],disclose_destination:data.disclose_destination===true};
   }
+  if(ownerScoped)config.owner_scoped_notices=true;
   if(Object.hasOwn(data,'token')){
    if(data.token===null){if(data.enabled)bad('Disable Discord before removing its token');box=null;}
    else{if(!data.enabled||!tokenOk(data.token))bad('Invalid bot token');const root=key();if(!root)bad('Settings encryption key unavailable');box=seal(data.token,root);}
@@ -129,14 +138,14 @@ function install({db,dir,env=process.env,adminId,inspect,decide,transport=rest,c
  const rowFor=id=>db.prepare('SELECT * FROM discord_deliveries WHERE job_id=?').get(id);
  async function interact(c,interaction){
   // Only the authenticated outbound Gateway dispatch calls this function.
-  if(!c.disclose_destination||!current(c)||!ready||interaction?.type!==3||!snow(interaction.id)||!interactionTokenOk(interaction.token)||interaction.application_id!==botId)return;
+  if(ownerScoped||!c.disclose_destination||!current(c)||!ready||interaction?.type!==3||!snow(interaction.id)||!interactionTokenOk(interaction.token)||interaction.application_id!==botId)return;
   const match=/^sg:([ad]):([a-f0-9-]{36})$/.exec(interaction.data?.custom_id||'');
   if(!match)return;
   const id=match[2],uid=interaction.member?.user?.id;
   const mapped=c.approvers.find(x=>x.discord_id===uid),eventGeneration=generation;
   const authorized=()=>{
    if(eventGeneration!==generation||!current(c)||!ready||interaction.guild_id!==c.guild_id||interaction.channel_id!==c.channel_id||interaction.message?.author?.id!==botId||!mapped||interaction.member?.user?.bot||adminId(mapped.username)!==mapped.user_id)return false;
-   const delivery=rowFor(id),job=inspect(id);
+   const delivery=rowFor(id),job=inspect(id,c);
    return !!(delivery?.message_id&&interaction.message.id===delivery.message_id&&delivery.channel_id===c.channel_id&&delivery.revision===c.revision&&delivery.exact===1&&!delivery.finished&&job&&job.owner_id!==mapped.user_id&&job.binding===delivery.binding&&job.status==='pending'&&job.expires>Date.now());
   };
   const callback='/interactions/'+interaction.id+'/'+interaction.token+'/callback';
@@ -196,9 +205,9 @@ function install({db,dir,env=process.env,adminId,inspect,decide,transport=rest,c
     disconnect(30000);return;
    }
    if(db.prepare('SELECT COUNT(*) n FROM discord_deliveries WHERE finished=0').get().n>=500){status='Notification backlog full; review cleanup in WebUI';return;}
-   const pending=db.prepare("SELECT id FROM jobs WHERE status='pending' AND created<=? AND expires>? AND NOT EXISTS(SELECT 1 FROM discord_deliveries d WHERE d.job_id=jobs.id) ORDER BY created LIMIT 3").all(Date.now()-3000,Date.now());
+   const pending=pendingJobs?pendingJobs(c):db.prepare("SELECT id FROM jobs WHERE status='pending' AND created<=? AND expires>? AND NOT EXISTS(SELECT 1 FROM discord_deliveries d WHERE d.job_id=jobs.id) ORDER BY created LIMIT 3").all(Date.now()-3000,Date.now());
    for(const {id} of pending){
-    if(!current(c))return;const j=inspect(id);if(!j||j.status!=='pending'||!j.binding||j.expires<=Date.now())continue;
+    if(!current(c))return;const j=inspect(id,c);if(!j||j.status!=='pending'||!j.binding||j.expires<=Date.now())continue;
     const n=notification(j,c);
     // Reserve before sending. Uncertain delivery is not retried (no duplicate actionable messages).
     const reserve=db.prepare('INSERT OR IGNORE INTO discord_deliveries(job_id,revision,binding,exact,channel_id) VALUES(?,?,?,?,?)').run(id,c.revision,j.binding,n.exact?1:0,c.channel_id);
