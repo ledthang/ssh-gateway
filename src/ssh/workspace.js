@@ -28,7 +28,7 @@ function validateIdentity(value) {
 }
 
 function installWebFeatures(server, deps) {
-  const { db, DIR, one, many, exec, audit, webAuth, retention } = deps;
+  const { db, DIR, one, many, exec, audit, webAuth, retention, transaction } = deps;
   ensureSchema(db);
   const knownHosts = process.env.SSH_KNOWN_HOSTS || path.resolve(DIR, 'known_hosts');
   const getTarget = id => retention?.failed()?null:one(
@@ -54,6 +54,7 @@ function installWebFeatures(server, deps) {
   }
   function stopSession(id,session,reason,initiator='system'){
     sessions.delete(id);
+    handleSftp.revoke(slot=>slot.session===session);
     session.controller?.abort();
     try{session.conn?.end();}catch{}
     try{session.ws.terminate();}catch{}
@@ -65,6 +66,10 @@ function installWebFeatures(server, deps) {
     handleSftp.revoke(matches);
   }
   function revokeUserSessions(userId=null,initiator='system'){revokeMatching(s=>userId===null||s.actor.id===userId,'user',initiator);}
+  function revokeLostAccountAccess(userId,identityId,initiator='system'){
+    const affected=s=>s.actor.id===userId&&(identityId===null||s.identity===identityId);
+    revokeMatching(s=>affected(s)&&!webAuth.hasIdentityPermission(userId,s.identity,s.permission||'ssh:connect'),'grant',initiator);
+  }
   function revokeSessions(identityId=null,initiator='system'){revokeMatching(s=>identityId===null||s.identity===identityId,'identity',initiator);}
   function revokeCredential(actor,initiator=actorName(actor)){revokeMatching(s=>s.actor.source===actor.source&&(actor.source==='key'?s.actor.key_id===actor.key_id:s.actor.sessionHash===actor.sessionHash),'credential',initiator);}
 
@@ -94,6 +99,7 @@ function installWebFeatures(server, deps) {
         };
         ws.on('close', () => {
           sessions.delete(sessionId);
+          handleSftp.revoke(slot=>slot.session===session);
           try { session.conn?.end(); } catch {}
           session.controller.abort();backgroundAudit(actorName(session.actor), 'terminal.close', sessionId);
         });
@@ -115,10 +121,10 @@ function installWebFeatures(server, deps) {
             emit({ type: 'ready', session_id: sessionId });
             stream.on('data', data => emit({ type: 'data', data: data.toString('utf8') }));
             stream.stderr.on('data', data => emit({ type: 'data', data: data.toString('utf8') }));
-            stream.on('close', () => {session.channel=null;sessions.delete(sessionId);conn.end();ws.close(1000, 'SSH shell closed');});
+            stream.on('close', () => {session.channel=null;sessions.delete(sessionId);handleSftp.revoke(slot=>slot.session===session);conn.end();ws.close(1000, 'SSH shell closed');});
             stream.on('error', e => emit({ type: 'error', message: e.message }));
           });
-          conn.on('close', () => {session.channel=null;sessions.delete(sessionId);ws.close(1000, 'SSH disconnected');});
+          conn.on('close', () => {session.channel=null;sessions.delete(sessionId);handleSftp.revoke(slot=>slot.session===session);ws.close(1000, 'SSH disconnected');});
         }).catch(error => {
           emit({ type: 'error', message: error.message });
           ws.close(1011, 'SSH connection failed');
@@ -160,9 +166,9 @@ function installWebFeatures(server, deps) {
     }
   }, 1000).unref();
 
-  const required = (id,actor) => {
+  const required = (id,actor,permission='ssh:connect') => {
     const identity = validateIdentity(id);
-    if (!webAuth.stillActive(actor) || !getTarget(identity) || !webAuth.canIdentity(actor,identity))
+    if (!webAuth.stillActive(actor) || !getTarget(identity) || !webAuth.canIdentity(actor,identity,permission))
       throw Object.assign(new Error('SSH identity not granted'), { status: 403 });
     return identity;
   };
@@ -182,23 +188,23 @@ function installWebFeatures(server, deps) {
       if (tickets.size >= 100 || sessions.size >= MAX_SESSIONS)
         throw Object.assign(new Error('Terminal session limit exceeded'), { status: 429 });
       const token = crypto.randomBytes(32).toString('base64url');
-      tickets.set(keyHash(token), {
+      const ticket={
         identity, actor: {...actor}, expires: Date.now() + TICKET_TTL_MS,
         cols: Math.max(10, Math.min(500, requestNumber(body.cols || 100))),
         rows: Math.max(5, Math.min(250, requestNumber(body.rows || 30)))
-      });
+      };
       safeAudit(actorName(actor), 'terminal.ticket', identity);
+      tickets.set(keyHash(token),ticket);
       return { ticket: token, expires_in: 30 };
     }
     if (pathname === '/api/hosts/organize') {
       const id = requestNumber(body.id), host = one('SELECT id FROM hosts WHERE id=? AND archived=0', id);
-      if (!host) throw Object.assign(new Error('Host not found'), { status: 404 });
+      if (!host || !webAuth.ownsHost(actor,id)) throw Object.assign(new Error('Host owner session required'), { status: 403 });
       const folder = String(body.folder || '').trim();
       if (folder.length > 80 || /[\0\r\n]/.test(folder))
         throw Object.assign(new Error('Invalid folder name'), { status: 400 });
       const favorite = body.favorite === true ? 1 : 0;
-      exec('UPDATE hosts SET folder=?,favorite=? WHERE id=?', folder, favorite, id);
-      safeAudit(actorName(actor), 'host.organize', id);
+      transaction(()=>{exec('UPDATE hosts SET folder=?,favorite=? WHERE id=?', folder, favorite, id);safeAudit(actorName(actor), 'host.organize', id);});
       return { ok: true };
     }
     return handleSftp(pathname,body,actor);
@@ -216,6 +222,6 @@ function installWebFeatures(server, deps) {
       wss.close(()=>{clearTimeout(timeout);resolve();});
     });
   }
-  return { handle, revokeSessions, revokeUserSessions, revokeCredential, sessions, getTarget, shutdown };
+  return { handle, revokeSessions, revokeUserSessions, revokeCredential, revokeLostAccountAccess, sessions, getTarget, shutdown };
 }
 module.exports = { installWebFeatures, validateRemotePath, parseKnownHostKeys };

@@ -48,7 +48,7 @@ test('bounded download closes handle before connection and rejects growing file'
  assert.equal(pos,8*1024*1024+1);assert.equal(closed,true);assert.equal(ended,true);
 });
 
-test('read-only administrator key cannot read command history or credential status without additional scope',async()=>{
+test('administrator API keys receive only scoped workspace inventory, never administrative history',async()=>{
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'gateway-state-scope-'));let app;
  try{
   app=createApplication(loadConfig({DATA_DIR:dir}));const {db,server,adminAPI}=app;
@@ -61,9 +61,11 @@ test('read-only administrator key cannot read command history or credential stat
   db.prepare("INSERT INTO jobs(id,identity_id,command,status,created,expires) VALUES(?,?,?,'denied',?,?)").run('fixture-job',account,'fixture-private-command',Date.now(),Date.now()+60000);
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   const state=async token=>{const res=await fetch('http://127.0.0.1:'+server.address().port+'/api/state',{headers:{authorization:'Bearer '+token}});assert.equal(res.status,200);return res.json();};
-  const limited=await state(key.token);assert.equal(limited.hosts.length,1);
-  for(const field of ['agents','grants','leases','jobs','audit','managed_ssh'])assert.deepEqual(limited[field],[],field);
-  const full=await state(manager.token);assert.ok(full.jobs.some(j=>j.id==='fixture-job'));assert.ok(full.audit.length);
+  for(const token of [key.token,manager.token]){
+   const result=await state(token);assert.deepEqual(result.hosts,[]);assert.deepEqual(result.identities,[]);
+   for(const field of ['agents','grants','leases','jobs','audit','managed_ssh'])assert.deepEqual(result[field],[],field);
+   assert.equal(result.storage,undefined);
+  }
  }finally{if(app)await app.close();fs.rmSync(dir,{recursive:true,force:true});}
 });
 test('browser SFTP fails closed for missing, connecting, foreign, mismatched, closed and revoked sessions',async()=>{
@@ -95,9 +97,9 @@ test('host disable cancels in-flight managed SSH pinning and activation even if 
   app=createApplication(loadConfig({DATA_DIR:dir}));module.install=original;
   const {db,server,adminAPI}=app,auth=server.auth;
   const password='Synthetic_fixture_password_1234';db.prepare("UPDATE web_users SET password=?,must_change=0 WHERE username='admin'").run(hashPassword(password));
-  let cookie;auth.login({headers:{}},{setHeader(_k,value){cookie=value.split(';')[0];}},{username:'admin',password});
+  let cookie;await auth.login({headers:{}},{setHeader(_k,value){cookie=value.split(';')[0];}},{username:'admin',password});
   const actor=auth.authenticate({headers:{cookie}});
-  const host=adminAPI('POST','/api/hosts',{name:'example-host',address:'example.com'}).id;
+  const host=adminAPI('POST','/api/hosts',{name:'example-host',address:'example.com'},'user:'+actor.id).id;
   const generated=await service.handle('/api/managed-ssh/generate',{host_id:host,username:'operator'},actor);
   publicKey=generated.public_key.split(' ').slice(0,2).join(' ');
   const fingerprint='SHA256:'+crypto.createHash('sha256').update(Buffer.from(publicKey.split(' ')[1],'base64')).digest('base64').replace(/=+$/,'');
@@ -108,6 +110,8 @@ test('host disable cancels in-flight managed SSH pinning and activation even if 
   reply();await assert.rejects(pin,{status:409});
   block=false;await service.handle('/api/managed-ssh/pin',{id:generated.id,fingerprint},actor);
   await service.handle('/api/managed-ssh/test',{id:generated.id},actor);
+  await assert.rejects(service.handle('/api/managed-ssh/activate',{id:generated.id,enable_host:true},actor),{status:403});
+  adminAPI('POST','/api/toggle',{type:'host',id:host,enabled:true});
   block=true;const activate=service.handle('/api/managed-ssh/activate',{id:generated.id,enable_host:true},actor);
   assert.deepEqual(adminAPI('POST','/api/toggle',{type:'host',id:host,enabled:false}),{ok:true});
   reply();await assert.rejects(activate,{status:409});
@@ -160,7 +164,7 @@ test('temporary WebUI approval rejects the owner of the requesting API key',asyn
   server.auth.api(a,'/api/users/grant',{identity_id:i,subject_type:'user',subject_id:1,enabled:true});
   adminAPI('POST','/api/leases',{agent_id:key.agent_id,identity_id:i,minutes:5});
   const job=app.request(key.agent_id,i,'example-review-command');
-  let cookie;const login=server.auth.login({headers:{}},{setHeader(_k,v){cookie=v.split(';')[0];}},{username:'admin',password});
+  let cookie;const login=await server.auth.login({headers:{}},{setHeader(_k,v){cookie=v.split(';')[0];}},{username:'admin',password});
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   const response=await fetch('http://127.0.0.1:'+server.address().port+'/api/approvals',{method:'POST',headers:{cookie,'x-csrf-token':login.csrf,'content-type':'application/json'},body:JSON.stringify({job_id:job.job_id,approve:true})});
   assert.equal(response.status,403);assert.equal(db.prepare('SELECT status FROM jobs WHERE id=?').get(job.job_id).status,'pending');
@@ -192,4 +196,35 @@ test('explicit SFTP revocation cancels a pending handshake even if authority is 
  const pending=handler('/api/sftp/mkdir',{identity_id:1,path:'/fixture'},{id:1,source:'key',key_id:7});
  handler.revoke(entry=>entry.identity===1);assert.equal(signal.aborted,true);await assert.rejects(pending,{status:403});
  finish({conn:{end(){closed++;},sftp(){opened++;}},t:{host_id:1}});await new Promise(resolve=>setImmediate(resolve));assert.equal(opened,0);assert.ok(closed>0);
+});
+
+test('browser SFTP timeout closes only its own channel, leaving terminal usable',async()=>{
+ const actor={id:1,source:'session',sessionHash:'fixture-session'};let connectionCloses=0,channelCloses=0,lateCallback;
+ const hung={mkdir(_p,cb){lateCallback=cb;},end(){channelCloses++;}};
+ const healthy={mkdir(_p,cb){cb();},end(){channelCloses++;}};
+ let opens=0;const session={actor,identity:1,ws:{readyState:1},channel:{},conn:{sftp(cb){cb(null,opens++?healthy:hung);},end(){connectionCloses++;}}};
+ const handler=createSftp({DIR:'/fixture',knownHosts:'/fixture',getTarget:()=>({id:1}),exec:()=>{},sessions:new Map([['fixture',session]]),authorized:()=>true,webAuth:{stillActive:()=>true,scope:()=>true,canIdentity:()=>true},required:id=>id,safeAudit:()=>{},timeoutMs:20});
+ const request=()=>handler('/api/sftp/mkdir',{identity_id:1,session_id:'fixture',path:'/fixture'},actor);
+ await assert.rejects(request(),{status:504});assert.equal(connectionCloses,0);assert.equal(session.fileBusy,false);
+ lateCallback();assert.deepEqual(await request(),{ok:true});assert.equal(connectionCloses,0);assert.ok(channelCloses>=2);
+});
+test('late SFTP channel after timeout never dispatches work or closes live PTY transport',async()=>{
+ const actor={id:1,source:'session',sessionHash:'fixture-session'};let openCallback,connectionCloses=0,channelCloses=0,writes=0;
+ const session={actor,identity:1,ws:{readyState:1},channel:{},conn:{sftp(cb){openCallback=cb;},end(){connectionCloses++;}}};
+ const handler=createSftp({DIR:'/fixture',knownHosts:'/fixture',getTarget:()=>({id:1}),exec:()=>{},sessions:new Map([['fixture',session]]),authorized:()=>true,webAuth:{stillActive:()=>true,scope:()=>true,canIdentity:()=>true},required:id=>id,safeAudit:()=>{},timeoutMs:20});
+ await assert.rejects(handler('/api/sftp/mkdir',{identity_id:1,session_id:'fixture',path:'/fixture'},actor),{status:504});
+ openCallback(null,{mkdir(){writes++;},end(){channelCloses++;}});await new Promise(r=>setImmediate(r));
+ assert.equal(writes,0);assert.equal(channelCloses,1);assert.equal(connectionCloses,0);
+});
+
+test('closing one PTY immediately aborts only the SFTP operation bound to it',async()=>{
+ const actor={id:1,source:'session',sessionHash:'fixture-session'},callbacks=[],ended=[];
+ const sessions=new Map();
+ for(const id of ['a','b'])sessions.set(id,{actor,identity:1,ws:{readyState:1},channel:{},conn:{sftp(cb){cb(null,{mkdir(_p,done){callbacks.push(done);},end(){ended.push(id);}});},end(){assert.fail('SFTP must not close healthy transport');}}});
+ const handler=createSftp({DIR:'/fixture',knownHosts:'/fixture',getTarget:()=>({id:1}),exec:()=>{},sessions,authorized:()=>true,webAuth:{stillActive:()=>true,scope:()=>true,canIdentity:()=>true},required:id=>id,safeAudit:()=>{}});
+ const request=id=>handler('/api/sftp/mkdir',{identity_id:1,session_id:id,path:'/fixture'},actor);
+ const first=request('a'),second=request('b');await new Promise(r=>setImmediate(r));
+ const a=sessions.get('a');sessions.delete('a');handler.revoke(slot=>slot.session===a);
+ await assert.rejects(first,{status:403});assert.ok(ended.includes('a'));assert.ok(!ended.includes('b'));
+ callbacks[1]();assert.deepEqual(await second,{ok:true});callbacks[0]();
 });
