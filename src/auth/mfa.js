@@ -1,4 +1,5 @@
 'use strict';
+const {rollbackAndThrow}=require('../core/storage');
 const crypto=require('node:crypto');
 const vault=require('../ssh/key-vault');
 const alphabet='ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
@@ -37,7 +38,7 @@ function install(db,dir,onEnroll=()=>{}){
    db.prepare('DELETE FROM web_sessions WHERE user_id=?').run(actor.id);
    onEnroll(actor.id);
    db.exec('COMMIT');
-  }catch(e){db.exec('ROLLBACK');throw e;}finally{p.secret.fill(0);pending.delete(actor.id);}
+  }catch(e){rollbackAndThrow(db,e);}finally{p.secret.fill(0);pending.delete(actor.id);}
   return {recovery_codes:codes};
  }
  function verify(id,code){

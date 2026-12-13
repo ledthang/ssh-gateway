@@ -1,6 +1,15 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {DatabaseSync}=require('node:sqlite');
+// SQLite can automatically roll back on SQLITE_FULL or other serious errors.
+ // Do not replace the original storage failure with "no transaction is active".
+function rollbackAndThrow(db,error){
+ if(db.isTransaction!==false){
+  try{db.exec('ROLLBACK');}
+  catch(rollbackError){if(!/no transaction is active/i.test(rollbackError.message))throw rollbackError;}
+ }
+ throw error;
+}
 function openStorage(DIR){
 process.umask(0o077);
 fs.mkdirSync(DIR,{recursive:true,mode:0o700});
@@ -47,7 +56,7 @@ try{
  if(!db.prepare('PRAGMA table_info(jobs)').all().some(c=>c.name==='result_revoked'))
   db.exec('ALTER TABLE jobs ADD COLUMN result_revoked INTEGER NOT NULL DEFAULT 0');
  db.exec('COMMIT');
-}catch(e){db.exec('ROLLBACK');throw e;}
+}catch(e){rollbackAndThrow(db,e);}
 db.exec('CREATE INDEX IF NOT EXISTS jobs_lease_id ON jobs(lease_id); CREATE INDEX IF NOT EXISTS jobs_status_agent ON jobs(status,agent_id); CREATE INDEX IF NOT EXISTS audit_action_ts ON audit(action,ts); CREATE INDEX IF NOT EXISTS audit_ts ON audit(ts);');
 db.exec('CREATE TABLE IF NOT EXISTS command_reviews(job_id TEXT PRIMARY KEY REFERENCES jobs(id),policy_revision TEXT NOT NULL,settings_revision INTEGER NOT NULL,binding TEXT NOT NULL,classification TEXT NOT NULL,risk_score INTEGER,reason TEXT NOT NULL,auto_approved INTEGER NOT NULL DEFAULT 0)');
 db.exec('CREATE TABLE IF NOT EXISTS discord_decisions(job_id TEXT PRIMARY KEY REFERENCES jobs(id),revision INTEGER NOT NULL,user_id INTEGER NOT NULL,discord_id TEXT NOT NULL,channel_id TEXT NOT NULL,binding TEXT NOT NULL)');
@@ -67,7 +76,7 @@ const audit=(actor,action,target)=>exec('INSERT INTO audit(ts,actor,action,targe
 function transaction(work){
  db.exec('BEGIN IMMEDIATE');
  try{const value=work();db.exec('COMMIT');return value;}
- catch(e){db.exec('ROLLBACK');throw e;}
+ catch(e){rollbackAndThrow(db,e);}
 }
 
  return {db,one,many,exec,uuid,hash,audit,transaction};
@@ -114,4 +123,4 @@ db.exec('CREATE INDEX IF NOT EXISTS web_keys_agent_id ON web_keys(agent_id)');
  });
 
 }
-module.exports={openStorage,migrateAccountAccess};
+module.exports={openStorage,migrateAccountAccess,rollbackAndThrow};

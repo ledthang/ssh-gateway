@@ -1,4 +1,5 @@
 'use strict';
+const {rollbackAndThrow}=require('../core/storage');
 const crypto=require('node:crypto');
 const {actorName}=require('../core/principal');
 const N=Date.now,random=()=>crypto.randomBytes(32).toString('base64url'),digest=s=>crypto.createHash('sha256').update(s).digest('hex');
@@ -64,7 +65,7 @@ function install(db,log=console.log,revokeRunning=()=>{},onAccessRemoved=()=>{},
    db.exec("ALTER TABLE web_permissions ADD COLUMN capabilities INTEGER NOT NULL DEFAULT 0 CHECK(capabilities BETWEEN 0 AND 15); UPDATE leases SET revoked=1; DELETE FROM command_grants; UPDATE grants SET enabled=0,mode='denied' WHERE mode='standing'; UPDATE jobs SET result_revoked=1,status=CASE WHEN status IN ('pending','queued') THEN 'denied' ELSE status END;");
    if(get("SELECT 1 FROM sqlite_master WHERE type='table' AND name='access_requests'"))db.exec("UPDATE access_requests SET status='revoked' WHERE status='pending'");
    db.exec('COMMIT');
-  }catch(error){db.exec('ROLLBACK');throw error;}
+  }catch(error){rollbackAndThrow(db,error);}
  }
  if(!db.prepare('PRAGMA table_info(web_keys)').all().some(c=>c.name==='agent_id'))
   db.exec('ALTER TABLE web_keys ADD COLUMN agent_id INTEGER');
@@ -176,7 +177,7 @@ function install(db,log=console.log,revokeRunning=()=>{},onAccessRemoved=()=>{},
    run('INSERT INTO web_sessions(hash,user_id,csrf,expires) VALUES(?,?,?,?)',digest(id),row.id,digest(c),expires);
    outcome={user:user(row.id),csrf:c,expires};onSuccess(outcome);
    db.exec('COMMIT');
-  }catch(error){db.exec('ROLLBACK');throw error;}
+  }catch(error){rollbackAndThrow(db,error);}
   cookie(res,id,false);
   return outcome;
  });
@@ -346,7 +347,7 @@ function install(db,log=console.log,revokeRunning=()=>{},onAccessRemoved=()=>{},
  };
  const api=(a,route,b,onMutation=()=>{},prepared)=>{
   if(route.startsWith('/api/auth/mfa/'))return mutate(a,route,b,prepared);
-  db.exec('BEGIN IMMEDIATE');try{const result=mutate(a,route,b,prepared);onMutation();db.exec('COMMIT');return result;}catch(e){db.exec('ROLLBACK');throw e;}
+  db.exec('BEGIN IMMEDIATE');try{const result=mutate(a,route,b,prepared);onMutation();db.exec('COMMIT');return result;}catch(e){rollbackAndThrow(db,e);}
  };
  // HTTP must use this entry point; synchronous provisioning is for trusted
  // in-process fixtures, never remote requests.
