@@ -68,7 +68,7 @@ function createRetention({DIR,one,many,exec,transaction,audit,err,limits=LIMITS,
  function admit(){
   admitWrite();let current=status();
   if(current.reasons.some(r=>r==='history_payload'||r==='history_metadata')&&!current.reasons.includes('disk_reserve')){
-   try{current=sweep();}catch{err('Storage maintenance unavailable',503);}
+   try{current=sweep();}catch{fault();err('Storage maintenance unavailable',503);}
   }
   if(current.admission_blocked)err('Command admission paused: storage pressure',503);
  }

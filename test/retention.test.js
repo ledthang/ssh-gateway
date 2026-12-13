@@ -30,3 +30,32 @@ test('reserved request capacity remains available for control',()=>{
  const control=make();assert.equal(admit({},control,false,true),true);assert.equal(admit({},make(),false,true),false);
  control.emit('finish');assert.equal(admit({},make(),false,true),true);
 });
+
+test('failed admission sweep rolls back history, pauses work and requires audited recovery',()=>{
+ const DIR=fs.mkdtempSync(path.join(os.tmpdir(),'retention-fault-fixture-')),s=openStorage(DIR);
+ let ret;
+ try{
+  const {db}=s,now=Date.now();
+  db.exec('CREATE TABLE discord_deliveries(job_id TEXT PRIMARY KEY,finished INTEGER)');
+  db.prepare("INSERT INTO jobs(id,command,stdout,status,created) VALUES(?,?,?,'completed',?)").run('fixture-job','uptime','fixture-output',now);
+  s.audit('fixture','security.event','fixture-job');
+  ret=createRetention({...s,DIR,err,space:()=>1024,clock:()=>now,limits:{...LIMITS,reserveBytes:100,payloadRows:1}});
+  // Fail after the history update but before the enclosing transaction commits.
+  db.exec("CREATE TEMP TRIGGER fixture_sweep_failure BEFORE INSERT ON audit WHEN NEW.action='history.retention' BEGIN SELECT RAISE(ABORT,'fixture retention failure'); END");
+  assert.throws(()=>ret.admit(),{status:503});
+  assert.equal(ret.failed(),true);
+  assert.ok(ret.status().reasons.includes('storage_fault'));
+  assert.equal(s.one('SELECT stdout FROM jobs WHERE id=?','fixture-job').stdout,'fixture-output');
+  assert.equal(s.one("SELECT COUNT(*) n FROM audit WHERE action='security.event'").n,1);
+  assert.throws(()=>ret.admitWrite(),{status:503});
+  db.exec('DROP TRIGGER fixture_sweep_failure');
+  // Clearing the underlying fault alone must not silently resume admission.
+  assert.throws(()=>ret.admit(),{status:503});
+  ret.start(); // Runs maintenance synchronously before starting its timer.
+  assert.equal(ret.failed(),false);
+  assert.equal(s.one('SELECT stdout FROM jobs WHERE id=?','fixture-job').stdout,null);
+  assert.equal(s.one("SELECT COUNT(*) n FROM audit WHERE action='storage.recovered'").n,1);
+  assert.equal(s.one("SELECT COUNT(*) n FROM audit WHERE action='security.event'").n,1);
+  assert.doesNotThrow(()=>ret.admit());
+ }finally{ret?.stop();s.db.close();fs.rmSync(DIR,{recursive:true,force:true});}
+});
