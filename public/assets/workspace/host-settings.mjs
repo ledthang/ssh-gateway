@@ -4,7 +4,7 @@ import {api,notice} from './state.mjs';
 
 const dialog=$('hostSettings'),form=$('hostShareForm');
 const labels=[['ssh:connect','Terminal',1],['sftp:read','Read files',2],['sftp:write','Write files',4],['mcp:call','MCP',8]];
-let context=null,sequence=0;
+let context=null;
 const account=$('shareAccount'),recipient=$('shareRecipient');
 function selected(){const [subject_type,subject_id]=recipient.value.split(':');return {identity_id:Number(account.value),subject_type,subject_id:Number(subject_id)};}
 function error(message){$('hostSettingsStatus').textContent=message||'';}
@@ -30,7 +30,7 @@ function render(data){
   const person=(g.subject_type==='user'?data.users:data.groups).find(u=>u.id===g.subject_id);
   const description=node('span',(person?.username||person?.name||'Unavailable '+g.subject_type)+' · '+labels.filter(([, ,bit])=>g.capabilities&bit).map(([,label])=>label).join(', '));description.className='muted';
   const info=node('div');info.className='grow';info.append(name,description);
-  const edit=node('button','Edit');edit.type='button';edit.disabled=!person;edit.setAttribute('aria-label','Edit share for '+(person?.username||person?.name||'unavailable recipient'));
+  const edit=node('button','Edit');edit.type='button';edit.disabled=!person;edit.dataset.unavailable=String(!person);edit.setAttribute('aria-label','Edit share for '+(person?.username||person?.name||'unavailable recipient'));
   edit.onclick=()=>{account.value=String(g.identity_id);recipient.value=g.subject_type+':'+g.subject_id;sync();account.focus();};
   const revoke=node('button','Revoke');revoke.type='button';revoke.setAttribute('aria-label','Revoke share for '+(person?.username||person?.name||'unavailable recipient'));
   revoke.onclick=async()=>{const current=context;if(!current||current.busy)return;if(!await UI.confirm('Revoke this share?','Access depending on this share is revoked immediately.'))return;if(context!==current)return;await mutate(current,{identity_id:g.identity_id,subject_type:g.subject_type,subject_id:g.subject_id,enabled:false});};
@@ -38,11 +38,11 @@ function render(data){
  }
  sync();
 }
-function busy(value){for(const element of dialog.querySelectorAll('form input,form select,form button,#hostShareRows button'))element.disabled=value; if(context)context.busy=value;}
+function busy(value){for(const element of dialog.querySelectorAll('form input,form select,form button,#hostShareRows button'))element.disabled=value||element.dataset.unavailable==='true'; if(context)context.busy=value;}
 async function fetchSettings(current){
  const data=await api('/api/hosts/settings?host_id='+current.host);
  if(context!==current||!dialog.open)return false;
- current.data=data;render(data);return true;
+ current.data=data;render(data);busy(current.busy);return true;
 }
 async function mutate(current,payload){
  if(context!==current||current.busy)return;
@@ -53,7 +53,7 @@ async function mutate(current,payload){
 }
 export async function openHostSettings(host,refresh){
  if(dialog.open)return;
- const current={host,refresh,token:++sequence,data:null,busy:false};context=current;
+ const current={host,refresh,data:null,busy:false};context=current;
  $('hostSettingsTitle').textContent='Host Settings';$('hostSettingsOwner').textContent='';$('hostSettingsAddress').textContent='';$('hostShareRows').replaceChildren();form.hidden=true;error('Loading…');dialog.showModal();
  try{if(await fetchSettings(current))error('');}
  catch(e){if(context===current&&dialog.open)error(e.message);}
@@ -66,4 +66,4 @@ form.onsubmit=async event=>{
  await mutate(current,{...selected(),enabled:true,capabilities});
 };
 $('closeHostSettings').onclick=()=>dialog.close();
-dialog.addEventListener('close',()=>{context=null;sequence++;form.hidden=true;$('hostShareRows').replaceChildren();});
+dialog.addEventListener('close',()=>{context=null;form.hidden=true;$('hostShareRows').replaceChildren();});
