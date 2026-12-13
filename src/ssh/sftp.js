@@ -4,6 +4,7 @@ const {WebSocket}=require('ws');
 const {promiseSSH}=require('./connection');
 const {actorName}=require('../core/principal');
 const {uploadNewFile}=require('./upload');
+const {previewText}=require('./preview');
 const MAX_FILE=8*1024*1024,MAX_ENTRIES=10000,MAX_LIST_BYTES=4*1024*1024;
 const fail=(message,status)=>Object.assign(Error(message),{status});
 function validateRemotePath(value) {
@@ -18,8 +19,9 @@ function createSftp({DIR,knownHosts,getTarget,exec,sessions,authorized,webAuth,r
  async function handleSftp(pathname,body,actor){
     if(!pathname.startsWith('/api/sftp/'))return false;
     const action=pathname.slice('/api/sftp/'.length);
-    if(!['list','stat','download','upload','mkdir','rename','remove'].includes(action))throw fail('Unknown SFTP operation',404);
-    const permission=['list','stat','download'].includes(action)?'sftp:read':'sftp:write';
+    if(!['list','stat','download','preview','upload','mkdir','rename','remove'].includes(action))throw fail('Unknown SFTP operation',404);
+    if(action==='preview'&&actor.source!=='session')throw fail('Connected terminal session required',403);
+    const permission=['list','stat','download','preview'].includes(action)?'sftp:read':'sftp:write';
     const identity=required(body.identity_id,actor,permission),remotePath=validateRemotePath(body.path);
     let session=null;
     const principalLive=()=>{try{return webAuth.stillActive(actor)&&webAuth.scope(actor,permission)&&webAuth.canIdentity(actor,identity,permission)&&!!getTarget(identity);}catch{return false;}};
@@ -68,6 +70,14 @@ function createSftp({DIR,knownHosts,getTarget,exec,sessions,authorized,webAuth,r
       safeAudit(actorName(actor), 'sftp.upload', identity);
       if(cleanupPending)safeAudit(actorName(actor),'sftp.upload.cleanup_pending',identity);
       return {ok:true,bytes:bytes.length,...(cleanupPending?{cleanup_pending:true}:{})};
+    }
+    if (action === 'preview') {
+      const result=await runSftp(async sftp=>{
+       try{return await previewText({sftp,call,guard,remotePath});}
+       catch(e){guard();if(e.status)throw e;throw fail('Could not preview the remote file',502);}
+      });
+      safeAudit(actorName(actor),'sftp.preview',identity);
+      return result;
     }
     if (action === 'download') {
       const result = await runSftp(async sftp => {
