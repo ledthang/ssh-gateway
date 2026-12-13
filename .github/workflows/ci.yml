@@ -60,6 +60,7 @@ jobs:
           ssh-keyscan -T 5 -p 2222 127.0.0.1 > "$RUNNER_TEMP/known_hosts" 2>/dev/null
           chmod 600 "$RUNNER_TEMP/ci_ed25519" "$RUNNER_TEMP/known_hosts"
           echo "TEST_SSH_KEY=$RUNNER_TEMP/ci_ed25519" >> "$GITHUB_ENV"
+          echo "SSH_MOUNTED_KEYS_DIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
           echo "TEST_KNOWN_HOSTS=$RUNNER_TEMP/known_hosts" >> "$GITHUB_ENV"
           echo "TEST_SSH_PORT=2222" >> "$GITHUB_ENV"
       - name: Run end-to-end SSH/MCP, PTY and SFTP tests
@@ -146,6 +147,7 @@ jobs:
           ssh-keyscan -T 5 -p 2222 127.0.0.1 > "$RUNNER_TEMP/known_hosts" 2>/dev/null
           chmod 600 "$RUNNER_TEMP/ci_ed25519" "$RUNNER_TEMP/known_hosts"
           echo "TEST_SSH_KEY=$RUNNER_TEMP/ci_ed25519" >> "$GITHUB_ENV"
+          echo "SSH_MOUNTED_KEYS_DIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
           echo "TEST_KNOWN_HOSTS=$RUNNER_TEMP/known_hosts" >> "$GITHUB_ENV"
           echo "TEST_SSH_PORT=2222" >> "$GITHUB_ENV"
       - run: node e2e/browser.cjs
