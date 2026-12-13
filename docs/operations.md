@@ -14,6 +14,10 @@ Take a consistent **offline backup of the complete data volume**, not only the S
 
 Restore to an empty private volume with original owner (UID 10001 in the image) and restrictive permissions. Mount it at the original DATA_DIR path (normally /data), because SSH identities store absolute credential paths. Restoring a snapshot can also restore credentials, sessions, permissions and leases that were revoked later; reconcile them before making either listener reachable. Start the matching image in an isolated environment; verify login, host/account inventory, key pinning, credential decryption and disabled/active approval state before production traffic. Never start two instances against the same restored volume. A backup does not revoke remote keys that were authorized after the snapshot; reconcile remote authorized_keys and access assignments.
 
+## Terminal connection diagnostics
+
+A failed SSH terminal attempt reports a fixed message for a known stage: gateway admission/configuration, DNS, TCP connect, host trust, authentication or terminal startup/channel. Ambiguous handshake or socket failures remain unknown. These observations come from the gateway and do not establish reachability from your own client. Host-trust failures require normal fingerprint verification; do not bypass pinning. The terminal error frame does not include raw dependency errors or private paths.
+
 ## Upgrade and rollback
 
 Pin a tested image digest/tag. Back up first, stop service, deploy candidate, then check both health endpoints, first login/session, representative host connect/SFTP, user/group permissions, MCP and optional approval paths. SQLite migrations run at startup. Do not downgrade against a migrated database; restore the matching pre-upgrade volume and image together. Treat existing queued/running/cancelling jobs as interrupted after restart; never blindly retry mutating commands.
