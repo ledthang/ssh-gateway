@@ -66,6 +66,9 @@ function installWebFeatures(server, deps) {
     handleSftp.revoke(matches);
   }
   function revokeUserSessions(userId=null,initiator='system'){revokeMatching(s=>userId===null||s.actor.id===userId,'user',initiator);}
+  function revokeLostAccountAccess(userId,identityId,initiator='system'){
+    revokeMatching(s=>s.actor.id===userId&&(identityId===null||s.identity===identityId)&&!webAuth.hasIdentityPermission(userId,s.identity),'grant',initiator);
+  }
   function revokeSessions(identityId=null,initiator='system'){revokeMatching(s=>identityId===null||s.identity===identityId,'identity',initiator);}
   function revokeCredential(actor,initiator=actorName(actor)){revokeMatching(s=>s.actor.source===actor.source&&(actor.source==='key'?s.actor.key_id===actor.key_id:s.actor.sessionHash===actor.sessionHash),'credential',initiator);}
 
@@ -218,6 +221,6 @@ function installWebFeatures(server, deps) {
       wss.close(()=>{clearTimeout(timeout);resolve();});
     });
   }
-  return { handle, revokeSessions, revokeUserSessions, revokeCredential, sessions, getTarget, shutdown };
+  return { handle, revokeSessions, revokeUserSessions, revokeCredential, revokeLostAccountAccess, sessions, getTarget, shutdown };
 }
 module.exports = { installWebFeatures, validateRemotePath, parseKnownHostKeys };
