@@ -377,8 +377,17 @@ const {chromium}=require('playwright');
 
   assert.equal(await page.getByRole('button',{name:'Files',exact:true}).textContent(),'');
   assert.equal(await page.locator('#sftpHidden').getAttribute('aria-pressed'),'false');
-  await page.locator('#mkdir').click();await page.getByRole('dialog').getByRole('textbox',{name:'Name'}).fill('.browser-hidden-fixture');await page.getByRole('button',{name:'Save',exact:true}).click();
+  await page.locator('#mkdir').click();await page.getByRole('dialog').getByRole('textbox',{name:'Name'}).fill('.browser-hidden-fixture');
+  // The old table can already be visible while mkdir and the resulting
+  // refresh are still pending. Keyboard press does not wait for enabled.
+  const [freshListing]=await Promise.all([
+   page.waitForResponse(response=>new URL(response.url()).pathname==='/api/sftp/list'&&response.request().method()==='POST'),
+   page.getByRole('button',{name:'Save',exact:true}).click()
+  ]);
+  assert.ok(freshListing.ok(),'listing after creating the hidden folder must succeed');
+  assert.ok((await freshListing.json()).entries.some(entry=>entry.name==='.browser-hidden-fixture'));
   await page.locator('#files table').waitFor();
+  await page.waitForFunction(()=>!document.getElementById('sftpHidden').disabled);
   const hiddenFixture=page.getByRole('button',{name:'.browser-hidden-fixture',exact:true});
   assert.equal(await hiddenFixture.count(),0);
   await page.locator('#sftpHidden').press('Enter');await hiddenFixture.waitFor();
