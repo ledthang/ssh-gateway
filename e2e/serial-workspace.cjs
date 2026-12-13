@@ -81,8 +81,10 @@ test('Workspace serial is manual, binary, scoped, and never reconnects by itself
  await action.click();await opened;await until(()=>connections===1);
  await terminal.focus();await page.keyboard.type('ignored');
  assert.deepEqual(frames,[]);
- peer.send('READY');
+ assert.equal(await info.locator('.serial-line-profile').count(),0);
+ peer.send('READY 19200');
  await page.getByRole('button',{name:'Send Ctrl+C',exact:true}).waitFor();
+ await waitText(info,/19200 baud.*8N1.*No flow control/);
  const sample=Buffer.from('Example device ready: café\r\n');
  peer.send(sample.subarray(0,sample.indexOf(195)+1),{binary:true});
  peer.send(sample.subarray(sample.indexOf(195)+1),{binary:true});
@@ -115,18 +117,21 @@ test('Workspace serial is manual, binary, scoped, and never reconnects by itself
  assert.ok(await action.evaluate(button=>button.getBoundingClientRect().bottom<=window.innerHeight));
 
  peer.close(1011,'adapter-offline');await waitText(info,/Adapter offline/);
+ assert.equal(await info.locator('.serial-line-profile').count(),0);
  assert.equal(connections,1);
  const retry=page.waitForEvent('websocket');await action.click();await retry;await until(()=>connections===2);
  peer.close(1013,'busy');await waitText(info,/Port busy/);
  assert.equal(connections,2);assert.deepEqual(frames,[]);
  const granted=page.waitForEvent('websocket');await action.click();await granted;await until(()=>connections===3);peer.send('READY');
  await page.getByRole('button',{name:'Send Ctrl+C',exact:true}).waitFor();
+ await waitText(info,/Line settings unknown/);
  const released=new Promise(resolve=>peer.once('close',resolve));
  await page.getByRole('button',{name:'Disconnect serial',exact:true}).click();await released;
  await waitText(info,/Disconnected/);
  assert.equal(connections,3);
- const last=page.waitForEvent('websocket');await action.click();await last;await until(()=>connections===4);peer.send('READY');
+ const last=page.waitForEvent('websocket');await action.click();await last;await until(()=>connections===4);peer.send('READY 115200');
  await page.getByRole('button',{name:'Send Ctrl+C',exact:true}).waitFor();
+ await waitText(info,/115200 baud/);
  setGrant(false);peer.close(1008,'revoked');
  await launch.waitFor({state:'hidden'});
  assert.equal(await terminal.count(),0);assert.equal(connections,4);

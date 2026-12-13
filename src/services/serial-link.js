@@ -3,8 +3,9 @@
 const net=require('node:net');
 const {isAbsolute}=require('node:path');
 
-const MAX_QUEUE=16*1024,MAX_READ=64*1024,MAX_STATUS=8,AUTH_CHECK_MS=250,HANDSHAKE_MS=2000;
+const MAX_QUEUE=16*1024,MAX_READ=64*1024,MAX_STATUS=12,AUTH_CHECK_MS=250,HANDSHAKE_MS=2000;
 const PORT=/^[a-z0-9][a-z0-9_-]{0,31}$/;
+const readyRates=new Map([9600,19200,38400,57600,115200].map(baud=>['READY '+baud,baud]));
 const statuses=new Map([
  ['BUSY','busy'],['OFFLINE','adapter-offline'],['INVALID','protocol-error']
 ]);
@@ -47,13 +48,15 @@ function openSerialLink({socketPath,portId,authorized,onOutput,onClose=()=>{},
    status=Buffer.concat([status,chunk.subarray(0,end)]);
    if(newline===-1)return;
    const line=status.toString('latin1');status=Buffer.alloc(0);
-   if(line!=='READY'){finish(statuses.get(line)||'protocol-error');return;}
+   const baud=readyRates.get(line);
+   // An older local worker reports readiness but cannot attest its profile.
+   if(line!=='READY'&&baud===undefined){finish(statuses.get(line)||'protocol-error');return;}
    // Do not publish raw output until the caller is ready. Bytes following
    // READY belong to the console, including binary and embedded newlines.
    socket.pause();
    if(newline+1<chunk.length)socket.unshift(chunk.subarray(newline+1));
    clearTimeout(timer);opened=true;
-   resolve();
+   resolve(baud??null);
    return;
   }
   if(!outputEnabled){finish('protocol-error');return;}

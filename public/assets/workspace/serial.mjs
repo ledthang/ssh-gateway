@@ -4,6 +4,7 @@ import {activate,closeTab,renderTabs} from './terminal.mjs';
 import {INPUT_CHUNK_BYTES} from './terminal-paste.mjs';
 
 const PROTOCOL='ssh-gateway-serial',OUTPUT_LIMIT=128*1024,FRAME_LIMIT=64*1024,INPUT_LIMIT=INPUT_CHUNK_BYTES+16;
+const READY_RATES=new Map([9600,19200,38400,57600,115200].map(baud=>['READY '+baud,baud]));
 const CLOSE_STATUS=new Map([
  ['busy','Port busy'],['adapter-offline','Adapter offline'],['worker-offline','Serial worker unavailable'],
  ['timeout','Session expired'],['overflow','Buffer limit reached'],
@@ -69,7 +70,7 @@ async function connectSerial(tab){
   if(!live())return;
   tab.serialAttempt=null;tab.cancelSerial=null;
   if(close)ws?.close();
-  tab.status=status;
+  tab.status=status;tab.serialBaud=null;
   renderTabs();
  };
  tab.cancelSerial=stop;
@@ -89,8 +90,9 @@ async function connectSerial(tab){
   ws.binaryType='arraybuffer';
   ws.onmessage=event=>{
    if(!live())return;
-   if(tab.status==='Connecting'&&event.data==='READY'&&ws.protocol===PROTOCOL){
-    clearTimeout(timer);tab.status='Connected';renderTabs();if(isActive(tab)&&document.activeElement===$('serialAction'))tab.terminal.focus();return;
+   const baud=READY_RATES.get(event.data);
+   if(tab.status==='Connecting'&&(event.data==='READY'||baud!==undefined)&&ws.protocol===PROTOCOL){
+    clearTimeout(timer);tab.status='Connected';tab.serialBaud=baud??null;renderTabs();if(isActive(tab)&&document.activeElement===$('serialAction'))tab.terminal.focus();return;
    }
    if(tab.status!=='Connected'||!(event.data instanceof ArrayBuffer)||!event.data.byteLength||event.data.byteLength>FRAME_LIMIT){stop('Serial protocol error');return;}
    const length=event.data.byteLength;

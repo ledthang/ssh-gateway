@@ -14,7 +14,7 @@ The sidebar contains the grouped host/account explorer. Clicking an enabled SSH 
 
 Multiline or long paste opens a target-scoped, plain-text review dialog with Cancel focused. No paste is replayed on tab switch or reconnect; short single-line text behaves like normal paste. The active terminal has compact Esc, Tab and Ctrl+C controls with larger touch targets on narrow screens. Copy selection is a separate local clipboard action.
 
-An enrolled and granted serial console opens in a named terminal tab. Opening the tab does not claim the adapter. The active tab footer has explicit Connect/Disconnect, shows an allowlisted connection status, and does not offer Files or host metrics. A new connection does not replay input.
+An enrolled and granted serial console opens in a named terminal tab. Opening the tab does not claim the adapter. The active tab footer has explicit Connect/Disconnect, shows an allowlisted connection status, and does not offer Files or host metrics. A connected serial tab displays the checked line settings (or explicitly unknown for a legacy worker); after disconnect, it does not show stale settings. A new connection does not replay input.
 
 The terminal tab strip and active-session footer frame the operation area. Files opens as a resizable split only on a live connected terminal, uses its exact SSH transport, and closes/resets on session change or disconnect. Narrow screens stack panes. Scoped non-browser API clients retain a separate SFTP policy. Never infer a live session from the selected host.
 
