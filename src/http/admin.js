@@ -3,14 +3,14 @@ const path=require('node:path');
 const {createHostLifecycle}=require('../services/host-lifecycle');
 function createAdminAPI({one,many,exec,audit,transaction,uuid,hash,err,str,num,webAuth,managed,target,activeAgent,allowed,humanAdmin,standingReviewer,validJob,executionPolicies,clearStanding,revoke,revokeLease,invalidCommand,hardDenied,manualApproval,running,terminate,execute,cancelJob,revokeConsole,getWebFeatures,retention}){
 const lifecycle=createHostLifecycle({one,many,exec,audit,transaction,str,num,err,managed,clearStanding,revoke,revokeConsole,getWebFeatures});
-const atomicRoutes=new Set(['/api/hosts','/api/identities','/api/grants','/api/toggle','/api/leases','/api/leases/revoke']);
+const atomicRoutes=new Set(['/api/hosts','/api/hosts/transfer','/api/identities','/api/grants','/api/toggle','/api/leases','/api/leases/revoke']);
 function adminAPI(method,route,d,actor='admin',source=null){
  if(method==='POST'&&atomicRoutes.has(route))return transaction(()=>dispatch(method,route,d,actor,source));
  return dispatch(method,route,d,actor,source);
 }
 function dispatch(method,route,d,actor,source){
  if(method==='GET'&&route==='/api/state')return {
-  hosts:many('SELECT * FROM hosts WHERE archived=0'),identities:many('SELECT id,host_id,username,enabled FROM identities WHERE archived=0'),
+  hosts:many('SELECT h.*,o.owner_id,u.username AS owner_name FROM hosts h LEFT JOIN host_ownership o ON o.host_id=h.id LEFT JOIN web_users u ON u.id=o.owner_id WHERE h.archived=0'),identities:many('SELECT id,host_id,username,enabled FROM identities WHERE archived=0'),
   agents:many('SELECT a.id,a.name,a.enabled,k.id key_id,k.user_id,k.name key_name,k.expires key_expires,k.revoked key_revoked,u.username owner_name FROM agents a JOIN web_keys k ON k.agent_id=a.id JOIN web_users u ON u.id=k.user_id'),grants:executionPolicies(),
   leases:many('SELECT * FROM leases WHERE revoked=0 AND expires>?',Date.now()),
   jobs:many('SELECT j.id,j.agent_id,j.identity_id,j.command,j.status,j.created,j.expires,j.exit_code,j.access_mode,r.classification,r.risk_score,r.reason review_reason,r.policy_revision FROM jobs j LEFT JOIN command_reviews r ON r.job_id=j.id ORDER BY j.created DESC LIMIT 100'),
@@ -21,7 +21,43 @@ function dispatch(method,route,d,actor,source){
  if(route==='/api/hosts'){
   const address=str(d.address,253);if(!/^[A-Za-z0-9][A-Za-z0-9.-]*$/.test(address))err('Invalid host address');
   const folder=String(d.folder||'').trim();if(folder.length>80||/[\0\r\n]/.test(folder))err('Invalid folder name');
-  const r=exec('INSERT INTO hosts(name,address,port,folder) VALUES(?,?,?,?)',str(d.name,64),address,num(d.port||22,1,65535),folder);audit(actor,'host.create',r.lastInsertRowid);return {id:Number(r.lastInsertRowid)};
+  const r=exec('INSERT INTO hosts(name,address,port,folder) VALUES(?,?,?,?)',str(d.name,64),address,num(d.port||22,1,65535),folder);
+  const id=Number(r.lastInsertRowid);
+  // The HTTP transport requires a live human administrator for enrollment.
+  // Only the authenticated actor determines ownership, never request fields.
+  const creator=typeof actor==='string'&&/^user:([1-9][0-9]*)$/.exec(actor);
+  if(creator){
+   const uid=num(Number(creator[1]));
+   if(!one("SELECT id FROM web_users WHERE id=? AND kind='human' AND enabled=1",uid))err('Active human host creator required',403);
+   exec('INSERT INTO host_ownership(host_id,owner_id,assigned_at) VALUES(?,?,?)',id,uid,Date.now());
+   audit(actor,'host.owner.assign',id+':'+uid);
+  }
+  audit(actor,'host.create',id);return {id};
+ }
+ if(route==='/api/hosts/transfer'){
+  if(!humanAdmin(actor))err('Human administrator session required',403);
+  const id=num(d.host_id),next=num(d.owner_id);
+  if(d.confirm!==true||!(d.expected_owner_id===null||Number.isSafeInteger(d.expected_owner_id)&&d.expected_owner_id>0))err('Explicit confirmation and expected owner required');
+  if(!one('SELECT id FROM hosts WHERE id=? AND archived=0',id))err('Host not found',404);
+  const prior=one('SELECT owner_id FROM host_ownership WHERE host_id=?',id)?.owner_id??null;
+  if(prior!==d.expected_owner_id)err('Host ownership changed; refresh and retry',409);
+  if(prior===next)err('Choose a different owner',409);
+  if(!one("SELECT id FROM web_users WHERE id=? AND kind='human' AND enabled=1 AND must_change=0",next)||webAuth.mfaRequired(next))err('New owner must be an active human with completed account setup',403);
+  // Transfer never conveys the former owner's shares or approval history.
+  // The new owner may explicitly enroll fresh shares and leases.
+  const accounts=many('SELECT id FROM identities WHERE host_id=?',id);
+  for(const account of accounts){
+   managed.beforeToggle(account.id,false);
+   exec('UPDATE managed_ssh SET verified=0 WHERE identity_id=?',account.id);
+   exec('DELETE FROM web_permissions WHERE identity_id=?',account.id);
+   clearStanding(null,account.id);
+   revoke(null,account.id);
+   revokeConsole(account.id);
+   getWebFeatures().revokeSessions(account.id,actor);
+  }
+  exec('INSERT INTO host_ownership(host_id,owner_id,assigned_at) VALUES(?,?,?) ON CONFLICT(host_id) DO UPDATE SET owner_id=excluded.owner_id,assigned_at=excluded.assigned_at',id,next,Date.now());
+  audit(actor,'host.owner.transfer',JSON.stringify({host_id:id,previous_owner_id:prior,owner_id:next,shares_reset:true}));
+  return {host_id:id,owner_id:next,previous_owner_id:prior,shares_reset:true};
  }
  if(route==='/api/identities'){
   const user=str(d.username,32),key=str(d.key_path,2048);managed.ensureLegacyPath(key);
@@ -36,7 +72,7 @@ function dispatch(method,route,d,actor,source){
   const prior=target(a,i);
   if(!prior||!one('SELECT id FROM agents WHERE id=?',a))err('API key or SSH account not found',404);
   const principal=activeAgent('id',a);
-  if(mode!=='denied'&&(!principal||!webAuth.hasIdentityPermission(principal.user_id,i)))err('Grant SSH access to the owning account first',403);
+  if(mode!=='denied'&&(!principal||!webAuth.hasIdentityPermission(principal.user_id,i,'mcp:call')))err('Grant SSH access to the owning account first',403);
   if(mode==='standing'){
    if(!humanAdmin(actor))err('Human administrator session required',403);
    if(prior.username==='root')err('Root requires a temporary lease',403);
@@ -53,7 +89,11 @@ function dispatch(method,route,d,actor,source){
    if(d.type==='identity'){managed.beforeToggle(id,!!on);if(on)managed.assertEnable(id);}
    if(d.type==='host')for(const item of many('SELECT id FROM identities WHERE host_id=?',id))managed.beforeToggle(item.id,!!on);
   if(!one('SELECT id FROM '+table+' WHERE id=? AND archived=0',id))err('Not found',404);
-  exec('UPDATE '+table+' SET enabled=? WHERE id=?',on,id);
+  if(d.type==='host')exec('UPDATE hosts SET enabled=?,suspended=? WHERE id=?',on,on?0:1,id);
+  else{
+   if(on&&one('SELECT h.suspended FROM identities i JOIN hosts h ON h.id=i.host_id WHERE i.id=?',id)?.suspended)err('Host suspended by administrator',403);
+   exec('UPDATE '+table+' SET enabled=? WHERE id=?',on,id);
+  }
   if(!on&&d.type==='host')for(const i of many('SELECT id FROM identities WHERE host_id=?',id)){clearStanding(null,i.id);revoke(null,i.id);revokeConsole(i.id);getWebFeatures().revokeSessions(i.id,actor);}
   if(!on&&d.type==='identity'){clearStanding(null,id);revoke(null,id);revokeConsole(id);getWebFeatures().revokeSessions(id,actor);}
   if(!on&&d.type==='agent'){clearStanding(id,null);revoke(id,null);}

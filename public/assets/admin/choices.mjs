@@ -24,9 +24,6 @@ function refreshChoices(){
  choose('membershipForm','user_id',adminState.latestUsers,u=>u.username,'Choose user');
  choose('membershipForm','group_id',adminState.latestGroups,g=>g.name,'Choose group');
  choose('apiKeyForm','user_id',adminState.latestUsers,u=>u.username+' · '+accountType(u.kind,u.role),'Choose key owner');updateOwnerScopes();
- choose('userGrantForm','identity_id',adminState.latestState.identities,identityLabel,'Choose SSH account');
- const kind=$('userGrantForm').elements.namedItem('subject_type').value;
- choose('userGrantForm','subject_id',kind==='user'?adminState.latestUsers:adminState.latestGroups,u=>u.username||u.name,'Choose '+kind);
 }
 function updateGrantOptions(){
  const form=$('grantForm'),identity=adminState.latestState.identities.find(i=>i.id===Number(form.elements.namedItem('identity_id').value));
@@ -37,6 +34,5 @@ function updateGrantOptions(){
 $('grantForm').addEventListener('change',e=>{if(e.target.name==='identity_id')updateGrantOptions();});
 function updateOwnerScopes(){const id=Number($('apiKeyForm').elements.namedItem('user_id').value);const owner=adminState.latestUsers.find(u=>u.id===id);UI.scopes($('apiKeyForm'),UI.scopeList(owner?.role||'viewer'));}
 $('apiKeyForm').addEventListener('change',e=>{if(e.target.name==='user_id'){updateOwnerScopes();}});
-$('userGrantForm').elements.namedItem('subject_type').addEventListener('change',()=>{$('userGrantForm').elements.namedItem('subject_id').value='';refreshChoices();});
 
 export {choose,accountType,identityLabel,refreshChoices,updateGrantOptions,updateOwnerScopes};

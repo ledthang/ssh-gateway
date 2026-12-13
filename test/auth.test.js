@@ -55,7 +55,7 @@ test('login, session/csrf, human and service users, groups and scoped keys',asyn
  assert.equal(group.status,200);
  const member=await post('/api/groups/member',{user_id:operator.data.user.id,group_id:group.data.id,enabled:true},header);
  assert.equal(member.status,200);
- const host=adminAPI('POST','/api/hosts',{name:'auth-example',address:'192.0.2.10'}).id;
+ const host=adminAPI('POST','/api/hosts',{name:'auth-example',address:'192.0.2.10'},'user:1').id;
  const identity=adminAPI('POST','/api/identities',{host_id:host,username:'operator',key_path:'/nonexistent/fixture.key'}).id;
  adminAPI('POST','/api/toggle',{type:'host',id:host,enabled:true});
  adminAPI('POST','/api/toggle',{type:'identity',id:identity,enabled:true});

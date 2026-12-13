@@ -3,14 +3,15 @@ import {GatewayAuth} from '../shared/auth.mjs';
 import {state,notice,api,identity,hostFor} from './state.mjs';
 import {showView,updateSelection} from './shell.mjs';
 import {activate,createTab,closeTab} from './terminal.mjs';
+import {openHostSettings} from './host-settings.mjs';
 
 async function load(){
- const result=await api('/api/state');state.hosts=result.hosts;state.identities=result.identities;
+ const result=await api('/api/workspace/state');state.hosts=result.hosts;state.identities=result.identities;
  const folders=[...new Set(state.hosts.map(h=>h.folder).filter(Boolean))].sort();
  const selected=$('groups').value;$('groups').replaceChildren(new Option('All folders',''));
  for(const folder of folders)$('groups').add(new Option(folder,folder));
  $('groups').value=folders.includes(selected)?selected:'';
- for(const [id,tab] of state.tabs)if(!state.identities.some(i=>i.id===tab.identity&&i.enabled&&hostFor(i.host_id)?.enabled))closeTab(id);
+ for(const [id,tab] of state.tabs)if(!state.identities.some(i=>i.id===tab.identity&&i.enabled&&i.capabilities.includes('ssh:connect')&&hostFor(i.host_id)?.enabled))closeTab(id);
  updateSelection();renderHosts();
 }
 function selectIdentity(id){
@@ -18,6 +19,7 @@ function selectIdentity(id){
  for(const row of $('hostList').querySelectorAll('.host-row')){const selected=Number(row.dataset.identity)===id;row.classList.toggle('selected',selected);row.querySelector('.identity').setAttribute('aria-pressed',String(selected));}
 }
 function connectIdentity(id){
+ const account=state.identities.find(i=>i.id===id);if(!account?.enabled||!account.capabilities.includes('ssh:connect')||!hostFor(account.host_id)?.enabled)return notice('Terminal access not granted.',true);
  const existing=[...state.tabs].find(([,t])=>t.identity===id&&['Connecting','Connected'].includes(t.status));
  if(existing){showView('terminal');activate(existing[0]);return;}
  const previous=[...state.tabs].find(([,t])=>t.identity===id);
@@ -31,14 +33,15 @@ function renderHosts(){
  const folders=new Map();
  for(const h of hosts){
   const matches=state.identities.filter(i=>i.host_id===h.id&&[h.name,h.address,h.folder,i.username].join(' ').toLowerCase().includes(query));
-  if(!matches.length)continue;const name=h.folder||'Ungrouped';if(!folders.has(name))folders.set(name,[]);
-  folders.get(name).push(...matches.map(i=>({h,i})));
+  if(!matches.length&&!(h.can_manage&&[h.name,h.address,h.folder].join(' ').toLowerCase().includes(query)))continue;
+  const name=h.folder||'Ungrouped';if(!folders.has(name))folders.set(name,[]);
+  folders.get(name).push(...(matches.length?matches.map(i=>({h,i})):[{h,i:null}]));
  }
- $('connectionCount').textContent=[...folders.values()].reduce((n,items)=>n+items.length,0)+' accounts';
+ $('connectionCount').textContent=[...folders.values()].reduce((n,items)=>n+items.filter(x=>x.i).length,0)+' accounts';
  $('toggleFolders').disabled=!!query||!folders.size;
  if(!folders.size){const p=node('p',state.hosts.length?'No matching SSH accounts.':'No connections configured.');p.className='muted';p.style.padding='12px';wrap.append(p);return;}
  for(const [folder,items] of [...folders].sort((a,b)=>a[0].localeCompare(b[0]))){
-  const details=node('details');details.className='folder';details.dataset.folder=folder;details.open=!!query||!state.collapsed.has(folder);const summary=node('summary');const name=node('span',folder),count=node('span',items.length);name.className='folder-name';count.className='folder-count';summary.append(name,count);details.append(summary);
+  const details=node('details');details.className='folder';details.dataset.folder=folder;details.open=!!query||!state.collapsed.has(folder);const summary=node('summary');const name=node('span',folder),count=node('span',items.filter(x=>x.i).length);name.className='folder-name';count.className='folder-count';summary.append(name,count);details.append(summary);
   details.addEventListener('toggle',()=>{if(query||!details.isConnected)return;if(details.open)state.collapsed.delete(folder);else state.collapsed.add(folder);updateFolderButton();});
   let lastHost=null,hostGroup=null;
   for(const {h,i} of items){
@@ -50,13 +53,15 @@ function renderHosts(){
     const title=node('strong',h.name),address=node('span',h.address+':'+h.port);address.className='muted';header.append(title,address);
     if(multi)header.setAttribute('aria-label',h.name+' SSH accounts');
     hostGroup.append(header);details.append(hostGroup);
+    if(h.can_manage){const settings=node('button','Settings');settings.type='button';settings.className='quiet host-settings-link';settings.setAttribute('aria-label','Host Settings for '+h.name);settings.onclick=()=>void openHostSettings(h.id,load);hostGroup.append(settings);}
    }
+   if(!i){const empty=node('p','No matching SSH accounts');empty.className='muted host-empty';hostGroup.append(empty);continue;}
    const row=node('div');row.className='host-row'+(state.selected===i.id?' selected':'');row.dataset.identity=String(i.id);
-   const select=node('button');select.className='identity';select.type='button';select.setAttribute('aria-pressed',String(state.selected===i.id));select.disabled=!h.enabled||!i.enabled||state.role==='viewer';
+   const select=node('button');select.className='identity';select.type='button';select.setAttribute('aria-pressed',String(state.selected===i.id));select.disabled=!h.enabled||!i.enabled||!i.capabilities.includes('ssh:connect');
    const dot=node('span');dot.className='identity-dot'+([...state.tabs.values()].some(t=>t.identity===i.id&&t.status==='Connected')?' enabled':'');dot.setAttribute('aria-hidden','true');
    const label=node('span');label.className='label';label.append(node('span',i.username));select.append(dot,label);select.title=h.name+' / '+i.username;
    select.addEventListener('click',()=>connectIdentity(i.id));
-   const star=node('button',h.favorite?'★':'☆');star.type='button';star.className='star';star.disabled=state.role!=='admin';star.setAttribute('aria-label','Favorite '+h.name);star.setAttribute('aria-pressed',String(!!h.favorite));star.addEventListener('click',()=>void organize(h,!h.favorite,h.folder||''));
+   const star=node('button',h.favorite?'★':'☆');star.type='button';star.className='star';star.hidden=!h.can_manage;star.setAttribute('aria-label','Favorite '+h.name);star.setAttribute('aria-pressed',String(!!h.favorite));star.addEventListener('click',()=>void organize(h,!h.favorite,h.folder||''));
    row.append(select,star);hostGroup.append(row);
   }wrap.append(details);
  }

@@ -5,7 +5,19 @@ const {LOGIN_UI,ADMIN_UI,APP_UI,publicAssets}=require('./assets');
 const {actorName}=require('../core/principal');
 const {reservedControl,isGrowth,storageError}=require('./control');
 function createWeb({one,many,webAuth,audit,managed,accessRequests,adminAPI,getWebFeatures,handleSettings,buildVersion,consoleAPI,retention}){
-const admit=gate(32,4,8);
+// Workspace inventory must never be derived from the administrative state:
+ // avoid loading unrelated execution history, audit data or credential metadata.
+ function workspaceState(actor){
+  const human=webAuth.liveHuman(actor);
+  const hosts=many('SELECT h.id,h.name,h.address,h.port,h.enabled,h.suspended,h.folder,h.favorite,o.owner_id FROM hosts h LEFT JOIN host_ownership o ON o.host_id=h.id WHERE h.archived=0');
+  const owned=new Set(hosts.filter(h=>human&&h.owner_id===actor.id).map(h=>h.id));
+  const activeHosts=new Set(hosts.map(h=>h.id));
+  const identities=many('SELECT id,host_id,username,enabled FROM identities WHERE archived=0').filter(i=>activeHosts.has(i.host_id)).map(i=>({...i,can_manage:owned.has(i.host_id),capabilities:webAuth.identityCapabilities(actor,i.id)})).filter(i=>i.can_manage||i.capabilities.length);
+  const visible=new Set(identities.map(i=>i.host_id));
+  return {hosts:hosts.filter(h=>owned.has(h.id)||visible.has(h.id)).map(({owner_id,...h})=>({...h,can_manage:owned.has(h.id)})),identities,
+   agents:[],grants:[],leases:[],jobs:[],audit:[],managed_ssh:[]};
+ }
+ const admit=gate(32,4,8);
 const server=configureListener(http.createServer(listenerOptions,async(req,res)=>{
  try {
   const url=new URL(req.url,'http://localhost'),pathname=url.pathname;
@@ -39,8 +51,7 @@ const server=configureListener(http.createServer(listenerOptions,async(req,res)=
   if(pathname==='/api/auth/login'){
    if(req.method!=='POST')return send(res,405,{error:'POST required'});
    const data=await readWithLimit(req,4096);
-   const outcome=webAuth.login(req,res,data);
-   audit('user:'+outcome.user.id,'web.login',outcome.user.username);
+   const outcome=await webAuth.login(req,res,data,outcome=>audit('user:'+outcome.user.id,'web.login',outcome.user.username));
    return send(res,200,outcome);
   }
   let actor=webAuth.authenticate(req);
@@ -57,23 +68,76 @@ const server=configureListener(http.createServer(listenerOptions,async(req,res)=
   if(pathname==='/api/auth/logout'){if(req.method!=='POST')return send(res,405,{error:'POST required'});getWebFeatures().revokeCredential(actor);const result=webAuth.logout(res,actor);audit(actorName(actor),'web.logout',actor.id);return send(res,200,result);}
   if(pathname==='/api/auth/me')return send(res,200,webAuth.read(actor,pathname));
   if(pathname==='/api/auth/session'&&req.method==='GET')return send(res,200,webAuth.rotateCsrf(actor));
-  if(pathname==='/api/auth/password'){if(req.method!=='POST')return send(res,405,{error:'POST required'});const result=webAuth.api(actor,pathname,data,()=>audit(actorName(actor),'web.password.change',actor.id));getWebFeatures().revokeUserSessions(actor.id,actorName(actor));return send(res,200,result);}
+  if(pathname==='/api/auth/password'){if(req.method!=='POST')return send(res,405,{error:'POST required'});const result=await webAuth.apiHTTP(actor,pathname,data,()=>audit(actorName(actor),'web.password.change',actor.id));getWebFeatures().revokeUserSessions(actor.id,actorName(actor));return send(res,200,result);}
   if(pathname==='/api/auth/mfa/start'||pathname==='/api/auth/mfa/confirm'){
    if(req.method!=='POST')return send(res,405,{error:'POST required'});
-   const result=webAuth.api(actor,pathname,data);
+   const result=await webAuth.apiHTTP(actor,pathname,data);
    if(pathname.endsWith('/confirm')){getWebFeatures().revokeUserSessions(actor.id,actorName(actor));audit('user:'+actor.id,'web.mfa.enrolled',actor.id);}
    return send(res,200,result);
   }
   if(webAuth.mfaRequired(actor.id))return send(res,403,{error:'Administrator authenticator enrollment required'});
   if(req.method==='POST'&&isGrowth(pathname,data))retention.admitWrite();
   if(pathname.startsWith('/api/settings/'))return await handleSettings(req,res,pathname,data,actor);
+  if(pathname==='/api/workspace/state'||pathname==='/api/state'&&(actor.role!=='admin'||actor.source!=='session')){
+   if(req.method!=='GET')return send(res,405,{error:'GET required'});
+   if(!webAuth.scope(actor,'web:read')||!webAuth.stillActive(actor))return send(res,403,{error:'Permission denied'});
+   return send(res,200,workspaceState(actor));
+  }
+  if(pathname==='/api/hosts/transfer'){
+   if(req.method!=='POST')return send(res,405,{error:'POST required'});
+   if(!webAuth.liveHuman(actor)||actor.role!=='admin')return send(res,403,{error:'Human administrator session required'});
+   return send(res,200,adminAPI(req.method,pathname,data,actorName(actor)));
+  }
+  if(pathname==='/api/hosts/settings'){
+   if(req.method!=='GET')return send(res,405,{error:'GET required'});
+   return send(res,200,webAuth.hostSettings(actor,Number(url.searchParams.get('host_id'))));
+  }
+  if(pathname==='/api/hosts/share'||pathname==='/api/users/grant'){
+   if(req.method!=='POST')return send(res,405,{error:'POST required'});
+   const result=await webAuth.apiHTTP(actor,pathname,data,()=>audit(actorName(actor),'host.share.change',JSON.stringify({identity_id:data.identity_id,subject_type:data.subject_type,subject_id:data.subject_id,enabled:data.enabled,capabilities:data.capabilities??null})));
+   return send(res,200,result);
+  }
+  if(pathname.startsWith('/api/managed-ssh/')){
+   if(req.method!=='POST')return send(res,405,{error:'POST required'});
+   return send(res,200,await managed.handle(pathname,data,actor));
+  }
+  if(req.method==='POST'&&['/api/hosts/update','/api/hosts/archive','/api/identities/archive'].includes(pathname)){
+   const isIdentity=pathname.startsWith('/api/identities/');
+   if(!(isIdentity?webAuth.ownsIdentity(actor,data.id):webAuth.ownsHost(actor,data.id)))return send(res,403,{error:'Host owner session required'});
+   if(pathname==='/api/hosts/update'){
+    const host=one('SELECT address,port FROM hosts WHERE id=?',data.id);
+    if(data.address!==host.address||Number(data.port)!==host.port)return send(res,409,{error:'Destination changes require a new enrollment'});
+   }
+   return send(res,200,adminAPI(req.method,pathname,data,actorName(actor)));
+  }
+  // Mounted credentials are operator-provisioned only; arbitrary file paths
+  // are not accepted from a host owner (including an administrator).
+  if(req.method==='POST'&&['/api/identities','/api/identities/update'].includes(pathname))return send(res,403,{error:'Use managed SSH enrollment'});
+  if(req.method==='POST'&&pathname==='/api/toggle'&&data.type==='identity'){
+   if(!webAuth.ownsIdentity(actor,data.id))return send(res,403,{error:'Host owner session required'});
+   return send(res,200,adminAPI(req.method,pathname,data,actorName(actor)));
+  }
+  if(req.method==='POST'&&pathname==='/api/toggle'&&data.type==='host'){
+   if(!webAuth.liveHuman(actor)||actor.role!=='admin')return send(res,403,{error:'Human administrator session required'});
+   return send(res,200,adminAPI(req.method,pathname,data,actorName(actor)));
+  }
   if(pathname.startsWith('/api/users')||pathname.startsWith('/api/groups')||pathname.startsWith('/api/keys')){
-   const result=req.method==='GET'?webAuth.read(actor,pathname+url.search):webAuth.api(actor,pathname,data,()=>audit(actorName(actor),'web.identity.'+pathname.slice(5),data.id??data.user_id??data.username??''));
+   const result=req.method==='GET'?webAuth.read(actor,pathname+url.search):await webAuth.apiHTTP(actor,pathname,data,()=>audit(actorName(actor),'web.identity.'+pathname.slice(5),data.id??data.user_id??data.username??''));
    // Disabling an account or changing its privileges disconnects live SSH sessions.
    if(req.method==='POST'&&pathname==='/api/keys/revoke')getWebFeatures().revokeCredential({source:'key',key_id:data.id},actorName(actor));
    if(req.method==='POST'&&['/api/users/update','/api/users/reset'].includes(pathname))getWebFeatures().revokeUserSessions(data.id,actorName(actor));
-   if(req.method==='POST'&&['/api/users/grant','/api/groups/member'].includes(pathname))getWebFeatures().revokeUserSessions(null,actorName(actor));
    return send(res,200,result);
+  }
+  if(req.method==='POST'&&pathname==='/api/hosts/group-rename'){
+   if(!webAuth.liveHuman(actor))return send(res,403,{error:'Host owner session required'});
+   if(typeof data.from!=='string'||typeof data.to!=='string')return send(res,400,{error:'Invalid group name'});
+   const hosts=many('SELECT id FROM hosts WHERE folder=? AND archived=0',data.from.trim());
+   if(!hosts.length||hosts.some(h=>!webAuth.ownsHost(actor,h.id)))return send(res,403,{error:'Every affected host must be owned by the caller'});
+   return send(res,200,adminAPI(req.method,pathname,data,actorName(actor)));
+  }
+  if(req.method==='POST'&&pathname==='/api/hosts/organize'){
+   if(!webAuth.ownsHost(actor,data.id))return send(res,403,{error:'Host owner session required'});
+   return send(res,200,await getWebFeatures().handle(req,res,pathname,data,actor));
   }
   const scope=pathname.startsWith('/api/sftp/')?(pathname==='/api/sftp/list'||pathname==='/api/sftp/stat'||pathname==='/api/sftp/download'?'sftp:read':'sftp:write'):
     pathname.startsWith('/api/terminal/')?'ssh:connect':
@@ -100,31 +164,14 @@ const server=configureListener(http.createServer(listenerOptions,async(req,res)=
    return send(res,200,adminAPI(req.method,pathname,data,'user:'+approver.id));
   }
   if(pathname.startsWith('/api/console/'))return send(res,200,consoleAPI(req.method,pathname,data,actor));
-  if(pathname.startsWith('/api/managed-ssh/')){
-   if(req.method!=='POST')return send(res,405,{error:'POST required'});
-   return send(res,200,await managed.handle(pathname,data,actor));
-  }
-  if(req.method==='POST'&&['/api/hosts/update','/api/hosts/archive','/api/hosts/group-rename','/api/identities/update','/api/identities/archive'].includes(pathname)){
-   if(actor.source!=='session'||actor.kind!=='human'||actor.role!=='admin')return send(res,403,{error:'Human administrator session required'});
+  if(req.method==='POST'&&pathname==='/api/hosts'){
+   if(actor.source!=='session'||actor.kind!=='human'||actor.role!=='admin'||!webAuth.stillActive(actor))return send(res,403,{error:'Human administrator session required'});
    return send(res,200,adminAPI(req.method,pathname,data,'user:'+actor.id));
   }
   const feature=await getWebFeatures().handle(req,res,pathname,data,actor,scope);
   if(feature!==false)return send(res,200,feature);
-  if(actor.role!=='admin'){
-   if(pathname!=='/api/state')return send(res,403,{error:'Admin-only management API'});
-   const state=adminAPI(req.method,pathname,data);
-   const identities=state.identities.filter(i=>webAuth.canIdentity(actor,i.id));
-   state.identities=identities;
-   state.hosts=state.hosts.filter(h=>identities.some(i=>i.host_id===h.id));
-   state.agents=[];state.grants=[];state.leases=[];state.jobs=[];state.audit=[];state.managed_ssh=[];delete state.storage;
-   return send(res,200,state);
-  }
+  if(actor.role!=='admin')return send(res,403,{error:'Admin-only management API'});
   const result=adminAPI(req.method,pathname,data,actorName(actor));
-  if(req.method==='GET'&&pathname==='/api/state'&&actor.source==='key'){
-   // A read-only administrative key must not inherit unrelated command/audit data.
-   if(!webAuth.scope(actor,'agents:manage')){result.agents=[];result.grants=[];result.leases=[];result.jobs=[];result.audit=[];delete result.storage;}
-   if(!webAuth.scope(actor,'hosts:manage'))result.managed_ssh=[];
-  }
   if(req.method==='GET'&&pathname==='/api/state'&&actor.kind==='human'&&actor.source==='session'&&webAuth.scope(actor,'agents:manage')&&webAuth.stillActive(actor))
    result.access_requests=accessRequests.list();
   return send(res,200,result);

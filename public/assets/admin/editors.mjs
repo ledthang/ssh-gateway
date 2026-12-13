@@ -11,7 +11,6 @@ const forms={
  userForm:['Create user','Choose an account type.'],
  groupForm:['Create group','Create a group for shared permissions.'],
  membershipForm:['Manage membership','Add or remove a user from a group.'],
- userGrantForm:['Grant SSH access','Select a user or group and an SSH account.'],
  apiKeyForm:['Create API key','Choose the owner, expiration and minimum required scopes.'],
  grantForm:['Execution policy','Temporary access requires a lease. Standing access requires a separate administrator approval for each command and is unavailable for root.'],
  leaseForm:['Create access lease','Choose the API key, SSH account and duration.']
@@ -27,7 +26,6 @@ function openEditor(id,initial={}){
  if(editor.open||setupDialog.open||rowDialog.open)return;
  adminState.editorForm=$(id);for(const field of adminState.editorForm.querySelectorAll('[data-context-locked]')){field.disabled=false;delete field.dataset.contextLocked;}adminState.editorForm.dataset.context='{}';adminState.editorForm.reset();$('editorBody').append(adminState.editorForm);if(id==='identityForm')keyMethod();
  $('editorTitle').textContent=forms[id][0];$('editorDescription').textContent=forms[id][1];$('editorError').hidden=true;
- if(id==='userGrantForm'&&initial.subject_type){adminState.editorForm.elements.namedItem('subject_type').value=initial.subject_type;refreshChoices();}
  const context={};const lockable=new Set(['agent_id','host_id','user_id','group_id','subject_type','subject_id','identity_id']);
  for(const [name,value] of Object.entries(initial)){const field=adminState.editorForm.elements.namedItem(name);if(field){field.value=String(value);if(lockable.has(name)&&value!==null&&value!==''){field.disabled=true;field.dataset.contextLocked='true';context[name]=String(value);}}}
  adminState.editorForm.dataset.context=JSON.stringify(context);

@@ -68,6 +68,14 @@ function createHostLifecycle({
     const to = folder(data.to);
     if (!from || from === to) err('Choose a different group name');
     const changed = transaction(() => {
+      // HTTP verifies a live owner session before dispatch; recheck the exact
+      // affected set inside the mutation transaction. Trusted internal fixtures
+      // use the system actor, not a user principal.
+      const match=typeof actor==='string'&&/^user:([1-9][0-9]*)$/.exec(actor);
+      if(match){
+        const uid=Number(match[1]);
+        if(!one('SELECT id FROM hosts WHERE folder=? AND archived=0 LIMIT 1',from)||one('SELECT h.id FROM hosts h LEFT JOIN host_ownership o ON o.host_id=h.id WHERE h.folder=? AND h.archived=0 AND (o.owner_id IS NULL OR o.owner_id<>?) LIMIT 1',from,uid))err('Every affected host must be owned by the caller',403);
+      }
       const result = exec('UPDATE hosts SET folder=? WHERE folder=? AND archived=0', to, from);
       audit(actor, 'host.group.rename', result.changes);
       return result.changes;
