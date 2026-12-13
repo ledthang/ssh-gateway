@@ -21,7 +21,10 @@ test('Workspace serial is manual, binary, scoped, and never reconnects by itself
  });
  try{
   console.log=()=>{};
-  app=createApplication(loadConfig({DATA_DIR:dir,WEB_SECURE_COOKIE:'true',SERIAL_BROWSER_ENABLED:'true',SERIAL_PORT_JSON:JSON.stringify(port)}));
+  app=createApplication(loadConfig({DATA_DIR:dir,WEB_SECURE_COOKIE:'true',SERIAL_BROWSER_ENABLED:'true',SERIAL_PORT_JSON:JSON.stringify(port),RECOVERY_CONSOLES_JSON:JSON.stringify([
+    {host_id:1,address:'build.example.com',port:22,serial_enrollment:port.enrollment},
+    {host_id:2,address:'test.example.com',port:22,serial_enrollment:'d2753586-a40a-4995-9cb9-b11297759c64'}
+   ])}));
  }finally{console.log=original;}
  const cert=path.join(dir,'fixture.crt'),key=path.join(dir,'fixture.key');
  execFileSync('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj','/CN=localhost','-keyout',key,'-out',cert],{stdio:'ignore'});
@@ -31,7 +34,9 @@ test('Workspace serial is manual, binary, scoped, and never reconnects by itself
  const {db,hash}=app;
  db.exec(`UPDATE web_users SET must_change=0 WHERE id=1;
   INSERT INTO web_users(id,username,kind,role) VALUES(2,'example-operator','human','operator');
-  INSERT INTO web_mfa VALUES(1,x'00',-1),(2,x'00',-1)`);
+  INSERT INTO web_mfa VALUES(1,x'00',-1),(2,x'00',-1);
+  INSERT INTO hosts(id,name,address,port,enabled) VALUES(1,'Example build','build.example.com',22,1),(2,'Example test','test.example.com',22,1);
+  INSERT INTO host_ownership VALUES(1,2,2),(2,2,2);`);
  const login=(id,mfa=true)=>{
   const token=randomBytes(32).toString('base64url'),digest=hash(token);
   db.prepare('INSERT INTO web_sessions VALUES(?,?,?,?)').run(digest,id,hash('ssh-gateway/csrf/v2:'+token),Date.now()+60000);
@@ -71,7 +76,31 @@ test('Workspace serial is manual, binary, scoped, and never reconnects by itself
  await signIn(operator);
  await launch.waitFor();await launch.focus();
  assert.ok(await launch.evaluate(el=>el.matches(':focus-visible')));
- await page.keyboard.press('Enter');
+ const card=page.getByRole('dialog',{name:'Recovery',exact:true}),open=card.getByRole('button',{name:'Open Serial',exact:true});
+ const recovery=name=>page.getByRole('button',{name:'Recovery for '+name,exact:true});
+ await recovery('Example test').click();
+ await card.getByText('No recovery options configured or shared with you.').waitFor();
+ assert.equal(await open.count(),0);await page.keyboard.press('Escape');
+
+ await recovery('Example build').press('Enter');await open.waitFor();
+ fs.mkdirSync('browser-screenshots',{recursive:true});
+ await open.focus();assert.ok(await open.evaluate(el=>el.matches(':focus-visible')));
+ await page.screenshot({path:'browser-screenshots/serial-recovery.png'});
+ await page.setViewportSize({width:390,height:844});
+ await page.screenshot({path:'browser-screenshots/serial-recovery-narrow.png'});
+ const bounds=await card.boundingBox();
+ assert.ok(bounds.x>=0&&bounds.x+bounds.width<=390);
+ await page.setViewportSize({width:1440,height:900});
+ let tickets=0;
+ page.on('request',request=>{if(request.url()===base+'/api/serial/ticket')tickets++;});
+ // A dialog left open does not pin an old grant.
+ setGrant(false);await open.click();
+ await card.getByText('Serial access is no longer available here.').waitFor();
+ assert.equal(await open.count(),0);assert.equal(tickets,0);
+ await page.keyboard.press('Escape');
+ setGrant(true);
+ await recovery('Example build').press('Enter');await open.waitFor();await open.press('Enter');
+ await card.waitFor({state:'hidden'});assert.equal(tickets,0);
  const action=page.locator('#serialAction'),info=page.locator('#activeSessionInfo'),terminal=page.getByRole('textbox',{name:'Serial / Example console'});
  assert.match(await info.innerText(),/Serial \/ Example console.*Disconnected/);
  assert.equal(connections,0);

@@ -6,6 +6,7 @@ const {loadRecoveryDestinations}=require('../src/services/recovery');
 const {loadConfig}=require('../src/config');
 const {createApplication}=require('../src/application');
 
+const serialPort={id:'example-console',label:'Example console',enrollment:'d2753586-a40a-4995-9cb9-b11297759c64'};
 const destination={host_id:1,address:'example-host.example.com',port:22,kvm:'https://console.example.com/'};
 
 test('recovery console destinations admit only deployment-pinned HTTPS origins',()=>{
@@ -16,12 +17,15 @@ test('recovery console destinations admit only deployment-pinned HTTPS origins',
  }
  assert.throws(()=>parse(destination,destination),/Invalid RECOVERY_CONSOLES_JSON/);
  assert.throws(()=>parse({...destination,port:'22'}),/Invalid RECOVERY_CONSOLES_JSON/);
+ const serial={host_id:3,address:destination.address,port:22,serial_enrollment:serialPort.enrollment};
+ assert.deepEqual(parse(serial).get(3),{address:serial.address,port:22,links:{},serial:serialPort.enrollment});
+ for(const value of [null,'',serialPort.enrollment+'\n',42])assert.throws(()=>parse({...serial,serial_enrollment:value}),/Invalid RECOVERY_CONSOLES_JSON/);
 });
 
 test('recovery API isolates hosts and owners, requires explicit sharing, and clears on transfer',async t=>{
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'gateway-recovery-'));
- const app=createApplication(loadConfig({DATA_DIR:dir,RECOVERY_CONSOLES_JSON:JSON.stringify([
-  destination,{host_id:2,address:'other.example.com',port:22,hypervisor:'https://hypervisor.example.com:8443/'}
+ const app=createApplication(loadConfig({DATA_DIR:dir,SERIAL_BROWSER_ENABLED:'true',WEB_SECURE_COOKIE:'true',SERIAL_PORT_JSON:JSON.stringify(serialPort),RECOVERY_CONSOLES_JSON:JSON.stringify([
+  {...destination,serial_enrollment:serialPort.enrollment},{host_id:2,address:'other.example.com',port:22,hypervisor:'https://hypervisor.example.com:8443/'}
  ])}));
  t.after(async()=>{await app.close();fs.rmSync(dir,{recursive:true,force:true});});
  const {server,db,adminAPI}=app,run=(sql,...args)=>db.prepare(sql).run(...args),one=(sql,...args)=>db.prepare(sql).get(...args);
@@ -29,9 +33,10 @@ test('recovery API isolates hosts and owners, requires explicit sharing, and cle
  db.exec(`UPDATE web_users SET must_change=0 WHERE id=1;
  INSERT INTO web_users(id,username,kind,role) VALUES
  (2,'owner','human','operator'),(3,'reader','human','operator'),(4,'other','human','operator'),(5,'service','service','operator');`);
- function session(user){
+ function session(user,mfa=false){
   const cookie=crypto.randomBytes(32).toString('base64url'),csrf=hash('ssh-gateway/csrf/v2:'+cookie);
   run('INSERT INTO web_sessions VALUES(?,?,?,?)',hash(cookie),user,hash(csrf),Date.now()+120000);
+  if(mfa){run('INSERT OR IGNORE INTO web_mfa VALUES(?,x\'00\',-1)',user);run('INSERT INTO web_mfa_sessions VALUES(?)',hash(cookie));}
   return {cookie:'sg_session='+cookie,'x-csrf-token':csrf,'content-type':'application/json'};
  }
  const admin=session(1),owner=session(2),reader=session(3),other=session(4);
@@ -63,7 +68,7 @@ test('recovery API isolates hosts and owners, requires explicit sharing, and cle
  assert.equal((await update(owner,{...data,hypervisor:true})).status,409);
  assert.equal((await update(owner)).status,200);
  assert.deepEqual((await read(owner)).value,{configured:true,links:[{kind:'kvm',url:destination.kvm}],notes:data.notes});
- assert.deepEqual((await request(owner,'/api/hosts/settings?host_id='+first)).value.recovery,{available:['kvm'],notes:data.notes,shared:false,kvm:true,hypervisor:false});
+ assert.deepEqual((await request(owner,'/api/hosts/settings?host_id='+first)).value.recovery,{available:['kvm','serial'],notes:data.notes,shared:false,kvm:true,hypervisor:false});
  assert.equal((await read(owner,second)).status,404);
  assert.equal((await read(other)).status,404);
  assert.equal((await read(admin)).status,404);
@@ -79,11 +84,30 @@ test('recovery API isolates hosts and owners, requires explicit sharing, and cle
  assert.equal((await link(other)).status,404);
  assert.equal((await link(reader,first,'hypervisor')).status,404);
  assert.equal((await update(reader)).status,403);
+ const adminMfa=session(1,true),ownerMfa=session(2,true),readerMfa=session(3,true);
+ const serial={id:serialPort.id,label:serialPort.label};
+ const setGrant=(id,enabled)=>app.serialAccess.setGrant(server.auth.authenticate({headers:adminMfa}),{port_id:serialPort.id,user_id:id,enabled});
+ setGrant(2,true);setGrant(3,true);setGrant(4,true);
+ assert.deepEqual((await read(ownerMfa)).value.serial,serial);
+ assert.equal((await read(owner)).value.serial,undefined);
+ assert.deepEqual((await read(readerMfa)).value.serial,serial);
+ assert.equal((await read(reader)).value.serial,undefined);
+ assert.equal((await read(readerMfa,second)).status,404);
+ assert.equal((await read(other,second)).value.serial,undefined);
+ assert.equal((await link(ownerMfa,first,'serial')).status,404);
+ assert.equal((await update(owner,{...data,notes:'',kvm:false,shared:false})).status,200);
+ assert.deepEqual((await read(ownerMfa)).value,{configured:true,links:[],notes:'',serial});
+ assert.deepEqual((await read(readerMfa)).value,{configured:false});
+ assert.equal((await update(owner,{...data,notes:'',kvm:false,shared:true})).status,200);
+ assert.deepEqual((await read(readerMfa)).value,{configured:true,links:[],notes:'',serial});
+ setGrant(3,false);assert.deepEqual((await read(readerMfa)).value,{configured:false});setGrant(3,true);
+ assert.equal((await update(owner,{...data,shared:true})).status,200);
  run('UPDATE hosts SET suspended=1 WHERE id=?',first);
  assert.equal((await read(reader)).status,404);
  assert.deepEqual((await read(owner)).value,{configured:false});
  run('UPDATE hosts SET suspended=0,port=2222 WHERE id=?',first);
- assert.deepEqual((await read(reader)).value.links,[]);
+ assert.deepEqual((await read(readerMfa)).value.links,[]);
+ assert.equal((await read(readerMfa)).value.serial,undefined);
  run('UPDATE hosts SET port=22 WHERE id=?',first);
  assert.equal(one("SELECT target FROM audit WHERE action='host.recovery.update' ORDER BY id DESC").target,String(first));
  assert.equal((await request(admin,'/api/hosts/transfer',{host_id:first,owner_id:4,expected_owner_id:2,confirm:true})).status,200);

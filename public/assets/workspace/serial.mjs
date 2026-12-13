@@ -28,9 +28,10 @@ async function refreshSerialPort(){
  else entry.removeAttribute('title');
  const tab=state.tabs.get('serial');
  if(tab&&!serialTabAvailable(tab)){closeTab('serial');notice('Serial access or enrollment changed.',true);}
+ return port;
 }
-function openSerialTab(makeTab){
- if(!port||state.view!=='terminal')return;
+function openSerialTab(makeTab,expected=null){
+ if(!port||state.view!=='terminal'||expected&&(expected.id!==port.id||expected.label!==port.label))return;
  if(state.tabs.has('serial')){activate('serial');$('serialAction').focus();}
  else makeTab(port);
 }

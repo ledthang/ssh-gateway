@@ -270,7 +270,8 @@ function createSerialTab(port){
  state.tabs.set(id,tab);
  activate(id);$('serialAction').focus();
 }
-$('openSerial').onclick=()=>openSerialTab(createSerialTab);
+function openWorkspaceSerial(expected){openSerialTab(createSerialTab,expected);}
+$('openSerial').onclick=()=>openWorkspaceSerial();
 
 function createTab(){
  try{
@@ -320,4 +321,4 @@ function closeTab(id){
 
 const terminalResize=new ResizeObserver(()=>{if(state.view!=='terminal')return;const tab=state.tabs.get(state.current);if(tab){tab.fit.fit();resizeTab(tab);}});terminalResize.observe($('terminalArea'));
 
-export {activate,createTab,closeTab,renderTabs,updateConnectionDetails,updateTerminalPaste,updateTerminalKeys,tabTargetAvailable,reconnectActive};
+export {activate,createTab,openWorkspaceSerial,closeTab,renderTabs,updateConnectionDetails,updateTerminalPaste,updateTerminalKeys,tabTargetAvailable,reconnectActive};

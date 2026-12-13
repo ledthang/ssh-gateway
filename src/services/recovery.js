@@ -4,17 +4,18 @@ const {actorName}=require('../core/principal');
 const {err,num}=require('../core/validation');
 
 const kinds=['kvm','hypervisor'];
+const UUID_V4=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 
 function loadRecoveryDestinations(value){
  if(!value)return new Map();
- const invalid=()=>{throw Error('Invalid RECOVERY_CONSOLES_JSON: use host ID, SSH address/port and HTTPS console origins');};
+ const invalid=()=>{throw Error('Invalid RECOVERY_CONSOLES_JSON: use host ID, SSH address/port and HTTPS console origins or a serial enrollment UUIDv4');};
  if(typeof value!=='string'||value.length>65536)invalid();
  let rows;
  try{rows=JSON.parse(value);}catch{invalid();}
  if(!Array.isArray(rows)||rows.length>256)invalid();
  const destinations=new Map();
  for(const row of rows){
-  if(!row||typeof row!=='object'||Array.isArray(row)||Object.keys(row).some(key=>!['host_id','address','port',...kinds].includes(key)))invalid();
+  if(!row||typeof row!=='object'||Array.isArray(row)||Object.keys(row).some(key=>!['host_id','address','port','serial_enrollment',...kinds].includes(key)))invalid();
   const {host_id,address,port}=row;
   if(!Number.isSafeInteger(host_id)||host_id<1||destinations.has(host_id)||
      typeof address!=='string'||address.length>253||!/^[A-Za-z0-9][A-Za-z0-9.-]*$/.test(address)||
@@ -29,26 +30,34 @@ function loadRecoveryDestinations(value){
    if(url.protocol!=='https:'||url.username||url.password||url.pathname!=='/'||url.search||url.hash)invalid();
    links[kind]=url.origin+'/';
   }
-  if(!Object.keys(links).length)invalid();
-  destinations.set(host_id,{address,port,links});
+  const serial=row.serial_enrollment;
+  if(Object.hasOwn(row,'serial_enrollment')&&(typeof serial!=='string'||serial.length!==36||!UUID_V4.test(serial)))invalid();
+  if(!serial&&!Object.keys(links).length)invalid();
+  destinations.set(host_id,{address,port,links,...(serial?{serial}: {})});
  }
  return destinations;
 }
 
-function createRecovery({one,many,exec,transaction,webAuth,audit,recoveryDestinations=new Map()}){
+function createRecovery({one,many,exec,transaction,webAuth,audit,recoveryDestinations=new Map(),serialEnabled,serialPort,serialAccess}){
  function hostRecord(id){
   return one('SELECT id,address,port,enabled,suspended FROM hosts WHERE id=? AND archived=0',id);
  }
- function boundLinks(host){
+ function boundDestination(host){
+  if(!host)return null;
   const entry=recoveryDestinations.get(host.id);
-  return entry?.address===host.address&&entry?.port===host.port?entry.links:{};
+  return entry?.address===host.address&&entry?.port===host.port?entry:null;
+ }
+ function serialBound(destination){
+  return !!(serialEnabled&&serialPort&&destination?.serial===serialPort.enrollment);
  }
  function saved(id){
   return one('SELECT notes,kvm,hypervisor,shared FROM host_recovery WHERE host_id=?',id);
  }
  function manage(actor,id){
   if(!webAuth.ownsHost(actor,id))err('Host owner session required',403);
-  const available=Object.keys(boundLinks(hostRecord(id)));
+  const destination=boundDestination(hostRecord(id));
+  const available=Object.keys(destination?.links??{});
+  if(serialBound(destination))available.push('serial');
   const current=saved(id);
   return {available,notes:current?.notes??'',shared:!!current?.shared,kvm:available.includes('kvm')&&!!current?.kvm,hypervisor:available.includes('hypervisor')&&!!current?.hypervisor};
  }
@@ -60,10 +69,11 @@ function createRecovery({one,many,exec,transaction,webAuth,audit,recoveryDestina
   // may see private recovery data. Transport reachability is not tested here.
   if(!host||!owner&&(!host.enabled||host.suspended||!many('SELECT id FROM identities WHERE host_id=? AND enabled=1 AND archived=0',id).some(identity=>webAuth.canIdentity(actor,identity.id))))err('Recovery details unavailable',404);
   const current=saved(id);
-  if(!current||host.suspended||!owner&&!current.shared)return {configured:false};
-  const available=boundLinks(host);
-  const links=kinds.filter(kind=>current[kind]&&available[kind]).map(kind=>({kind,url:available[kind]}));
-  return links.length||current.notes?{configured:true,links,notes:current.notes}:{configured:false};
+  if(host.suspended||!owner&&!current?.shared)return {configured:false};
+  const destination=boundDestination(host),available=destination?.links??{};
+  const links=kinds.filter(kind=>current?.[kind]&&available[kind]).map(kind=>({kind,url:available[kind]}));
+  const serial=serialBound(destination)?serialAccess.visiblePort(actor):null,notes=current?.notes??'';
+  return links.length||serial||notes?{configured:true,links,notes,...(serial?{serial}:{})}:{configured:false};
  }
  function update(actor,data){
   const id=num(data.host_id);
@@ -75,7 +85,7 @@ function createRecovery({one,many,exec,transaction,webAuth,audit,recoveryDestina
    const status=manage(actor,id);
    if(kinds.some(kind=>data[kind]&&!status.available.includes(kind)))err('Recovery console is not configured for this host',409);
    const notes=data.notes.trim();
-   if(!notes&&!data.kvm&&!data.hypervisor)exec('DELETE FROM host_recovery WHERE host_id=?',id);
+   if(!notes&&!data.kvm&&!data.hypervisor&&!(status.available.includes('serial')&&data.shared))exec('DELETE FROM host_recovery WHERE host_id=?',id);
    else exec(`INSERT INTO host_recovery(host_id,notes,kvm,hypervisor,shared) VALUES(?,?,?,?,?)
       ON CONFLICT(host_id) DO UPDATE SET notes=excluded.notes,kvm=excluded.kvm,hypervisor=excluded.hypervisor,shared=excluded.shared`,
     id,notes,Number(data.kvm),Number(data.hypervisor),Number(data.shared));
