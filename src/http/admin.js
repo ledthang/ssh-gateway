@@ -21,7 +21,18 @@ function dispatch(method,route,d,actor,source){
  if(route==='/api/hosts'){
   const address=str(d.address,253);if(!/^[A-Za-z0-9][A-Za-z0-9.-]*$/.test(address))err('Invalid host address');
   const folder=String(d.folder||'').trim();if(folder.length>80||/[\0\r\n]/.test(folder))err('Invalid folder name');
-  const r=exec('INSERT INTO hosts(name,address,port,folder) VALUES(?,?,?,?)',str(d.name,64),address,num(d.port||22,1,65535),folder);audit(actor,'host.create',r.lastInsertRowid);return {id:Number(r.lastInsertRowid)};
+  const r=exec('INSERT INTO hosts(name,address,port,folder) VALUES(?,?,?,?)',str(d.name,64),address,num(d.port||22,1,65535),folder);
+  const id=Number(r.lastInsertRowid);
+  // The HTTP transport requires a live human administrator for enrollment.
+  // Only the authenticated actor determines ownership, never request fields.
+  const creator=typeof actor==='string'&&/^user:([1-9][0-9]*)$/.exec(actor);
+  if(creator){
+   const uid=num(Number(creator[1]));
+   if(!one("SELECT id FROM web_users WHERE id=? AND kind='human' AND enabled=1",uid))err('Active human host creator required',403);
+   exec('INSERT INTO host_ownership(host_id,owner_id,assigned_at) VALUES(?,?,?)',id,uid,Date.now());
+   audit(actor,'host.owner.assign',id+':'+uid);
+  }
+  audit(actor,'host.create',id);return {id};
  }
  if(route==='/api/identities'){
   const user=str(d.username,32),key=str(d.key_path,2048);managed.ensureLegacyPath(key);
