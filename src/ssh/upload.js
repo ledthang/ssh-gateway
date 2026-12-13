@@ -8,7 +8,7 @@ const CHUNK_BYTES=32768;
 
 // SFTP v3 rename is not a portable atomic no-replace operation. Publish with
 // an OpenSSH hard link instead, and never fall back to writing the final path.
-async function uploadNewFile({sftp,call,guard,remotePath,bytes}){
+async function uploadNewFile({sftp,call,guard,remotePath,bytes,beforePublish=()=>{}}){
  const split=remotePath.lastIndexOf('/')+1;
  const name=remotePath.slice(split);
  if(!name||name==='.'||name==='..'||name.startsWith(STAGE_PREFIX))err('Choose a valid destination filename');
@@ -30,6 +30,7 @@ async function uploadNewFile({sftp,call,guard,remotePath,bytes}){
    guard();
    err('Could not stage the upload',502);
   }
+  beforePublish();
   try{await call(sftp,'ext_openssh_hardlink',stage,remotePath);}
   catch(error){
    guard();

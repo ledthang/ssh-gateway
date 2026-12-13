@@ -338,6 +338,32 @@ const {chromium}=require('playwright');
   assert.equal(await page.locator('#textPreview em').count(),0);
   await page.keyboard.press('Escape');
   await page.waitForFunction(()=>!document.getElementById('textPreviewSource').value);
+  // Hold the browser transport response so the real terminal stays open
+  // while the UI dispatches cancellation for the exact pending transfer.
+  let startedTransfer,finishTransfer,announceTransfer;
+  const transferStarted=new Promise(resolve=>{announceTransfer=resolve;});
+  await page.route('**/api/sftp/download',async route=>{
+   startedTransfer=route.request().postDataJSON();
+   await new Promise(resolve=>{finishTransfer=resolve;announceTransfer();});
+   await route.fulfill({status:409,json:{error:'File transfer cancelled'}});
+  });
+  await page.route('**/api/sftp/cancel',async route=>{
+   const request=route.request().postDataJSON();
+   assert.match(startedTransfer.transfer_id,/^[a-f0-9]{32}$/);
+   assert.deepEqual(request,{transfer_id:startedTransfer.transfer_id,identity_id:draft.id,session_id:terminalSession});
+   await route.fulfill({json:{ok:true}});
+   finishTransfer();
+  });
+  await page.locator('#fileOpen').click();
+  await transferStarted;
+  await page.locator('#fileCancel').waitFor();
+  await page.locator('#fileCancel').press('Enter');
+  await page.waitForFunction(()=>document.getElementById('toast').textContent==='File transfer cancelled');
+  assert.equal(await page.locator('#fileCancel').isVisible(),false);
+  assert.equal(await page.locator('#tabs').getByText('Connected',{exact:true}).count(),1);
+  await page.unroute('**/api/sftp/download');
+  await page.unroute('**/api/sftp/cancel');
+
   await page.locator('#fileDelete').click();await page.getByRole('button',{name:'Confirm',exact:true}).click();
   await page.waitForFunction(()=>document.getElementById('toast').textContent.includes('Deleted 1 entry'));
 
