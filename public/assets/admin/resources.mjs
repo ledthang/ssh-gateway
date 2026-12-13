@@ -6,7 +6,7 @@ import {closeEditor,openEditor} from './editors.mjs';
 import {schema,button,createTable,section} from './tables.mjs';
 import {identityLabel,refreshChoices} from './choices.mjs';
 import {managedAction} from './managed.mjs';
-import {accountName,renderAccess,refreshIdentities,refreshKeys} from './accounts.mjs';
+import {renderAccess,refreshIdentities,refreshKeys} from './accounts.mjs';
 import {loadReviewer} from './reviewer.mjs';
 import {loadDiscord} from './discord.mjs';
 
@@ -79,17 +79,6 @@ function render(state){
    let n=0;for(const [folder,hosts] of [...groups].sort((a,b)=>a[0].localeCompare(b[0]))){const id='hostGroup'+n++;section(root,folder+' ('+hosts.length+')',id,folder!=='Ungrouped'&&state.hosts.filter(h=>h.folder===folder).every(h=>h.owner_id!=null&&h.owner_id===adminState.currentAdminUserId)?[button('Rename group',async()=>{const d=await UI.fields('Rename host group','Move every host in this group. Empty means Ungrouped.',[{name:'to',label:'Group name',value:folder,required:false}]);if(d)await action('/api/hosts/group-rename',{from:folder,to:d.to});})]:[]);createTable(id,hosts.map(h=>({...h,account_count:state.identities.filter(i=>i.host_id===h.id).length})),['name','address','port','account_count','enabled'],null,null,'name',h=>navigate('hosts/'+h.id));}
   }
  }else if(['jobs','audit'].includes(adminState.adminView)){
-  if(adminState.adminView==='jobs'){
-   const inbox=section(root,'Access requests','accessRequestTable');
-   inbox.tabIndex=0;inbox.setAttribute('role','region');inbox.setAttribute('aria-label','Access requests');
-   const note=text('p','Review requests here. Create any lease in the owning account’s Access tab.');
-   note.className='description';inbox.before(note);
-   const items=(state.access_requests||[]).map(r=>({...r,agent_id:agentLabel(state.agents.find(a=>a.id===r.agent_id)),identity_id:accountName(r.identity_id),requested:r.purpose+' · '+r.minutes+' min'}));
-   createTable('accessRequestTable',items,['agent_id','identity_id','requested','expires','status'],(r,td)=>{
-    if(r.status==='pending')for(const [label,decision] of [['Mark reviewed','reviewed'],['Dismiss','dismissed']])
-     td.append(button(label,()=>action('/api/access-requests',{request_id:r.request_id,decision})));
-   });
-  }
   section(root,views[adminState.adminView].title,'activityTable');
   const items=state[adminState.adminView].map(j=>({...j,review_summary:j.review_reason?(j.classification+' · '+(j.risk_score??'—')+'/100 · '+j.review_reason.replaceAll('_',' ')):(j.status==='pending'?'Human review':'—'),oneShot:j.access_mode==='standing'||state.identities.find(i=>i.id===j.identity_id)?.username==='root'||state.grants.some(g=>g.agent_id===j.agent_id&&g.identity_id===j.identity_id&&g.approval_mode==='manual'),agent_id:agentLabel(state.agents.find(a=>a.id===j.agent_id)),identity_id:state.identities.find(i=>i.id===j.identity_id)?identityLabel(state.identities.find(i=>i.id===j.identity_id)):j.identity_id}));
   createTable('activityTable',items,schema[adminState.adminView],adminState.adminView==='jobs'?(j,td)=>{if(j.status==='pending'){td.append(button('Approve once',()=>action('/api/approvals',{job_id:j.id,approve:true})));if(!j.oneShot)td.append(button('Allow 15m',()=>action('/api/approvals',{job_id:j.id,approve:true,minutes:15})));td.append(button('Deny',()=>action('/api/approvals',{job_id:j.id,approve:false})));}if(['pending','queued','running'].includes(j.status))td.append(button('Cancel',()=>action('/api/jobs/cancel',{job_id:j.id})));}:null);

@@ -39,6 +39,10 @@ Account/group SSH grants are authoritative for every principal. Administration a
 
 Only account-owned scoped sgk_ credentials authenticate to MCP. Legacy standalone issuance and authentication are retired. Existing database history is not an authentication compatibility path.
 
+## Access requests
+
+Open Access requests from the workspace account menu. A live host owner can mark an independent request reviewed or dismiss it. Show the requester, SSH account, host, purpose, duration and expiry. Neither action issues a lease. Keep this inbox out of global administration.
+
 ## Command approval
 The settings page manages the optional provider and displays the actual enforced approval policy and fallback behavior without overriding deterministic SSH authorization or root/standing restrictions. Provider settings are managed in WebUI with explicit enable/disable, destination policy, encrypted credentials and revision checks. Legacy environment configuration is retired. The bundled versioned classifier policy is visible by revision and fixed maximum risk; job rows show bounded risk/reason metadata. User approval is WebUI-first, with optional Discord delivery, mapped administrators and exact opt-in command disclosure; arbitrary commands remain WebUI-only.
 

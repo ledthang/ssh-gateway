@@ -39,11 +39,11 @@ A passing CI run and a clean manual review do not certify production security.
 
 Run `npm ci --ignore-scripts` and `npm run lint` from the repository root. CI applies the same rules to standalone JavaScript in the service, browser helpers, CLI, and tests. ESLint checks selected JavaScript hazards, including dynamic evaluation and undefined references in backend and native browser modules. HTML pages contain no inline executable scripts; the Web listener enforces a self-only script CSP. Static checks do not replace a security assessment.
 
-## Owner inbox preview
+## Owner inbox
 
 GET `/api/owner/inbox` returns pending metadata to live human owner sessions. It excludes the credential recipient and the human who issued the key. Issuance through a management key and older credentials have no verified human issuer and are omitted. Key issuance records do not establish every person who may possess a copied service credential.
 
-This endpoint is read-only. It returns up to 200 candidates per queue before live access checks and omits command text, output and credential IDs. It cannot authorize a decision. The existing administrator and Discord paths have not switched to owner routing. Do not rely on this preview for owner-only enforcement.
+The inbox projection is read-only. GET and POST `/api/access-requests` list and acknowledge eligible temporary access requests. Resolution rechecks the live owner, issuer, recipient, expiry and effective access inside the write transaction. Neither review nor dismissal issues a lease or grants access. It returns up to 200 candidates per queue before live access checks and omits command text, output and credential IDs. It cannot authorize a decision. The existing command approval administrator and Discord paths have not switched to owner routing. Do not rely on this preview for owner-only enforcement.
 
 ## MCP command policy
 

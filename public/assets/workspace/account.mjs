@@ -48,3 +48,38 @@ $('selfPasswordForm').addEventListener('submit',async e=>{
 });
 
 export {refreshMyKeys};
+
+const requests=$('ownerRequests'),list=$('requestsList'),statusText=$('requestsStatus');
+let generation=0;
+async function refreshRequests(payload){
+ const current=++generation;
+ list.replaceChildren();
+ statusText.textContent=payload?'Saving…':'Loading…';
+ $('refreshRequests').disabled=true;
+ try{
+  if(payload)await api('/api/access-requests',payload);
+  if(current!==generation||!requests.open)return;
+  const rows=await api('/api/access-requests');
+  if(current!==generation||!requests.open)return;
+  statusText.textContent=rows.length?'':'No pending access requests.';
+  for(const row of rows){
+   const section=node('section');
+   section.append(node('h3',row.account+'@'+row.host),
+    node('p',row.requester+' requests '+row.minutes+' min for '+row.purpose+'. Expires '+new Date(row.expires).toLocaleString()+'.'));
+   for(const [label,decision] of [['Mark reviewed','reviewed'],['Dismiss','dismissed']]){
+    const button=node('button',label);button.type='button';
+    button.onclick=()=>{if(current===generation&&requests.open)void refreshRequests({request_id:row.id,decision});};
+    section.append(button,document.createTextNode(' '));
+   }
+   list.append(section);
+  }
+ }catch(e){if(current===generation)statusText.textContent=e.message;}
+ finally{if(current===generation)$('refreshRequests').disabled=false;}
+}
+$('openRequests').onclick=()=>{
+ $('openRequests').closest('details').open=false;
+ requests.showModal();void refreshRequests();
+};
+$('refreshRequests').onclick=()=>void refreshRequests();
+$('closeRequests').onclick=()=>requests.close();
+requests.onclose=()=>{if(!requests.open){generation++;list.replaceChildren();statusText.textContent='';$('signedIn').closest('summary').focus();}};
