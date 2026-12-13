@@ -111,7 +111,7 @@ const server=configureListener(http.createServer(listenerOptions,async(req,res)=
   if(actor.role!=='admin'){
    if(pathname!=='/api/state')return send(res,403,{error:'Admin-only management API'});
    const state=adminAPI(req.method,pathname,data);
-   const identities=state.identities.filter(i=>webAuth.canIdentity(actor,i.id));
+   const identities=state.identities.filter(i=>webAuth.visibleIdentity(actor,i.id));
    state.identities=identities;
    state.hosts=state.hosts.filter(h=>identities.some(i=>i.host_id===h.id));
    state.agents=[];state.grants=[];state.leases=[];state.jobs=[];state.audit=[];state.managed_ssh=[];delete state.storage;
