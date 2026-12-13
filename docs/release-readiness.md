@@ -22,3 +22,5 @@ This gateway is intended for controlled self-hosted use. A modular structure and
 - [ ] Record exact tested image digest, revision and outstanding accepted risk; approve deployment explicitly.
 
 Known limitations: single-process queue and SQLite storage; no distributed scheduling; TOTP is not phishing-resistant; no passkeys/SSO; unattended key unlock means a compromised running gateway can decrypt managed keys; remote detached processes may survive local cancellation; MCP command policy is not a shell sandbox; audit has offline export/prune but no tamper evidence or automatic retention; optional providers may be unavailable. See SECURITY.md for threat model. The current CI is regression evidence, not a certification.
+
+Runtime publication requires both OS/library architecture scans and a digest-preserving promotion of the same scanned candidate index. Verify the actual release-path run before marking image publication accepted.
