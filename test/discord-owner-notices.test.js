@@ -8,7 +8,7 @@ test('shared channel receives only generic notices for a single independent owne
  try{
   const job={id:'11111111-2222-4333-8444-555555555555',status:'pending',expires:Date.now()+60000,created:Date.now()-5000,agent_id:7,identity_id:8,request_binding:'fixture-binding',command:'systemctl restart example.service'};
   let permitted=true,owner=2,live=true;
-  createDiscordBridge({one:()=>job,many:()=>[{id:job.id}],humanAdmin:()=>live,allowed:()=>({mode:'temporary'}),validJob:()=>permitted,reviewOwner:(_a,_i,id)=>id===owner,err:(message,status)=>{throw Object.assign(Error(message),{status});}});
+  createDiscordBridge({one:()=>job,many:()=>[{id:job.id}],webAuth:{user:()=>({kind:'human',enabled:live?1:0,must_change:0}),mfaRequired:()=>false},allowed:()=>({mode:'temporary'}),validJob:()=>permitted,reviewOwner:(_a,_i,id)=>id===owner,err:(message,status)=>{throw Object.assign(Error(message),{status});}});
   const config={enabled:true,approvers:[{user_id:2}],disclose:[job.command],disclose_destination:true,web_url:'https://example.com'};
   const notice=options.inspect(job.id,config);
   assert.ok(notice);
@@ -57,7 +57,7 @@ test('owner notice scan advances past a full ineligible page with tied timestamp
   add.run('b-eligible',created,expires,2,1);
   db.exec("INSERT INTO discord_deliveries VALUES('b-delivered')");
   let checked=0;
-  createDiscordBridge({one:(sql,...args)=>db.prepare(sql).get(...args),many:(sql,...args)=>db.prepare(sql).all(...args),humanAdmin:()=>true,allowed:()=>({mode:'temporary'}),validJob:()=>true,reviewOwner:agent=>{checked++;return agent===2;},err:()=>{throw Error('denied');}});
+  createDiscordBridge({one:(sql,...args)=>db.prepare(sql).get(...args),many:(sql,...args)=>db.prepare(sql).all(...args),webAuth:{user:()=>({kind:'human',enabled:1,must_change:0}),mfaRequired:()=>false},allowed:()=>({mode:'temporary'}),validJob:()=>true,reviewOwner:agent=>{checked++;return agent===2;},err:()=>{throw Error('denied');}});
   const config={enabled:true,revision:1,approvers:[{user_id:2}]};
   assert.deepEqual(options.pendingJobs(config),[]);
   assert.equal(checked,100);
@@ -68,5 +68,31 @@ test('owner notice scan advances past a full ineligible page with tied timestamp
   assert.deepEqual(options.pendingJobs(config),[{id:'a-000'}]);
   // A settings change restarts the cursor from the new audience's beginning.
   assert.deepEqual(options.pendingJobs({...config,revision:2,approvers:[{user_id:3}]}),[{id:'b-foreign'}]);
+ }finally{discord.install=install;db.close();}
+});
+
+test('operator owner mappings use live account eligibility, not administrator role',()=>{
+ const {DatabaseSync}=require('node:sqlite');
+ const db=new DatabaseSync(':memory:'),install=discord.install;let options;
+ discord.install=value=>{options=value;return {};};
+ try{
+  db.exec("CREATE TABLE web_users(id INTEGER PRIMARY KEY,username TEXT,kind TEXT,role TEXT,enabled INTEGER,must_change INTEGER); INSERT INTO web_users VALUES(1,'fixture-admin','human','admin',1,0),(2,'fixture-owner','human','operator',1,0),(3,'fixture-service','service','operator',1,0)");
+  let mfa=false,owned=true;
+  const job={id:'fixture-job',status:'pending',expires:Date.now()+60000,created:Date.now()-5000,agent_id:7,identity_id:8,request_binding:'fixture-binding'};
+  createDiscordBridge({one:(sql,...args)=>sql.includes('FROM jobs')?job:db.prepare(sql).get(...args),many:()=>[],webAuth:{user:id=>db.prepare('SELECT * FROM web_users WHERE id=?').get(id),mfaRequired:id=>id===2&&mfa},allowed:()=>({mode:'temporary'}),validJob:()=>true,reviewOwner:(_a,_i,id)=>owned&&id===2,err:()=>{throw Error('denied');}});
+  const config={enabled:true,approvers:[{username:'fixture-owner',user_id:2}]};
+  assert.equal(options.adminId('fixture-owner'),2);
+  assert.equal(options.adminId('fixture-admin'),1);
+  assert.equal(options.adminId('fixture-service'),null);
+  assert.equal(options.adminId('missing'),null);
+  assert.ok(options.inspect(job.id,config));
+  owned=false;assert.equal(options.inspect(job.id,config),null);
+  owned=true;mfa=true;
+  assert.equal(options.adminId('fixture-owner'),null);assert.equal(options.inspect(job.id,config),null);
+  mfa=false;
+  for(const update of ["enabled=0","enabled=1,must_change=1","must_change=0,kind='service'"]){
+   db.exec('UPDATE web_users SET '+update+' WHERE id=2');
+   assert.equal(options.adminId('fixture-owner'),null);assert.equal(options.inspect(job.id,config),null);
+  }
  }finally{discord.install=install;db.close();}
 });
