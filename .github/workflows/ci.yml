@@ -162,6 +162,7 @@ jobs:
       - run: node e2e/browser.cjs
       - run: node e2e/terminal-diagnostics.cjs
       - run: node e2e/reconnect.cjs
+      - run: node e2e/paste.cjs
       - run: node e2e/recovery.cjs
       - run: node e2e/reviewer.cjs
       - run: node e2e/mfa.cjs
