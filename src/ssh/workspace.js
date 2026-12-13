@@ -7,7 +7,7 @@ const crypto = require('node:crypto');
 const { WebSocketServer, WebSocket } = require('ws');
 const telemetry=require('./telemetry');
 const {actorName}=require('../core/principal');
-const {promiseSSH,parseKnownHostKeys}=require('./connection');
+const {sshFailureStage,terminalFailureFrame,promiseSSH,parseKnownHostKeys}=require('./connection');
 const {createSftp,validateRemotePath}=require('./sftp');
 
 const MAX_SESSIONS = 8;
@@ -113,7 +113,7 @@ function installWebFeatures(server, deps) {
             term: 'xterm-256color', cols: entry.cols, rows: entry.rows
           };
           conn.shell(shellOptions, (error, stream) => {
-            if (error) { emit({ type: 'error', message: error.message }); return ws.close(1011); }
+            if (error) { emit(terminalFailureFrame('terminal_startup')); return ws.close(1011); }
             if(sessions.get(sessionId)!==session||!authorized(session)){stream.close();conn.end();return;}
             session.channel = stream;
             try{exec('UPDATE hosts SET last_connected=? WHERE id=?', Date.now(), t.host_id);}catch{retention?.fault();stopSession(sessionId,session,'storage');return;}
@@ -122,11 +122,11 @@ function installWebFeatures(server, deps) {
             stream.on('data', data => emit({ type: 'data', data: data.toString('utf8') }));
             stream.stderr.on('data', data => emit({ type: 'data', data: data.toString('utf8') }));
             stream.on('close', () => {session.channel=null;sessions.delete(sessionId);handleSftp.revoke(slot=>slot.session===session);conn.end();ws.close(1000, 'SSH shell closed');});
-            stream.on('error', e => emit({ type: 'error', message: e.message }));
+            stream.on('error', () => emit(terminalFailureFrame('terminal_io')));
           });
           conn.on('close', () => {session.channel=null;sessions.delete(sessionId);handleSftp.revoke(slot=>slot.session===session);ws.close(1000, 'SSH disconnected');});
         }).catch(error => {
-          emit({ type: 'error', message: error.message });
+          emit(terminalFailureFrame(sshFailureStage(error)));
           ws.close(1011, 'SSH connection failed');
         });
         ws.on('message', raw => {
