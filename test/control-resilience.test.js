@@ -89,3 +89,49 @@ test('human host enrollment records the creator atomically and refuses API-key e
   assert.equal(db.prepare('SELECT COUNT(*) n FROM host_ownership').get().n,1);
  }finally{if(app)await app.close();fs.rmSync(dir,{recursive:true,force:true});}
 });
+
+test('administrator and host owner need an explicit SSH assignment; revocation is account scoped',async()=>{
+ const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+ const {createApplication}=require('../src/application'),{loadConfig}=require('../src/config'),{hashPassword}=require('../src/auth/identity');
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'explicit-access-fixture-'));let app;
+ try{
+  app=createApplication(loadConfig({DATA_DIR:dir}));const {db,server,adminAPI}=app,auth=server.auth;
+  const password='Synthetic_fixture_password_1234';
+  db.prepare('UPDATE web_users SET password=?,must_change=0 WHERE id=1').run(hashPassword(password));
+  let cookie;const login=await auth.login({headers:{}},{setHeader(_k,v){cookie=v.split(';')[0];}},{username:'admin',password});
+  const actor=auth.authenticate({headers:{cookie}});
+  const key=auth.api(actor,'/api/keys/create',{name:'fixture-ssh',scopes:['ssh:connect','sftp:read','mcp:call']});
+  const host=adminAPI('POST','/api/hosts',{name:'fixture-owned',address:'example.com'},'user:1').id;
+  const identity=adminAPI('POST','/api/identities',{host_id:host,username:'operator',key_path:'/fixture/key'}).id;
+  const other=adminAPI('POST','/api/identities',{host_id:host,username:'other',key_path:'/fixture/key'}).id;
+  for(const [type,id] of [['host',host],['identity',identity],['identity',other]])adminAPI('POST','/api/toggle',{type,id,enabled:true});
+  await new Promise(r=>server.listen(0,'127.0.0.1',r));
+  const base='http://127.0.0.1:'+server.address().port;
+  const sessionHeaders={cookie,'x-csrf-token':login.csrf},keyHeaders={authorization:'Bearer '+key.token};
+  const post=(route,headers,body)=>fetch(base+route,{method:'POST',headers:{...headers,'content-type':'application/json'},body:JSON.stringify(body)});
+  for(const headers of [sessionHeaders,keyHeaders]){
+   assert.equal((await post('/api/terminal/ticket',headers,{identity_id:identity})).status,403);
+   assert.equal((await post('/api/sftp/list',headers,{identity_id:identity,path:'.'})).status,403);
+   assert.equal((await post('/api/console/execute',headers,{identity_id:identity,command:'id'})).status,403);
+  }
+  assert.equal(app.allowed(key.agent_id,identity),null);
+  const grant=(id,enabled)=>auth.api(actor,'/api/users/grant',{identity_id:id,subject_type:'user',subject_id:actor.id,enabled});
+  grant(identity,true);grant(other,true);
+  const group=auth.api(actor,'/api/groups',{name:'fixture-overlap'});
+  auth.api(actor,'/api/groups/member',{user_id:actor.id,group_id:group.id,enabled:true});
+  auth.api(actor,'/api/users/grant',{identity_id:identity,subject_type:'group',subject_id:group.id,enabled:true});
+  const ticket=await post('/api/terminal/ticket',sessionHeaders,{identity_id:identity});assert.equal(ticket.status,200);
+  assert.ok(app.allowed(key.agent_id,identity));
+  grant(identity,false);assert.equal(auth.canIdentity(actor,identity),true);
+  // Previously delivered output must not revive after loss and regrant.
+  db.prepare("INSERT INTO console_jobs(id,identity_id,status,created,owner_id,credential_source,credential_ref,stdout) VALUES(?,?,'completed',?,?,'session',?,'fixture')").run('fixture-result',identity,Date.now(),actor.id,actor.sessionHash);
+  auth.api(actor,'/api/groups/member',{user_id:actor.id,group_id:group.id,enabled:false});
+  assert.equal(auth.canIdentity(actor,identity),false);assert.equal(auth.canIdentity(actor,other),true);
+  assert.equal(app.allowed(key.agent_id,identity),null);
+  assert.equal((await post('/api/terminal/ticket',sessionHeaders,{identity_id:identity})).status,403);
+  assert.equal((await post('/api/terminal/ticket',sessionHeaders,{identity_id:other})).status,200);
+  grant(identity,true);
+  const result=db.prepare('SELECT stdout,result_revoked FROM console_jobs WHERE id=?').get('fixture-result');
+  assert.equal(result.stdout,null);assert.equal(result.result_revoked,1);
+ }finally{if(app)await app.close();fs.rmSync(dir,{recursive:true,force:true});}
+});
