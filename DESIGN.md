@@ -21,6 +21,8 @@ Files keeps compact controls: path breadcrumbs, filter, sort, checkboxes and a b
 
 The footer samples the active connected Linux host using a separate bounded SSH exec channel, not the interactive PTY. CPU and network rates require two samples; unavailable metrics are not zero. Poll visible active sessions only, without extending idle timeout. Stop on disconnect or revocation.
 
+Host Settings exposes managed SSH keys only to the owner. Key setup requires independent host fingerprint verification and a connection test before activation. Show retired public keys for remote removal. Keep the selected SSH account and recipient after sharing changes while both remain available.
+
 ## Administration
 Shared header/account menu and a stable sidebar:
 - Manage: Hosts; Users (including Groups).
