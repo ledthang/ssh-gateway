@@ -130,6 +130,8 @@ const {chromium}=require('playwright');
   await page.screenshot({path:'browser-screenshots/users.png',fullPage:true});
   await page.setViewportSize({width:390,height:844});await page.screenshot({path:'browser-screenshots/narrow.png',fullPage:true});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+2),'no horizontal page overflow');await page.setViewportSize({width:1440,height:900});
   assert.deepEqual(errors,[]);
+  // Explicit administrator assignment; ownership itself never grants shell access.
+  db.prepare("INSERT INTO web_permissions(identity_id,subject_type,subject_id) VALUES(?,'user',1)").run(draft.id);
   await page.goto(base+'/');await page.locator('#hostList .identity').waitFor();
   await page.locator('#toggleFolders').click();assert.equal(await page.locator('#hostList .identity').isVisible(),false);await page.locator('#toggleFolders').click();await page.locator('#hostList .identity').waitFor();
   const before=await page.evaluate(async id=>{try{const {GatewayAuth}=await import('/assets/shared/auth.mjs');await GatewayAuth.ready;await GatewayAuth.request('/api/sftp/list',{identity_id:id,path:'.'});return 'allowed';}catch(e){return e.message;}},draft.id);
