@@ -60,3 +60,32 @@ test('online login rejects excess work, preserves control access and rechecks pa
   await assert.rejects(login(),{status:401});
  }finally{if(app)await app.close();fs.rmSync(dir,{recursive:true,force:true});}
 });
+
+test('human host enrollment records the creator atomically and refuses API-key enrollment',async()=>{
+ const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+ const {createApplication}=require('../src/application'),{loadConfig}=require('../src/config'),{hashPassword}=require('../src/auth/identity');
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'ownership-fixture-'));let app;
+ try{
+  app=createApplication(loadConfig({DATA_DIR:dir}));const {db,server}=app,auth=server.auth;
+  const password='Synthetic_fixture_password_1234';
+  db.prepare('UPDATE web_users SET password=?,must_change=0 WHERE id=1').run(hashPassword(password));
+  let cookie;const login=await auth.login({headers:{}},{setHeader(_k,v){cookie=v.split(';')[0];}},{username:'admin',password});
+  const actor=auth.authenticate({headers:{cookie}});
+  const key=auth.api(actor,'/api/keys/create',{name:'fixture-host-management',scopes:['hosts:manage']});
+  const service=auth.api(actor,'/api/users',{username:'fixture-service',kind:'service'}).user;
+  await new Promise(r=>server.listen(0,'127.0.0.1',r));
+  const endpoint='http://127.0.0.1:'+server.address().port+'/api/hosts';
+  const post=(headers,name)=>fetch(endpoint,{method:'POST',headers:{...headers,'content-type':'application/json'},body:JSON.stringify({name,address:'example.com',owner_id:service.id})});
+  const denied=await post({authorization:'Bearer '+key.token},'key-fixture');
+  assert.equal(denied.status,403);assert.equal(db.prepare('SELECT COUNT(*) n FROM hosts').get().n,0);
+  const created=await post({cookie,'x-csrf-token':login.csrf},'human-fixture');assert.equal(created.status,200);
+  const {id}=await created.json();
+  assert.equal(db.prepare('SELECT owner_id FROM host_ownership WHERE host_id=?').get(id).owner_id,actor.id);
+  assert.throws(()=>db.prepare('UPDATE host_ownership SET owner_id=? WHERE host_id=?').run(service.id,id),/Invalid host ownership change/);
+  db.exec("CREATE TEMP TRIGGER fail_owner_audit BEFORE INSERT ON audit WHEN NEW.action='host.owner.assign' BEGIN SELECT RAISE(ABORT,'fixture ownership audit failure'); END");
+  const failed=await post({cookie,'x-csrf-token':login.csrf},'rollback-fixture');
+  assert.equal(failed.status,500);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM hosts').get().n,1);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM host_ownership').get().n,1);
+ }finally{if(app)await app.close();fs.rmSync(dir,{recursive:true,force:true});}
+});
