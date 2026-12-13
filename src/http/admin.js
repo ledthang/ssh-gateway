@@ -47,7 +47,7 @@ function dispatch(method,route,d,actor,source){
   const prior=target(a,i);
   if(!prior||!one('SELECT id FROM agents WHERE id=?',a))err('API key or SSH account not found',404);
   const principal=activeAgent('id',a);
-  if(mode!=='denied'&&(!principal||!webAuth.hasIdentityPermission(principal.user_id,i)))err('Grant SSH access to the owning account first',403);
+  if(mode!=='denied'&&(!principal||!webAuth.hasIdentityPermission(principal.user_id,i,'mcp:call')))err('Grant SSH access to the owning account first',403);
   if(mode==='standing'){
    if(!humanAdmin(actor))err('Human administrator session required',403);
    if(prior.username==='root')err('Root requires a temporary lease',403);
