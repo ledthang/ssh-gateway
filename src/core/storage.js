@@ -19,6 +19,7 @@ const db=new DatabaseSync(path.join(DIR,'gateway.sqlite'));
 fs.chmodSync(path.join(DIR,'gateway.sqlite'),0o600);
 db.exec('PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;');
 db.exec('CREATE TABLE IF NOT EXISTS hosts(id INTEGER PRIMARY KEY,name TEXT UNIQUE NOT NULL,address TEXT NOT NULL,port INTEGER NOT NULL,enabled INTEGER NOT NULL DEFAULT 0);');
+db.exec("CREATE TABLE IF NOT EXISTS host_recovery(host_id INTEGER PRIMARY KEY REFERENCES hosts(id),notes TEXT NOT NULL CHECK(length(notes)<=500),kvm INTEGER NOT NULL CHECK(kvm IN (0,1)),hypervisor INTEGER NOT NULL CHECK(hypervisor IN (0,1)),shared INTEGER NOT NULL CHECK(shared IN (0,1)))");
 db.exec('CREATE TABLE IF NOT EXISTS identities(id INTEGER PRIMARY KEY,host_id INTEGER NOT NULL REFERENCES hosts(id),username TEXT NOT NULL,key_path TEXT NOT NULL,enabled INTEGER NOT NULL DEFAULT 0,UNIQUE(host_id,username));');
 db.exec('CREATE TABLE IF NOT EXISTS agents(id INTEGER PRIMARY KEY,name TEXT UNIQUE NOT NULL,hash TEXT UNIQUE NOT NULL,enabled INTEGER NOT NULL DEFAULT 1);');
 db.exec('CREATE TABLE IF NOT EXISTS grants(agent_id INTEGER REFERENCES agents(id),identity_id INTEGER REFERENCES identities(id),enabled INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(agent_id,identity_id));');

@@ -8,6 +8,7 @@ const {createExecution}=require('./services/execution');
 const {createConsole}=require('./services/console');
 const {createAdminAPI}=require('./http/admin');
 const {createMcp}=require('./http/mcp');
+const {createRecovery}=require('./services/recovery');
 const {createWeb}=require('./http/web');
 const {createSettingsHandler}=require('./http/settings');
 const {createDiscordBridge}=require('./services/discord-bridge');
@@ -33,7 +34,8 @@ function createApplication(config=loadConfig()){
  const adminAPI=createAdminAPI({...shared,...execution,...consoleService});
  const {mcpServer,tool}=createMcp({...shared,...execution});
  const handleSettings=createSettingsHandler(shared);
- const server=createWeb({...shared,adminAPI,handleSettings,describeApproval:execution.describeApproval,approvalReuseOptions:execution.approvalReuseOptions,consoleAPI:consoleService.consoleAPI});
+ const recovery=createRecovery(shared);
+ const server=createWeb({...shared,recovery,adminAPI,handleSettings,describeApproval:execution.describeApproval,approvalReuseOptions:execution.approvalReuseOptions,consoleAPI:consoleService.consoleAPI});
  webFeatures=require('./ssh/workspace').installWebFeatures(server,{managed,db,DIR,one,many,exec,audit,webAuth,retention,transaction:storage.transaction});
  server.webFeatures=webFeatures;server.auth=webAuth;
  discord=createDiscordBridge({...shared,...execution,adminAPI});

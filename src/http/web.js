@@ -6,7 +6,7 @@ const {LOGIN_UI,ADMIN_UI,APP_UI,publicAssets}=require('./assets');
 const {actorName}=require('../core/principal');
 const {reservedControl,isGrowth,storageError}=require('./control');
 const {ownerInbox}=require('../approval/owner-inbox');
-function createWeb({enrollment,one,many,webAuth,allowed,validJob,describeApproval,approvalReuseOptions,audit,managed,accessRequests,adminAPI,getWebFeatures,handleSettings,buildVersion,consoleAPI,retention}){
+function createWeb({recovery,enrollment,one,many,webAuth,allowed,validJob,describeApproval,approvalReuseOptions,audit,managed,accessRequests,adminAPI,getWebFeatures,handleSettings,buildVersion,consoleAPI,retention}){
 // Workspace inventory must never be derived from the administrative state:
  // avoid loading unrelated execution history, audit data or credential metadata.
  function workspaceState(actor){
@@ -117,9 +117,23 @@ const server=configureListener(http.createServer(listenerOptions,async(req,res)=
    if(!webAuth.liveHuman(actor)||actor.role!=='admin')return send(res,403,{error:'Human administrator session required'});
    return send(res,200,adminAPI(req.method,pathname,data,actorName(actor)));
   }
+  if(pathname==='/api/hosts/recovery/console'){
+   if(req.method!=='GET')return send(res,405,{error:'GET required'});
+   const {links}=recovery.read(actor,Number(url.searchParams.get('host_id')));
+   const target=links?.find(({kind})=>kind===url.searchParams.get('kind'))?.url;
+   const requestHost=new URL('https://'+(req.headers.host||'localhost')).hostname.replace(/\.$/,'');
+   if(!target||new URL(target).hostname.replace(/\.$/,'')===requestHost)return send(res,404,{error:'Recovery console unavailable'});
+   res.writeHead(303,{location:target,'referrer-policy':'no-referrer','cache-control':'no-store'});
+   return res.end();
+  }
+  if(pathname==='/api/hosts/recovery'){
+   if(req.method==='POST')return send(res,200,recovery.update(actor,data));
+   return send(res,200,recovery.read(actor,Number(url.searchParams.get('host_id'))));
+  }
   if(pathname==='/api/hosts/settings'){
    if(req.method!=='GET')return send(res,405,{error:'GET required'});
    const settings=webAuth.hostSettings(actor,Number(url.searchParams.get('host_id')));
+   settings.recovery=recovery.manage(actor,settings.host.id);
    settings.enrollment=one('SELECT username,fingerprint FROM enrollment_policy WHERE host_id=?',settings.host.id);
    return send(res,200,settings);
   }

@@ -4,6 +4,7 @@ import {GatewayAuth} from '../shared/auth.mjs';
 import {state,notice,api,identity,hostFor} from './state.mjs';
 import {showView,updateSelection} from './shell.mjs';
 import {activate,createTab,closeTab} from './terminal.mjs';
+import {openRecovery} from './recovery.mjs';
 import {openHostSettings} from './host-settings.mjs';
 
 async function load(){
@@ -64,7 +65,12 @@ function renderHosts(){
     const title=node('strong',h.name),address=node('span',h.address+':'+h.port);address.className='muted';header.append(title,address);
     if(multi)header.setAttribute('aria-label',h.name+' SSH accounts');
     hostGroup.append(header);details.append(hostGroup);
-    if(h.can_manage){const settings=node('button','Settings');settings.type='button';settings.className='quiet host-settings-link';settings.setAttribute('aria-label','Host Settings for '+h.name);settings.onclick=()=>void openHostSettings(h.id,load);hostGroup.append(settings);}
+    const actions=node('div');actions.className='host-group-actions';
+    if(h.can_manage){const settings=node('button','Settings');settings.type='button';settings.className='quiet host-settings-link';settings.setAttribute('aria-label','Host Settings for '+h.name);settings.onclick=()=>void openHostSettings(h.id,load);actions.append(settings);}
+    if(h.can_manage||h.enabled&&!h.suspended&&state.identities.some(account=>account.host_id===h.id&&account.enabled&&account.capabilities.includes('ssh:connect'))){
+     const recovery=node('button','Recovery');recovery.type='button';recovery.className='quiet host-settings-link';recovery.setAttribute('aria-label','Recovery for '+h.name);recovery.onclick=()=>void openRecovery(h.id);actions.append(recovery);
+    }
+    if(actions.childElementCount)hostGroup.append(actions);
    }
    if(!i){const empty=node('p','No matching SSH accounts');empty.className='muted host-empty';hostGroup.append(empty);continue;}
    const row=node('div');row.className='host-row'+(state.selected===i.id?' selected':'');row.dataset.identity=String(i.id);

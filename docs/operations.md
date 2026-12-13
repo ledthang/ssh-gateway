@@ -18,6 +18,18 @@ Restore to an empty private volume with original owner (UID 10001 in the image) 
 
 A failed SSH terminal attempt reports a fixed message for a known stage: gateway admission/configuration, DNS, TCP connect, host trust, authentication or terminal startup/channel. Ambiguous handshake or socket failures remain unknown. A WebSocket that never opens is reported separately as a browser-to-gateway failure. Device-to-host reachability is not tested. Open **Details** on the failed tab to copy the fixed diagnostic, which excludes gateway logs, private paths, and credentials. **Copy SSH command** is available for valid metadata on the authorized connection; use your own SSH credential and an independently reachable network. Host-trust failures withhold the command and require independent fingerprint verification. These controls never reconnect or probe the host.
 
+## Host recovery
+
+Use **Recovery settings** in Host Settings to write up to 500 characters of plain-text instructions and enable the approved KVM or hypervisor landing pages for that host. Do not put passwords, tokens or private keys in notes. Only the current owner can edit. To share the card, explicitly enable sharing with people who have Terminal access to an enabled account on that host; SFTP-only access, administrator status by itself, and API keys do not qualify. A host transfer clears these settings.
+
+A deployment operator can optionally pin console origins in `RECOVERY_CONSOLES_JSON` (a JSON array). A record must match the host ID and its SSH address and port. Only HTTPS origins are supported; do not include paths, user information, query strings or fragments. Keep this deployment-specific variable out of source control. Example with synthetic values:
+
+```json
+[{"host_id":1,"address":"example-host.example.com","port":22,"kvm":"https://kvm.example.com/","hypervisor":"https://hypervisor.example.com:8443/"}]
+```
+
+Open **Recovery** by the host name or **Open Recovery** from the failed terminal's **Details** when shared or configured for you. External consoles open separately with no gateway referrer and require their own sign-in. The gateway does not test, proxy or embed them. The card is not evidence that a console is reachable.
+
 ## Upgrade and rollback
 
 Pin a tested image digest/tag. Back up first, stop service, deploy candidate, then check both health endpoints, first login/session, representative host connect/SFTP, user/group permissions, MCP and optional approval paths. SQLite migrations run at startup. Do not downgrade against a migrated database; restore the matching pre-upgrade volume and image together. Treat existing queued/running/cancelling jobs as interrupted after restart; never blindly retry mutating commands.
