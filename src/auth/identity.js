@@ -109,7 +109,7 @@ function install(db,log=console.log,revokeRunning=()=>{},onAccessRemoved=()=>{},
   let start=0,count=0;
   return ()=>{if(N()-start>=60000){start=N();count=0;}if(++count>120)fail('Too many authentication attempts',429);};
  };
- const loginRate=rateWindow(),mfaRate=rateWindow();
+ const loginRate=rateWindow(),mfaStartRate=rateWindow(),mfaConfirmRate=rateWindow();
  // No waiting queue; public login cannot occupy the management password slot.
  const loginBudget=passwordBudget(2),managementBudget=passwordBudget(1);
  const login=(req,res,b,onSuccess=()=>{})=>loginBudget(async()=>{
@@ -170,9 +170,8 @@ function install(db,log=console.log,revokeRunning=()=>{},onAccessRemoved=()=>{},
   if(route==='/api/auth/password')return changePassword(a,b,prepared);
   if(route==='/api/auth/mfa/start'||route==='/api/auth/mfa/confirm'){
    if(a.source!=='session'||a.kind!=='human'||a.must_change||!stillActive(a))fail('Current human session required',403);
-   mfaRate();
-   if(route.endsWith('/start')){if(prepared?prepared.previous!==get('SELECT password FROM web_users WHERE id=?',a.id)?.password:!verifyPassword(b.password,get('SELECT password FROM web_users WHERE id=?',a.id)?.password))fail('Current password incorrect',403);return mfa.start(a);}
-   return mfa.confirm(a,b.otp);
+   if(route.endsWith('/start')){if(!prepared)mfaStartRate();if(prepared?prepared.previous!==get('SELECT password FROM web_users WHERE id=?',a.id)?.password:!verifyPassword(b.password,get('SELECT password FROM web_users WHERE id=?',a.id)?.password))fail('Current password incorrect',403);return mfa.start(a);}
+   mfaConfirmRate();return mfa.confirm(a,b.otp);
   }
   if(route==='/api/users'){
    mustAdmin(a);
@@ -306,6 +305,7 @@ function install(db,log=console.log,revokeRunning=()=>{},onAccessRemoved=()=>{},
    let prepared;
    if(passwordChange||mfaStart){
     if(a.source!=='session'||a.kind!=='human'||!stillActive(a)||mfaStart&&a.must_change)fail('Current human session required',403);
+    if(mfaStart)mfaStartRate();
     const previous=get('SELECT password FROM web_users WHERE id=?',a.id)?.password;
     if(!(await verifyOnline(passwordChange?b.current_password:b.password,previous)))fail('Current password incorrect',403);
     prepared={previous};
