@@ -9,7 +9,7 @@ function validate(input,keys){
  if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(k=>!keys.includes(k)))
   fail('Invalid access request fields');
 }
-function install({db,one,many,exec,audit,allowed}){
+function install({db,one,many,exec,audit,allowed,admit=()=>{}}){
  db.exec(`CREATE TABLE IF NOT EXISTS access_requests(
   id TEXT PRIMARY KEY,agent_id INTEGER NOT NULL,identity_id INTEGER NOT NULL,
   minutes INTEGER NOT NULL,purpose TEXT NOT NULL,created INTEGER NOT NULL,expires INTEGER NOT NULL,
@@ -30,7 +30,7 @@ function install({db,one,many,exec,audit,allowed}){
   if(!Number.isSafeInteger(id)||id<1||!Number.isInteger(minutes)||minutes<1||minutes>240||!purposes.includes(purpose))
    fail('Specify an identity, 1–240 minutes and a supported purpose');
   if(!allowed(agent,id))fail('SSH identity not granted',403);
-  return transaction(()=>{
+  admit();return transaction(()=>{
    const now=Date.now();expire(now);
    exec("DELETE FROM access_requests WHERE status<>'pending' AND created<?",now-7*86400_000);
    const current=one("SELECT * FROM access_requests WHERE agent_id=? AND identity_id=? AND status='pending'",agent,id);
@@ -40,7 +40,7 @@ function install({db,one,many,exec,audit,allowed}){
    }
    if(one('SELECT COUNT(*) n FROM access_requests WHERE agent_id=? AND created>?',agent,now-3600_000).n>=10||
       one("SELECT COUNT(*) n FROM access_requests WHERE agent_id=? AND status='pending'",agent).n>=5||
-      one("SELECT COUNT(*) n FROM access_requests WHERE status='pending'").n>=200)
+      one("SELECT COUNT(*) n FROM access_requests WHERE status='pending'").n>=200||one('SELECT COUNT(*) n FROM access_requests').n>=10000)
     fail('Access request limit reached',429);
    const request={id:randomUUID(),identity_id:id,minutes,purpose,created:now,expires:now+ttl,status:'pending'};
    exec('INSERT INTO access_requests VALUES(?,?,?,?,?,?,?,?)',request.id,agent,id,minutes,purpose,now,request.expires,request.status);

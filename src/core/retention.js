@@ -6,7 +6,22 @@ const terminal="status NOT IN ('pending','queued','running','cancelling')";
 const present="(command IS NOT NULL OR stdout IS NOT NULL OR stderr IS NOT NULL)";
 const bytes="(COALESCE(length(CAST(command AS BLOB)),0)+COALESCE(length(CAST(stdout AS BLOB)),0)+COALESCE(length(CAST(stderr AS BLOB)),0))";
 function createRetention({DIR,one,many,exec,transaction,audit,err,limits=LIMITS,clock=Date.now,space=()=>{const s=fs.statfsSync(DIR);return s.bavail*s.bsize;}}){
- let timer;
+ let timer,degraded=false;
+ function fault(){if(!degraded)console.error('Gateway storage fault; execution paused');degraded=true;}
+ function failed(){return degraded;}
+ function admitWrite(){
+  if(degraded)err('Storage maintenance unavailable',503);
+  let free=null,auditRows;try{free=space();auditRows=one('SELECT COUNT(*) n FROM audit').n;}catch{fault();err('Storage maintenance unavailable',503);}
+  if(!Number.isFinite(free)||free<limits.reserveBytes||auditRows>=limits.auditRows)err('Operation paused: storage pressure',503);
+ }
+ function hasTable(name){return !!one("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",name);}
+ function pruneAncillary(now){
+  if(hasTable('web_sessions'))exec('DELETE FROM web_sessions WHERE expires<=?',now);
+  if(hasTable('web_attempts'))exec('DELETE FROM web_attempts WHERE since<?',now-900000);
+  if(hasTable('access_requests')){exec("UPDATE access_requests SET status='expired' WHERE status='pending' AND expires<=?",now);exec("DELETE FROM access_requests WHERE status<>'pending' AND created<?",now-7*DAY);}
+  exec('DELETE FROM command_grants WHERE expires<=? OR NOT EXISTS(SELECT 1 FROM leases WHERE id=command_grants.lease_id AND revoked=0 AND expires>?)',now,now);
+  exec('DELETE FROM leases WHERE (revoked=1 OR expires<=?) AND expires<? AND NOT EXISTS(SELECT 1 FROM jobs WHERE lease_id=leases.id) AND NOT EXISTS(SELECT 1 FROM command_grants WHERE lease_id=leases.id)',now,now-30*DAY);
+ }
  function measure(){
   const result={};
   for(const table of ['jobs','console_jobs']){
@@ -15,7 +30,7 @@ function createRetention({DIR,one,many,exec,transaction,audit,err,limits=LIMITS,
   }
   let free=null;try{free=space();if(!Number.isFinite(free)||free<0)free=null;}catch{}
   const auditRows=one('SELECT COUNT(*) n FROM audit').n,payloadBytes=result.jobs.payload_bytes+result.console_jobs.payload_bytes,payloadRows=result.jobs.payload_rows+result.console_jobs.payload_rows,tombstones=result.jobs.terminal_rows+result.console_jobs.terminal_rows;
-  const reasons=[];
+  const reasons=[];if(degraded)reasons.push('storage_fault');
   if(free===null||free<limits.reserveBytes)reasons.push('disk_reserve');
   if(payloadBytes>=limits.payloadBytes||payloadRows>=limits.payloadRows)reasons.push('history_payload');
   if(tombstones>=limits.tombstones)reasons.push('history_metadata');
@@ -44,21 +59,22 @@ function createRetention({DIR,one,many,exec,transaction,audit,err,limits=LIMITS,
     deleted+=exec('DELETE FROM '+row.kind+' WHERE id=?',row.id).changes;total--;
    }
    exec('DELETE FROM discord_deliveries WHERE finished=1 AND job_id NOT IN (SELECT id FROM jobs)');
+   pruneAncillary(now);
    if(redacted||deleted)audit('system','history.retention',JSON.stringify({redacted,deleted}));
   });
   return measure();
  }
  function status(){try{return measure();}catch{return {admission_blocked:true,reasons:['storage_unavailable'],free_bytes:null,limits};}}
  function admit(){
-  let current=status();
+  admitWrite();let current=status();
   if(current.reasons.some(r=>r==='history_payload'||r==='history_metadata')&&!current.reasons.includes('disk_reserve')){
    try{current=sweep();}catch{err('Storage maintenance unavailable',503);}
   }
   if(current.admission_blocked)err('Command admission paused: storage pressure',503);
  }
- function maintain(){try{if(!status().reasons.includes('disk_reserve'))sweep();}catch{/* Admission remains fail closed. */}}
+ function maintain(){try{if(!status().reasons.includes('disk_reserve')){sweep();degraded=false;}}catch{fault();}}
  function start(){if(timer)return;maintain();timer=setInterval(maintain,60000);timer.unref();}
  function stop(){if(timer)clearInterval(timer);timer=null;}
- return {status,admit,sweep,start,stop};
+ return {status,admit,admitWrite,fault,failed,sweep,start,stop};
 }
 module.exports={createRetention,LIMITS};

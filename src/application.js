@@ -19,9 +19,9 @@ function createApplication(config=loadConfig()){
  const reviewer=require('./approval/provider').install(db,process.env,undefined,DIR);
  migrateAccountAccess(storage);
  const authorization=createAuthorization({...storage,...validation,webAuth});
- const accessRequests=require('./access/requests').install({...storage,allowed:(a,i)=>authorization.allowed(a,i)?.mode==='temporary'});
- const managed=managedSSH.install({db,DIR,one,many,exec,audit,webAuth,revokeIdentity:id=>{execution.clearStanding(null,id);execution.revoke(null,id);consoleService.revokeConsole(id);webFeatures.revokeSessions(id);}});
  const retention=createRetention({...config,...storage,...validation});
+ const accessRequests=require('./access/requests').install({...storage,admit:retention.admitWrite,allowed:(a,i)=>authorization.allowed(a,i)?.mode==='temporary'});
+ const managed=managedSSH.install({db,DIR,one,many,exec,audit,webAuth,revokeIdentity:id=>{execution.clearStanding(null,id);execution.revoke(null,id);consoleService.revokeConsole(id);webFeatures.revokeSessions(id);}});
  const shared={retention,...config,...storage,...validation,...authorization,webAuth,reviewer,accessRequests,managed,getDiscord:()=>discord,getWebFeatures:()=>webFeatures};
  execution=createExecution(shared);
  consoleService=createConsole(shared);

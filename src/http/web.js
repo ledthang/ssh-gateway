@@ -3,13 +3,14 @@ const http=require('node:http'),fs=require('node:fs');
 const {readWithLimit,send,listenerOptions,gate,configureListener}=require('./response');
 const {LOGIN_UI,ADMIN_UI,APP_UI,publicAssets}=require('./assets');
 const {actorName}=require('../core/principal');
-function createWeb({one,many,webAuth,audit,managed,accessRequests,adminAPI,getWebFeatures,handleSettings,buildVersion,consoleAPI}){
+const {reservedControl,isGrowth,storageError}=require('./control');
+function createWeb({one,many,webAuth,audit,managed,accessRequests,adminAPI,getWebFeatures,handleSettings,buildVersion,consoleAPI,retention}){
 const admit=gate(32,4,8);
 const server=configureListener(http.createServer(listenerOptions,async(req,res)=>{
  try {
   const url=new URL(req.url,'http://localhost'),pathname=url.pathname;
   if(pathname==='/healthz')return send(res,200,{ok:true});
-  const control=pathname==='/api/state'||pathname.startsWith('/api/auth/')||pathname.startsWith('/api/console/jobs/')||['/api/console/cancel','/api/jobs/cancel','/api/keys/revoke','/api/leases/revoke','/api/toggle','/api/users/update','/api/users/reset','/api/users/grant','/api/groups/member','/api/managed-ssh/revoke'].includes(pathname);
+  const control=reservedControl(pathname,req,webAuth);
   if(!admit(req,res,req.method==='POST'&&pathname==='/api/sftp/upload',control))return;
   if(req.method==='GET'&&Object.hasOwn(publicAssets,pathname)){
    res.writeHead(200,{'content-type':pathname.endsWith('.svg')?'image/svg+xml':pathname.endsWith('.css')?'text/css':pathname.endsWith('.txt')?'text/plain; charset=utf-8':'application/javascript',
@@ -56,7 +57,7 @@ const server=configureListener(http.createServer(listenerOptions,async(req,res)=
   if(pathname==='/api/auth/logout'){if(req.method!=='POST')return send(res,405,{error:'POST required'});getWebFeatures().revokeCredential(actor);audit(actorName(actor),'web.logout',actor.id);return send(res,200,webAuth.logout(res,actor));}
   if(pathname==='/api/auth/me')return send(res,200,webAuth.read(actor,pathname));
   if(pathname==='/api/auth/session'&&req.method==='GET')return send(res,200,webAuth.rotateCsrf(actor));
-  if(pathname==='/api/auth/password'){if(req.method!=='POST')return send(res,405,{error:'POST required'});const result=webAuth.api(actor,pathname,data);getWebFeatures().revokeUserSessions(actor.id);audit(actorName(actor),'web.password.change',actor.id);return send(res,200,result);}
+  if(pathname==='/api/auth/password'){if(req.method!=='POST')return send(res,405,{error:'POST required'});const result=webAuth.api(actor,pathname,data,()=>audit(actorName(actor),'web.password.change',actor.id));getWebFeatures().revokeUserSessions(actor.id);return send(res,200,result);}
   if(pathname==='/api/auth/mfa/start'||pathname==='/api/auth/mfa/confirm'){
    if(req.method!=='POST')return send(res,405,{error:'POST required'});
    const result=webAuth.api(actor,pathname,data);
@@ -64,10 +65,10 @@ const server=configureListener(http.createServer(listenerOptions,async(req,res)=
    return send(res,200,result);
   }
   if(webAuth.mfaRequired(actor.id))return send(res,403,{error:'Administrator authenticator enrollment required'});
+  if(req.method==='POST'&&isGrowth(pathname,data))retention.admitWrite();
   if(pathname.startsWith('/api/settings/'))return await handleSettings(req,res,pathname,data,actor);
   if(pathname.startsWith('/api/users')||pathname.startsWith('/api/groups')||pathname.startsWith('/api/keys')){
-   const result=req.method==='GET'?webAuth.read(actor,pathname+url.search):webAuth.api(actor,pathname,data);
-   if(req.method==='POST')audit(actorName(actor),'web.identity.'+pathname.slice(5),data.id??data.user_id??data.username??'');
+   const result=req.method==='GET'?webAuth.read(actor,pathname+url.search):webAuth.api(actor,pathname,data,()=>audit(actorName(actor),'web.identity.'+pathname.slice(5),data.id??data.user_id??data.username??''));
    // Disabling an account or changing its privileges disconnects live SSH sessions.
    if(req.method==='POST'&&pathname==='/api/keys/revoke')getWebFeatures().revokeCredential({source:'key',key_id:data.id});
    if(req.method==='POST'&&['/api/users/update','/api/users/reset'].includes(pathname))getWebFeatures().revokeUserSessions(data.id);
@@ -128,6 +129,7 @@ const server=configureListener(http.createServer(listenerOptions,async(req,res)=
    result.access_requests=accessRequests.list();
   return send(res,200,result);
  }catch(e){
+  if(storageError(e))retention.fault();
   if(!res.headersSent)send(res,e.status||500,{error:e.status?e.message:'Internal server error'});
   if(!e.status)console.error('Web request failed:',e.code||e.name||'Error');
  }
