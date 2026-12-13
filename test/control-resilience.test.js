@@ -337,3 +337,40 @@ test('ownership transfer resets host authority and execution evidence without af
   assert.equal(db.prepare('SELECT result_revoked FROM jobs WHERE id=?').get('fixture-transfer-result').result_revoked,1);
  }finally{if(app)await app.close();fs.rmSync(dir,{recursive:true,force:true});}
 });
+
+test('workspace inventory exposes owned and explicitly shared hosts without global history or credential data',async()=>{
+ const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+ const {createApplication}=require('../src/application'),{loadConfig}=require('../src/config'),{hashPassword}=require('../src/auth/identity');
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'workspace-scope-fixture-'));let app;
+ try{
+  app=createApplication(loadConfig({DATA_DIR:dir}));const {db,server,adminAPI}=app,auth=server.auth;
+  const password='Synthetic_inventory_fixture_password_1234',hash=hashPassword(password);
+  db.prepare('UPDATE web_users SET password=?,must_change=0 WHERE id=1').run(hash);
+  const create=db.prepare("INSERT INTO web_users(username,password,kind,role,must_change) VALUES(?,?,'human','operator',0)");
+  const owner=Number(create.run('fixture-inventory-owner',hash).lastInsertRowid),shared=Number(create.run('fixture-inventory-shared',hash).lastInsertRowid);
+  const login=async username=>{let cookie;const result=await auth.login({headers:{}},{setHeader(_k,v){cookie=v.split(';')[0];}},{username,password});return {cookie,'x-csrf-token':result.csrf};};
+  const adminHeaders=await login('admin'),ownerHeaders=await login('fixture-inventory-owner'),sharedHeaders=await login('fixture-inventory-shared');
+  const admin=auth.authenticate({headers:adminHeaders});
+  const key=auth.api(admin,'/api/keys/create',{name:'fixture-inventory-key',scopes:['web:read','sftp:read','hosts:manage','agents:manage']});
+  const h=adminAPI('POST','/api/hosts',{name:'fixture-owned',address:'example.com'},'user:'+owner).id;
+  const draft=adminAPI('POST','/api/hosts',{name:'fixture-draft',address:'draft.example.com'},'user:'+owner).id;
+  const other=adminAPI('POST','/api/hosts',{name:'fixture-other',address:'other.example.com'},'user:1').id;
+  const i=adminAPI('POST','/api/identities',{host_id:h,username:'operator',key_path:'/fixture/key'}).id;
+  const hidden=adminAPI('POST','/api/identities',{host_id:h,username:'hidden',key_path:'/fixture/key'}).id;
+  const j=adminAPI('POST','/api/identities',{host_id:other,username:'operator',key_path:'/fixture/key'}).id;
+  const grant=(uid,id,capabilities)=>auth.api(admin,'/api/users/grant',{identity_id:id,subject_type:'user',subject_id:uid,enabled:true,capabilities});
+  grant(shared,i,['ssh:connect']);grant(1,i,['sftp:read','ssh:connect']);
+  await new Promise(r=>server.listen(0,'127.0.0.1',r));
+  const base='http://127.0.0.1:'+server.address().port;
+  const state=async(headers,route='/api/workspace/state')=>{const res=await fetch(base+route,{headers});assert.equal(res.status,200);const result=await res.json();for(const field of ['agents','grants','leases','jobs','audit','managed_ssh'])assert.deepEqual(result[field],[],field);assert.equal(result.storage,undefined);return result;};
+  const o=await state(ownerHeaders);
+  assert.deepEqual(o.hosts.map(x=>x.id).sort((a,b)=>a-b),[h,draft].sort((a,b)=>a-b));
+  assert.ok(o.hosts.every(x=>x.can_manage));assert.ok(o.identities.every(x=>x.can_manage&&x.capabilities.length===0));
+  assert.deepEqual(o.identities.map(x=>x.id).sort((a,b)=>a-b),[i,hidden].sort((a,b)=>a-b));
+  const v=await state(sharedHeaders);assert.deepEqual(v.hosts.map(x=>x.id),[h]);assert.equal(v.hosts[0].can_manage,false);assert.deepEqual(v.identities.map(x=>x.id),[i]);assert.deepEqual(v.identities[0].capabilities,['ssh:connect']);assert.equal(v.identities[0].key_path,undefined);
+  const a=await state(adminHeaders);assert.deepEqual(a.hosts.map(x=>x.id).sort((a,b)=>a-b),[h,other].sort((a,b)=>a-b));assert.equal(a.identities.some(x=>x.id===hidden),false);assert.deepEqual(a.identities.find(x=>x.id===j).capabilities,[]);
+  const k=await state({authorization:'Bearer '+key.token},'/api/state');assert.deepEqual(k.hosts.map(x=>x.id),[h]);assert.equal(k.hosts[0].can_manage,false);assert.deepEqual(k.identities[0].capabilities,['sftp:read']);assert.equal(k.identities[0].can_manage,false);
+  auth.api(admin,'/api/users/grant',{identity_id:i,subject_type:'user',subject_id:shared,enabled:false});
+  assert.deepEqual((await state(sharedHeaders)).hosts,[]);
+ }finally{if(app)await app.close();fs.rmSync(dir,{recursive:true,force:true});}
+});
