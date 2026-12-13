@@ -27,8 +27,10 @@ function fixtures(){
  const handler=createSftp({DIR:'/fixture',knownHosts:'/fixture',getTarget:()=>({host_id:1}),exec:()=>{},sessions,authorized:()=>true,
   webAuth:{stillActive:()=>true,scope:(_actor,p)=>permissions.has(p),canIdentity:()=>true},required:value=>value,safeAudit:(_actor,action)=>events.push(action)});
  const transfer=(action,session='a',transferId=id)=>handler('/api/sftp/'+action,{session_id:session,identity_id:sessions.get(session).identity,transfer_id:transferId,path,data:Buffer.from('fixture').toString('base64')},actor);
- const cancel=(data={},principal=actor)=>handler('/api/sftp/cancel',{session_id:'a',identity_id:7,transfer_id:id,...data},principal);
- return {transfer,cancel,actor,pending,events,sessions,permissions,handler};
+ const control=(action,data={},principal=actor)=>handler('/api/sftp/'+action,{session_id:'a',identity_id:7,transfer_id:id,...data},principal);
+ const cancel=(data,principal)=>control('cancel',data,principal);
+ const status=(data,principal)=>control('transfer-status',data,principal);
+ return {transfer,cancel,status,actor,pending,events,sessions,permissions,handler};
 }
 
 test('only the initiating live browser session can cancel its exact SFTP transfer',async()=>{
@@ -83,4 +85,24 @@ test('a transfer cannot be cancelled with stale permissions, or cancelled when n
  f.handler.revoke(slot=>slot.identity===7);
  await denied;
  f.pending.get('a-read')(null,0);
+});
+
+test('transfer progress exposes only actual acknowledged bytes in the bound session',async()=>{
+ const f=fixtures(),download=f.transfer('download');
+ await turn();
+ assert.deepEqual(await f.status(),{phase:'reading',bytes:0,total:null});
+ await assert.rejects(f.status({}, {...f.actor,sessionHash:'other-browser'}),{status:404});
+ await assert.rejects(f.status({identity_id:8}),{status:404});
+ await assert.rejects(f.status({transfer_id:otherId}),{status:404});
+ f.pending.get('a-read')(null,3);await turn();
+ assert.deepEqual(await f.status(),{phase:'reading',bytes:3,total:null});
+ f.pending.get('a-read')(null,0);assert.equal((await download).bytes,3);
+ await assert.rejects(f.status(),{status:404});
+ const upload=f.transfer('upload','a',otherId);
+ await turn();
+ assert.deepEqual(await f.status({transfer_id:otherId}),{phase:'writing',bytes:0,total:7});
+ f.pending.get('a-write')();await turn();
+ assert.deepEqual(await f.status({transfer_id:otherId}),{phase:'publishing',bytes:7,total:7});
+ assert.equal(isGrowth('/api/sftp/transfer-status',{}),false);
+ f.pending.get('a-publish')();await upload;
 });

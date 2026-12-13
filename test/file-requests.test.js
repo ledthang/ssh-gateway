@@ -47,3 +47,32 @@ test('cancel sends only the bound transfer ID and ignores a stale pane generatio
  assert.equal(calls.length,2);
  release({});await download;assert.equal(requests.pendingFor(context.session),undefined);
 });
+
+test('file requests poll measured bytes and ignore a late response for an inactive pane',async()=>{
+ const {createFileRequests}=await import('../public/assets/workspace/file-requests.mjs');
+ let context={session:'fixture-a',identity:7,dir:'/tmp',generation:1},release,pollReply,announced;
+ const polled=new Promise(resolve=>{announced=resolve;});
+ const requests=createFileRequests({
+  capture:()=>({...context}),
+  isCurrent:record=>Object.keys(record).every(key=>record[key]===context[key]),
+  onChange(){},pollInterval:1,
+  api(route,data){
+   if(route.endsWith('/transfer-status')){
+    assert.equal(data.session_id,'fixture-a');
+    assert.equal(data.identity_id,7);
+    assert.equal(data.transfer_id,requests.pendingFor('fixture-a').transferId);
+    return new Promise(resolve=>{pollReply=resolve;announced();});
+   }
+   return new Promise(resolve=>{release=resolve;});
+  }
+ });
+ const result=requests.run('download',{path:'/tmp/example'});
+ await polled;
+ const operation=requests.pendingFor('fixture-a');
+ context={...context,generation:2};
+ pollReply({phase:'reading',bytes:22,total:null});
+ await Promise.resolve();
+ assert.equal(operation.progress,null);
+ release({});await result;
+ assert.equal(requests.pendingFor('fixture-a'),undefined);
+});

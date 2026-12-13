@@ -18,7 +18,7 @@ function reservedControl(pathname,req,auth){
  return false;
 }
 function isGrowth(path,data){
- if(['/api/auth/logout','/api/auth/password','/api/auth/mfa/start','/api/auth/mfa/confirm','/api/keys/revoke','/api/leases/revoke','/api/jobs/cancel','/api/console/cancel','/api/sftp/cancel','/api/managed-ssh/revoke','/api/managed-ssh/cancel-rotation','/api/hosts/archive','/api/identities/archive'].includes(path))return false;
+ if(['/api/auth/logout','/api/auth/password','/api/auth/mfa/start','/api/auth/mfa/confirm','/api/keys/revoke','/api/leases/revoke','/api/jobs/cancel','/api/console/cancel','/api/sftp/cancel','/api/sftp/transfer-status','/api/managed-ssh/revoke','/api/managed-ssh/cancel-rotation','/api/hosts/archive','/api/identities/archive'].includes(path))return false;
  if(['/api/toggle','/api/users/update','/api/users/grant','/api/hosts/share','/api/groups/member'].includes(path)&&data.enabled===false)return false;
  if(path==='/api/grants'&&(data.mode==='denied'||data.enabled===false))return false;
  if(path==='/api/approvals'&&data.approve!==true)return false;
