@@ -2,6 +2,7 @@
 const path=require('node:path');
 const {spawn}=require('node:child_process');
 const {prepareCommand}=require('../ssh/connection');
+const {createConsoleMonitor,metadata}=require('./console-monitor');
 function createConsole({one,many,exec,audit,err,DIR,webAuth,uuid,str,num,retention,transaction}){
 const consoleRunning=new Map(),tasks=new Set();
 let stopping=false;
@@ -20,17 +21,17 @@ function live(job){
   const key=one('SELECT scopes FROM web_keys WHERE id=? AND user_id=?',actor.key_id,owner.id);
   if(!key)return false;actor.scopes=JSON.parse(key.scopes);
  }else return false;
- return webAuth.stillActive(actor)&&webAuth.canIdentity(actor,job.identity_id);
+ return webAuth.stillActive(actor)&&webAuth.scope(actor,'ssh:connect')&&webAuth.canIdentity(actor,job.identity_id);
 }
 function revokeJob(id){
- const job=one('SELECT * FROM console_jobs WHERE id=?',id);
+ const job=one(metadata+' WHERE id=?',id);
  if(!job||job.result_revoked)return;
  const child=consoleRunning.get(id);if(child)try{process.kill(-child.pid,'SIGKILL');}catch{}
  exec("UPDATE console_jobs SET result_revoked=1,stdout=NULL,stderr=NULL,credential_ref=NULL,status=CASE WHEN status IN ('queued','running','cancelling') THEN 'revoked' ELSE status END WHERE id=?",id);
  audit('system','console.revoke',id);
 }
 function owned(id,actor){
- const job=one('SELECT * FROM console_jobs WHERE id=?',id);
+ const job=one(metadata+' WHERE id=?',id);
  if(!job||job.owner_id!==actor?.id||job.credential_source!==actor.source||job.credential_ref!==reference(actor))err('Console job not found',404);
  if(!live(job)){revokeJob(id);err('Console job unavailable',403);}
  return job;
@@ -48,14 +49,16 @@ function consoleAPI(method,route,d,actor){
  }
  if(method==='POST'&&route==='/api/console/cancel'){const id=str(d.job_id,80);owned(id,actor);return cancelConsole(id,who);}
  if(method==='GET'&&route.startsWith('/api/console/jobs/')){
-  const id=str(route.slice('/api/console/jobs/'.length),80),j=owned(id,actor);
+  const id=str(route.slice('/api/console/jobs/'.length),80);owned(id,actor);
+  const j=one('SELECT status,stdout,stderr,exit_code,created,completed FROM console_jobs WHERE id=?',id);
   if(!one("SELECT 1 FROM audit WHERE actor=? AND action='console.read' AND target=? AND ts>? LIMIT 1",who,id,Date.now()-60000))audit(who,'console.read',id);
   const {status,stdout,stderr,exit_code,created,completed}=j;return {id,status,stdout,stderr,exit_code,created,completed};
  }
  err('Not found',404);
 }
+const sweep=createConsoleMonitor({one,many,running:consoleRunning,live,revoke:revokeJob});
 const monitor=setInterval(()=>{
- try{for(const job of many("SELECT * FROM console_jobs WHERE result_revoked=0 AND credential_ref IS NOT NULL"))if(!live(job)||(['running','cancelling'].includes(job.status)&&!consoleRunning.has(job.id)))revokeJob(job.id);}catch{retention.fault();for(const child of consoleRunning.values())try{process.kill(-child.pid,'SIGKILL');}catch{}}
+ try{sweep();}catch{retention.fault();for(const child of consoleRunning.values())try{process.kill(-child.pid,'SIGKILL');}catch{}}
 },1000);monitor.unref();
 function runConsoleCommand(id){
  if(stopping){exec("UPDATE console_jobs SET status='interrupted',completed=? WHERE id=? AND status='queued'",Date.now(),id);return Promise.resolve();}
@@ -76,7 +79,7 @@ async function executeConsole(id){
  consoleRunning.set(id,child);
  let stdout='',stderr='',reason=null;
  const append=(old,b)=>(old+b.toString()).slice(0,65536);
- function output(stream,b){try{if(!live(one('SELECT * FROM console_jobs WHERE id=?',id))){revokeJob(id);return;}if(stream==='stdout')stdout=append(stdout,b);else stderr=append(stderr,b);exec('UPDATE console_jobs SET '+stream+'=? WHERE id=? AND result_revoked=0',stream==='stdout'?stdout:stderr,id);}catch{retention.fault();try{process.kill(-child.pid,'SIGKILL');}catch{}}}
+ function output(stream,b){try{if(!live(one(metadata+' WHERE id=?',id))){revokeJob(id);return;}if(stream==='stdout')stdout=append(stdout,b);else stderr=append(stderr,b);exec('UPDATE console_jobs SET '+stream+'=? WHERE id=? AND result_revoked=0',stream==='stdout'?stdout:stderr,id);}catch{retention.fault();try{process.kill(-child.pid,'SIGKILL');}catch{}}}
  child.stdout.on('data',b=>output('stdout',b));child.stderr.on('data',b=>output('stderr',b));
  const timeout=setTimeout(()=>{reason='timed_out';try{process.kill(-child.pid,'SIGKILL')}catch{}},30000);
  const result=await new Promise(resolve=>{
@@ -88,13 +91,13 @@ async function executeConsole(id){
  const previous=one('SELECT status FROM console_jobs WHERE id=?',id)?.status;
  const status=stopping?'interrupted':previous==='cancelling'?'cancelled':reason==='timed_out'?'timed_out':
   !consoleTarget(j.identity_id)?'revoked':result.code===0?'completed':'failed';
- if(!live(one('SELECT * FROM console_jobs WHERE id=?',id))){revokeJob(id);return;}
+ if(!live(one(metadata+' WHERE id=?',id))){revokeJob(id);return;}
  audit(j.credential_source==='key'?'key:'+j.credential_ref+':user:'+j.owner_id:'user:'+j.owner_id,'console.finish',id);
  exec("UPDATE console_jobs SET status=?,stdout=?,stderr=?,exit_code=?,completed=? WHERE id=?",
   status,stdout,(stderr+(result.error||'')).slice(0,65536),result.code,Date.now(),id);
 }
 function cancelConsole(id,actor){
- const j=one('SELECT * FROM console_jobs WHERE id=?',id);
+ const j=one(metadata+' WHERE id=?',id);
  if(!j)err('Console job not found',404);
  if(!['queued','running','cancelling'].includes(j.status))return{job_id:id,status:j.status};
  if(j.status==='queued')exec("UPDATE console_jobs SET status='cancelled',completed=? WHERE id=?",Date.now(),id);

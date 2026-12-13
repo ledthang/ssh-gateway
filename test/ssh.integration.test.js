@@ -152,6 +152,31 @@ function fixtureKey(name){
   while(Date.now()<revokeDeadline&&db.prepare('SELECT status FROM console_jobs WHERE id=?').get(revokeRun.job_id).status!=='revoked')await new Promise(r=>setTimeout(r,50));
   const revokedConsole=db.prepare('SELECT status,stdout,stderr,result_revoked FROM console_jobs WHERE id=?').get(revokeRun.job_id);
   assert.equal(revokedConsole.status,'revoked');assert.equal(revokedConsole.stdout,null);assert.equal(revokedConsole.stderr,null);assert.equal(revokedConsole.result_revoked,1);
+  // Two independent browser sessions of the same account are not interchangeable.
+  const password='Synthetic_console_fixture_password_1234';
+  db.prepare('UPDATE web_users SET password=? WHERE id=1').run(require('../src/auth/identity').hashPassword(password));
+  async function loginConsole(){
+   const response=await fetch(apiUrl+'/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:'admin',password})});
+   assert.equal(response.status,200);const body=await response.json();
+   return {'Cookie':response.headers.get('set-cookie').split(';')[0],'X-CSRF-Token':body.csrf,'Content-Type':'application/json'};
+  }
+  const sessionA=await loginConsole(),sessionB=await loginConsole();
+  const liveRun=await fetch(apiUrl+'/api/console/execute',{method:'POST',headers:sessionA,body:JSON.stringify({identity_id:i,command:'while true; do echo fixture-out; echo fixture-err >&2; sleep 0.05; done'})});
+  assert.equal(liveRun.status,200);const liveId=(await liveRun.json()).job_id;
+  const read=()=>db.prepare('SELECT status,stdout,stderr,result_revoked FROM console_jobs WHERE id=?').get(liveId);
+  const until=async predicate=>{const end=Date.now()+5000;while(Date.now()<end){if(predicate())return;await new Promise(r=>setTimeout(r,25));}assert.fail('Console fixture state timeout');};
+  await until(()=>read().stdout?.includes('fixture-out')&&read().stderr?.includes('fixture-err'));
+  const own=await fetch(apiUrl+'/api/console/jobs/'+liveId,{headers:sessionA});assert.equal(own.status,200);assert.match((await own.json()).stdout,/fixture-out/);
+  assert.equal((await fetch(apiUrl+'/api/console/jobs/'+liveId,{headers:sessionB})).status,404);
+  assert.equal((await fetch(apiUrl+'/api/console/cancel',{method:'POST',headers:sessionB,body:JSON.stringify({job_id:liveId})})).status,404);
+  assert.equal((await fetch(apiUrl+'/api/console/jobs/'+liveId,{headers:adminAuth})).status,404);
+  assert.equal((await fetch(apiUrl+'/api/auth/logout',{method:'POST',headers:sessionA,body:'{}'})).status,200);
+  assert.equal((await fetch(apiUrl+'/api/console/jobs/'+liveId,{headers:sessionA})).status,401);
+  await until(()=>read().status==='revoked');
+  await new Promise(r=>setTimeout(r,1100));
+  assert.deepEqual({...read()},{status:'revoked',stdout:null,stderr:null,result_revoked:1});
+  assert.equal((await fetch(apiUrl+'/api/console/jobs/'+liveId,{headers:sessionB})).status,404);
+  assert.equal((await fetch(apiUrl+'/api/auth/logout',{method:'POST',headers:sessionB,body:'{}'})).status,200);
   const blocked=await fetch(apiUrl+'/api/console/execute',{method:'POST',
     headers:{'Content-Type':'application/json'},
     body:JSON.stringify({identity_id:i,command:'id'})});

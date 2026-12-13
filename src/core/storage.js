@@ -56,6 +56,7 @@ db.exec("CREATE TABLE IF NOT EXISTS console_jobs(id TEXT PRIMARY KEY,identity_id
 for(const [column,type] of [['owner_id','INTEGER'],['credential_source','TEXT'],['credential_ref','TEXT'],['result_revoked','INTEGER NOT NULL DEFAULT 0']]){
  if(!db.prepare('PRAGMA table_info(console_jobs)').all().some(x=>x.name===column))db.exec('ALTER TABLE console_jobs ADD COLUMN '+column+' '+type);
 }
+db.exec("CREATE INDEX IF NOT EXISTS console_live_active ON console_jobs(id) WHERE result_revoked=0 AND credential_ref IS NOT NULL AND status IN ('queued','running','cancelling'); CREATE INDEX IF NOT EXISTS console_live_history ON console_jobs(id) WHERE result_revoked=0 AND credential_ref IS NOT NULL AND status NOT IN ('queued','running','cancelling');");
 db.exec("UPDATE console_jobs SET result_revoked=1,stdout=NULL,stderr=NULL,credential_ref=NULL");
 // Replaying an uncertain execution on restart is unsafe: require explicit resubmission.
 db.exec("UPDATE jobs SET status='interrupted' WHERE status IN ('queued','running','cancelling');");
