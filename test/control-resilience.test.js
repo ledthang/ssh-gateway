@@ -180,3 +180,41 @@ test('SSH capabilities are independent and overlapping grants preserve only effe
   assert.equal((await post('/api/sftp/mkdir',{identity_id:identity,path:'/fixture'})).status,403);
  }finally{if(app)await app.close();fs.rmSync(dir,{recursive:true,force:true});}
 });
+
+test('pre-capability database cannot resurrect old leases, approvals or results on regrant',async()=>{
+ const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+ const {createApplication}=require('../src/application'),{loadConfig}=require('../src/config');
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'capability-reset-fixture-'));let app;
+ const admin={id:1,role:'admin',kind:'human',enabled:1,must_change:0,source:'session'};
+ try{
+  app=createApplication(loadConfig({DATA_DIR:dir}));
+  let {db,server,adminAPI}=app;
+  db.prepare('UPDATE web_users SET must_change=0 WHERE id=1').run();
+  const key=server.auth.api(admin,'/api/keys/create',{name:'fixture-old-mcp',scopes:['mcp:call']});
+  const h=adminAPI('POST','/api/hosts',{name:'fixture-old-host',address:'example.com'}).id;
+  const i=adminAPI('POST','/api/identities',{host_id:h,username:'operator',key_path:'/fixture/key'}).id;
+  const j=adminAPI('POST','/api/identities',{host_id:h,username:'other',key_path:'/fixture/key'}).id;
+  for(const [type,id] of [['host',h],['identity',i],['identity',j]])adminAPI('POST','/api/toggle',{type,id,enabled:true});
+  const grant=id=>server.auth.api(admin,'/api/users/grant',{identity_id:id,subject_type:'user',subject_id:1,enabled:true,capabilities:['mcp:call']});
+  grant(i);grant(j);
+  const lease=adminAPI('POST','/api/leases',{agent_id:key.agent_id,identity_id:i,minutes:30});
+  adminAPI('POST','/api/grants',{agent_id:key.agent_id,identity_id:j,mode:'standing'},'user:1');
+  db.prepare('INSERT INTO command_grants(agent_id,identity_id,command_hash,expires,lease_id) VALUES(?,?,?,?,?)').run(key.agent_id,i,require('node:crypto').createHash('sha256').update('uptime').digest('hex'),lease.expires,lease.id);
+  db.prepare("INSERT INTO jobs(id,agent_id,identity_id,command,status,created,expires,lease_id,stdout) VALUES(?,?,?,?,'completed',?,?,?,'fixture')").run('fixture-old-result',key.agent_id,i,'uptime',Date.now(),lease.expires,lease.id);
+  db.prepare("INSERT INTO jobs(id,agent_id,identity_id,command,status,created,expires,lease_id) VALUES(?,?,?,?,'pending',?,?,?)").run('fixture-old-pending',key.agent_id,i,'uptime',Date.now(),lease.expires,lease.id);
+  assert.ok(db.prepare("SELECT 1 FROM gateway_meta WHERE name='account-access-v1'").get());
+  db.exec('ALTER TABLE web_permissions DROP COLUMN capabilities');
+  await app.close();app=null;
+  app=createApplication(loadConfig({DATA_DIR:dir}));({db,server,adminAPI}=app);
+  assert.equal(app.allowed(key.agent_id,i),null);
+  assert.equal(db.prepare('SELECT revoked FROM leases WHERE id=?').get(lease.id).revoked,1);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM command_grants').get().n,0);
+  assert.equal(db.prepare('SELECT mode FROM grants WHERE agent_id=? AND identity_id=?').get(key.agent_id,j).mode,'denied');
+  assert.equal(db.prepare('SELECT status FROM jobs WHERE id=?').get('fixture-old-pending').status,'denied');
+  grant(i);grant(j);
+  assert.equal(app.allowed(key.agent_id,j),null);
+  const job=db.prepare('SELECT result_revoked FROM jobs WHERE id=?').get('fixture-old-result');
+  assert.equal(job.result_revoked,1);
+  assert.equal(db.prepare('SELECT revoked FROM leases WHERE id=?').get(lease.id).revoked,1);
+ }finally{if(app)await app.close();fs.rmSync(dir,{recursive:true,force:true});}
+});
