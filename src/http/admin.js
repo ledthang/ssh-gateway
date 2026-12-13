@@ -1,7 +1,7 @@
 'use strict';
 const path=require('node:path');
 const {createHostLifecycle}=require('../services/host-lifecycle');
-function createAdminAPI({one,many,exec,audit,transaction,uuid,hash,err,str,num,webAuth,managed,target,activeAgent,allowed,humanAdmin,standingReviewer,validJob,executionPolicies,clearStanding,revoke,revokeLease,invalidCommand,hardDenied,manualApproval,running,terminate,execute,cancelJob,revokeConsole,getWebFeatures}){
+function createAdminAPI({one,many,exec,audit,transaction,uuid,hash,err,str,num,webAuth,managed,target,activeAgent,allowed,humanAdmin,standingReviewer,validJob,executionPolicies,clearStanding,revoke,revokeLease,invalidCommand,hardDenied,manualApproval,running,terminate,execute,cancelJob,revokeConsole,getWebFeatures,retention}){
 const lifecycle=createHostLifecycle({one,many,exec,audit,transaction,str,num,err,managed,clearStanding,revoke,revokeConsole,getWebFeatures});
 function adminAPI(method,route,d,actor='admin',source=null){
  if(method==='GET'&&route==='/api/state')return {
@@ -9,7 +9,7 @@ function adminAPI(method,route,d,actor='admin',source=null){
   agents:many('SELECT a.id,a.name,a.enabled,k.id key_id,k.user_id,k.name key_name,k.expires key_expires,k.revoked key_revoked,u.username owner_name FROM agents a JOIN web_keys k ON k.agent_id=a.id JOIN web_users u ON u.id=k.user_id'),grants:executionPolicies(),
   leases:many('SELECT * FROM leases WHERE revoked=0 AND expires>?',Date.now()),
   jobs:many('SELECT j.id,j.agent_id,j.identity_id,j.command,j.status,j.created,j.expires,j.exit_code,j.access_mode,r.classification,r.risk_score,r.reason review_reason,r.policy_revision FROM jobs j LEFT JOIN command_reviews r ON r.job_id=j.id ORDER BY j.created DESC LIMIT 100'),
-  audit:many('SELECT * FROM audit ORDER BY id DESC LIMIT 100'),managed_ssh:managed.metadata()};
+  storage:retention.status(),audit:many('SELECT * FROM audit ORDER BY id DESC LIMIT 100'),managed_ssh:managed.metadata()};
  if(method!=='POST')err('Not found',404);
  const lifecycleResult=lifecycle(route,d,actor);if(lifecycleResult)return lifecycleResult;
  if(route==='/api/jobs/cancel')return cancelJob(str(d.job_id,80),'admin');

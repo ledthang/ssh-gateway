@@ -3,7 +3,7 @@ const path=require('node:path');
 const {spawn}=require('node:child_process');
 const approval=require('../approval/policy');
 const {prepareCommand}=require('../ssh/connection');
-function createExecution({one,many,exec,audit,transaction,uuid,hash,err,str,num,DIR,webAuth,reviewer,accessRequests,getDiscord,target,activeAgent,allowed,humanAdmin,standingReviewer,validJob,activeLease,leaseValid}){
+function createExecution({one,many,exec,audit,transaction,uuid,hash,err,str,num,DIR,webAuth,reviewer,accessRequests,retention,getDiscord,target,activeAgent,allowed,humanAdmin,standingReviewer,validJob,activeLease,leaseValid}){
 const running=new Map(),tasks=new Set();
 let stopping=false;
 function track(task){tasks.add(task);task.then(()=>tasks.delete(task),()=>tasks.delete(task));return task;}
@@ -134,6 +134,7 @@ async function reviewJob(id) {
 
 function request(a,i,cmd){
  if(stopping)err('Gateway is shutting down',503);
+ retention.admit();
  i=num(i);
  // Validate without normalizing: the stored command, rule and SSH invocation
  // must all use exactly the same bytes.

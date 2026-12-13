@@ -3,12 +3,13 @@ const http=require('node:http'),fs=require('node:fs');
 const {readWithLimit,send,listenerOptions,gate,configureListener}=require('./response');
 const {LOGIN_UI,ADMIN_UI,APP_UI,publicAssets}=require('./assets');
 function createWeb({one,many,webAuth,audit,managed,accessRequests,adminAPI,getWebFeatures,handleSettings,buildVersion,consoleAPI}){
-const admit=gate();
+const admit=gate(32,4,8);
 const server=configureListener(http.createServer(listenerOptions,async(req,res)=>{
  try {
   const url=new URL(req.url,'http://localhost'),pathname=url.pathname;
   if(pathname==='/healthz')return send(res,200,{ok:true});
-  if(!admit(req,res,req.method==='POST'&&pathname==='/api/sftp/upload'))return;
+  const control=pathname==='/api/state'||pathname.startsWith('/api/auth/')||pathname.startsWith('/api/console/jobs/')||['/api/console/cancel','/api/jobs/cancel','/api/keys/revoke','/api/leases/revoke','/api/toggle','/api/users/update','/api/users/reset','/api/users/grant','/api/groups/member','/api/managed-ssh/revoke'].includes(pathname);
+  if(!admit(req,res,req.method==='POST'&&pathname==='/api/sftp/upload',control))return;
   if(req.method==='GET'&&Object.hasOwn(publicAssets,pathname)){
    res.writeHead(200,{'content-type':pathname.endsWith('.svg')?'image/svg+xml':pathname.endsWith('.css')?'text/css':pathname.endsWith('.txt')?'text/plain; charset=utf-8':'application/javascript',
     'x-content-type-options':'nosniff','cache-control':pathname.startsWith('/assets/')?'no-store':'public,max-age=3600'});
@@ -112,13 +113,13 @@ const server=configureListener(http.createServer(listenerOptions,async(req,res)=
    const identities=state.identities.filter(i=>webAuth.canIdentity(actor,i.id));
    state.identities=identities;
    state.hosts=state.hosts.filter(h=>identities.some(i=>i.host_id===h.id));
-   state.agents=[];state.grants=[];state.leases=[];state.jobs=[];state.audit=[];state.managed_ssh=[];
+   state.agents=[];state.grants=[];state.leases=[];state.jobs=[];state.audit=[];state.managed_ssh=[];delete state.storage;
    return send(res,200,state);
   }
   const result=adminAPI(req.method,pathname,data);
   if(req.method==='GET'&&pathname==='/api/state'&&actor.source==='key'){
    // A read-only administrative key must not inherit unrelated command/audit data.
-   if(!webAuth.scope(actor,'agents:manage')){result.agents=[];result.grants=[];result.leases=[];result.jobs=[];result.audit=[];}
+   if(!webAuth.scope(actor,'agents:manage')){result.agents=[];result.grants=[];result.leases=[];result.jobs=[];result.audit=[];delete result.storage;
    if(!webAuth.scope(actor,'hosts:manage'))result.managed_ssh=[];
   }
   if(req.method==='GET'&&pathname==='/api/state'&&actor.kind==='human'&&actor.source==='session'&&webAuth.scope(actor,'agents:manage')&&webAuth.stillActive(actor))

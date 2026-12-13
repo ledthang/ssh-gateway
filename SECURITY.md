@@ -99,3 +99,5 @@ Host destination changes with existing accounts are rejected. Archival is irreve
 Command admission now limits outstanding work globally (500 jobs including cancelling) and across all agents (300 new requests/minute), in addition to per-agent limits. The local operator can export and prune audit rows older than a chosen minimum 30-day period; exclusive, synced export precedes transactional deletion. This is not tamper-evident logging and does not bound long-term job-history storage.
 
 Console jobs are bound to the exact initiating credential and live administrator role; old results are revoked at restart. SSH host trust is evaluated through a common fail-closed snapshot for PTY/SFTP and command execution, rejecting matching markers and unsupported key formats rather than ignoring them. Disable affected resources to revoke existing connections before changing trust files.
+
+Terminal history retention limits logical payload and metadata; audit evidence is preserved and new command admission fails closed on pressure. Reserved Web request slots prioritize status and revocation. Disk quotas, external monitoring and deployment validation remain necessary.

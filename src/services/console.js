@@ -2,7 +2,7 @@
 const path=require('node:path');
 const {spawn}=require('node:child_process');
 const {prepareCommand}=require('../ssh/connection');
-function createConsole({one,many,exec,audit,err,DIR,webAuth,uuid,str,num}){
+function createConsole({one,many,exec,audit,err,DIR,webAuth,uuid,str,num,retention}){
 const consoleRunning=new Map(),tasks=new Set();
 let stopping=false;
 function consoleTarget(identityId){
@@ -40,6 +40,7 @@ function consoleAPI(method,route,d,actor){
  const who='user:'+actor.id;
  if(method==='POST'&&route==='/api/console/execute'){
   const identity=num(d.identity_id),command=str(d.command,4096);
+  retention.admit();
   if(!consoleTarget(identity)||!webAuth.canIdentity(actor,identity))err('Host or SSH identity disabled',403);
   if(one("SELECT COUNT(*) n FROM console_jobs WHERE status IN ('queued','running','cancelling')").n>=4)err('Too many simultaneous console jobs',429);
   const id=uuid();
@@ -49,7 +50,7 @@ function consoleAPI(method,route,d,actor){
  if(method==='POST'&&route==='/api/console/cancel'){const id=str(d.job_id,80);owned(id,actor);return cancelConsole(id,who);}
  if(method==='GET'&&route.startsWith('/api/console/jobs/')){
   const id=str(route.slice('/api/console/jobs/'.length),80),j=owned(id,actor);
-  audit(who,'console.read',id);
+  if(!one("SELECT 1 FROM audit WHERE actor=? AND action='console.read' AND target=? AND ts>? LIMIT 1",who,id,Date.now()-60000))audit(who,'console.read',id);
   const {status,stdout,stderr,exit_code,created,completed}=j;return {id,status,stdout,stderr,exit_code,created,completed};
  }
  err('Not found',404);

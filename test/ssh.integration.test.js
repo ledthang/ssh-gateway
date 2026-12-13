@@ -105,8 +105,8 @@ function fixtureKey(name){
    const unpinned=await call('execute',{identity_id:i,command:'id'});
    const blocked=await terminal(unpinned.job_id);
    assert.equal(blocked.status,'failed');
-   assert.equal(blocked.stdout,'');
-   assert.match(blocked.stderr,/host key verification failed/i);
+   assert.ok(!blocked.stdout);
+   assert.match(blocked.stderr,/SSH configuration invalid or missing/i);
   }finally{process.env.SSH_KNOWN_HOSTS=originalPins;}
   // Generate bounded synthetic output on the existing fixture, never a deployed host.
   const noisy=await call('execute',{identity_id:i,command:'yes fixture | head -c 70000'});

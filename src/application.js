@@ -2,6 +2,7 @@
 const {loadConfig}=require('./config');
 const {openStorage,migrateAccountAccess}=require('./core/storage');
 const validation=require('./core/validation');
+const {createRetention}=require('./core/retention');
 const {createAuthorization}=require('./core/authorization');
 const {createExecution}=require('./services/execution');
 const {createConsole}=require('./services/console');
@@ -20,7 +21,8 @@ function createApplication(config=loadConfig()){
  const authorization=createAuthorization({...storage,...validation,webAuth});
  const accessRequests=require('./access/requests').install({...storage,allowed:(a,i)=>authorization.allowed(a,i)?.mode==='temporary'});
  const managed=managedSSH.install({db,DIR,one,many,exec,audit,webAuth,revokeIdentity:id=>{execution.clearStanding(null,id);execution.revoke(null,id);consoleService.revokeConsole(id);webFeatures.revokeSessions(id);}});
- const shared={...config,...storage,...validation,...authorization,webAuth,reviewer,accessRequests,managed,getDiscord:()=>discord,getWebFeatures:()=>webFeatures};
+ const retention=createRetention({...config,...storage,...validation});
+ const shared={retention,...config,...storage,...validation,...authorization,webAuth,reviewer,accessRequests,managed,getDiscord:()=>discord,getWebFeatures:()=>webFeatures};
  execution=createExecution(shared);
  consoleService=createConsole(shared);
  const adminAPI=createAdminAPI({...shared,...execution,...consoleService});
@@ -30,11 +32,11 @@ function createApplication(config=loadConfig()){
  webFeatures=require('./ssh/workspace').installWebFeatures(server,{db,DIR,one,many,exec,audit,webAuth});
  server.webFeatures=webFeatures;server.auth=webAuth;
  discord=createDiscordBridge({...shared,...execution,adminAPI});
- execution.start();
+ retention.start();execution.start();
  let shutdownPromise,closePromise;
  const closeListener=listener=>listener.listening?new Promise((resolve,reject)=>listener.close(error=>error?reject(error):resolve())):Promise.resolve();
  server.shutdown=()=>shutdownPromise??=(async()=>{
-  execution.stop();
+  retention.stop();execution.stop();
   const mcpClosed=closeListener(mcpServer);
   await Promise.all([mcpClosed,discord.shutdown(),webFeatures.shutdown(),execution.shutdown(),consoleService.shutdownConsole()]);
  })();
