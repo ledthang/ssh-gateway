@@ -34,9 +34,9 @@ export function renderFileSelection(chosen){
  }
 }
 
-export function renderFileTable(entries,chosen,{select,toggle,open}){
+export function renderFileTable(entries,chosen,showHidden,{select,toggle,open}){
  const root=$('files');root.replaceChildren();
- const visible=visibleEntries(entries,$('fileSearch').value,$('fileSort').value);
+ const visible=visibleEntries(entries,$('fileSearch').value,$('fileSort').value,showHidden);
  const table=node('table'),head=node('tr'),selection=node('th');
  selection.setAttribute('aria-label','Selection');head.append(selection);
  for(const label of ['Name','Type','Size'])head.append(node('th',label));

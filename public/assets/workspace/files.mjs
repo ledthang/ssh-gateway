@@ -5,7 +5,7 @@ import {connectedTab} from './shell.mjs';
 import {remoteJoin,sameContext,validName,MAX_SELECTION,MAX_TRANSFER_BYTES} from './file-model.mjs';
 import {createFileRequests} from './file-requests.mjs';
 import {renderFileCrumbs,renderFileTable,renderFileSelection} from './file-view.mjs';
-let listing=null;
+let listing=null,loadedDir='.';
 const chosen=new Map();
 
 // A pane generation cannot be revived by reopening the same session.
@@ -17,8 +17,8 @@ function captureContext(){
 function currentContext(context){return sameContext(context,captureContext());}
 function paneBusy(){const context=captureContext();return !!context&&requests.pendingFor(context.session);}
 function updateFileControls(){
- const tab=connectedTab(),active=!!tab&&hasCapability(tab.identity,'sftp:read')&&state.filesOpen&&state.view==='terminal',busy=active&&requests.pendingFor(tab.sessionId),writable=active&&hasCapability(tab.identity,'sftp:write');
- for(const id of ['sftpReload','sftpParent','sftpGo','upload','mkdir','remoteDir','uploadFile','fileSearch','fileSort'])$(id).disabled=!active||!!busy;
+ const context=captureContext(),active=!!context,busy=active&&requests.pendingFor(context.session),writable=active&&hasCapability(context.identity,'sftp:write');
+ for(const id of ['sftpReload','sftpHome','sftpHidden','sftpParent','sftpGo','upload','mkdir','remoteDir','uploadFile','fileSearch','fileSort'])$(id).disabled=!active||!!busy;
  for(const id of ['upload','mkdir','uploadFile'])$(id).disabled=!writable||!!busy;
  $('fileProgress').hidden=!busy;$('fileActivity').textContent=busy?.label||'';
  const selected=chosen.size===1?[...chosen.values()][0]:null,valid=active&&!busy&&!!selected&&currentContext(selected.context);
@@ -32,7 +32,7 @@ function syncSelection(){
  updateFileControls();
 }
 function setFileSelection(file){chosen.clear();if(file&&currentContext(file.context))chosen.set(file.name,file);syncSelection();}
-function resetFilePane(){listing=null;chosen.clear();$('fileSearch').value='';$('fileSort').value='name';$('fileCrumbs').replaceChildren();syncSelection();}
+function resetFilePane(){listing=null;loadedDir='.';chosen.clear();$('sftpHidden').setAttribute('aria-pressed','false');$('fileSearch').value='';$('fileSort').value='name';$('fileCrumbs').replaceChildren();syncSelection();}
 function toggleFile(file,checked){if(!currentContext(file.context))return;if(checked){if(chosen.size>=MAX_SELECTION&&!chosen.has(file.name)){notice('Select at most '+MAX_SELECTION+' entries',true);syncSelection();return;}chosen.set(file.name,file);}else chosen.delete(file.name);syncSelection();}
 function selectedFile(){const file=state.fileSelection;return file&&currentContext(file.context)?file:null;}
 function openFile(){const file=selectedFile();if(!file||paneBusy())return;if(file.is_dir){$('remoteDir').value=remoteJoin(file.path,file.name);void browse();}else void download(file.name);}
@@ -56,7 +56,7 @@ function renderCrumbs(context){
 }
 function renderListing(){
  if(!listing||!currentContext(listing.context))return;
- renderFileTable(listing.entries,chosen,{
+ renderFileTable(listing.entries,chosen,$('sftpHidden').getAttribute('aria-pressed')==='true',{
   select:setFileSelection,
   toggle:toggleFile,
   open:file=>{setFileSelection(file);openFile();}
@@ -78,6 +78,7 @@ async function browse(){
   $('files').replaceChildren(node('p','Loading files…'));
   const result=await sftp('list');if(sequence!==state.browseSequence||selected!==connectedTab()?.sessionId||requested!==$('remoteDir').value)return;
   $('remoteDir').value=result.path;const context=captureContext();if(!context)return;
+  loadedDir=result.path;
   listing={context,entries:result.entries.filter(entry=>validName(entry.name)).map(entry=>({...entry,path:result.path,context}))};
   renderCrumbs(context);renderListing();notice('Files: '+result.path);
  }catch(error){if(sequence!==state.browseSequence||selected!==connectedTab()?.sessionId||requested!==$('remoteDir').value)return;$('files').replaceChildren(node('p','Could not load directory: '+error.message));notice('SFTP: '+error.message,true);}
@@ -95,8 +96,17 @@ async function download(name){
 }
 $('remoteDir').addEventListener('input',()=>{state.browseSequence++;listing=null;$('fileCrumbs').replaceChildren();setFileSelection(null);$('files').replaceChildren(node('p','Press Enter or Go to load this directory.'));});
 $('remoteDir').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();void browse();}});
-$('sftpGo').addEventListener('click',()=>void browse());$('sftpReload').addEventListener('click',()=>void browse());
-$('sftpParent').addEventListener('click',()=>{$('remoteDir').value=remoteJoin($('remoteDir').value,'..');void browse();});
+$('sftpGo').addEventListener('click',()=>void browse());
+function navigateTo(dir){if(!captureContext()||paneBusy())return;$('remoteDir').value=dir;void browse();}
+$('sftpHome').addEventListener('click',()=>navigateTo('.'));
+$('sftpReload').addEventListener('click',()=>navigateTo(loadedDir));
+$('sftpHidden').addEventListener('click',()=>{
+ if(!captureContext()||paneBusy())return;
+ const toggle=$('sftpHidden');
+ toggle.setAttribute('aria-pressed',String(toggle.getAttribute('aria-pressed')!=='true'));
+ setFileSelection(null);renderListing();
+});
+$('sftpParent').addEventListener('click',()=>navigateTo(remoteJoin($('remoteDir').value,'..')));
 $('mkdir').addEventListener('click',async()=>{
  const context=captureContext();if(!context)return;const name=await UI.input('New folder','Create a folder in '+context.dir);if(!currentContext(context))return notice('Connection or path changed; try again.',true);if(!validName(name))return;
  try{await sftp('mkdir',{path:remoteJoin(context.dir,name)});if(currentContext(context))await browse();}catch(e){if(currentContext(context))notice(e.message,true);}
