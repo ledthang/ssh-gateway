@@ -135,3 +135,48 @@ test('administrator and host owner need an explicit SSH assignment; revocation i
   assert.equal(result.stdout,null);assert.equal(result.result_revoked,1);
  }finally{if(app)await app.close();fs.rmSync(dir,{recursive:true,force:true});}
 });
+
+test('SSH capabilities are independent and overlapping grants preserve only effective permissions',async()=>{
+ const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+ const {createApplication}=require('../src/application'),{loadConfig}=require('../src/config'),{hashPassword}=require('../src/auth/identity');
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'capability-fixture-'));let app;
+ try{
+  app=createApplication(loadConfig({DATA_DIR:dir}));const {db,server,adminAPI}=app,auth=server.auth;
+  const password='Synthetic_fixture_password_1234';
+  db.prepare('UPDATE web_users SET password=?,must_change=0 WHERE id=1').run(hashPassword(password));
+  let cookie;await auth.login({headers:{}},{setHeader(_k,v){cookie=v.split(';')[0];}},{username:'admin',password});
+  const actor=auth.authenticate({headers:{cookie}});
+  const key=auth.api(actor,'/api/keys/create',{name:'fixture-capabilities',scopes:['ssh:connect','sftp:read','sftp:write','mcp:call']});
+  const keyActor=auth.authenticate({headers:{authorization:'Bearer '+key.token}});
+  const host=adminAPI('POST','/api/hosts',{name:'fixture-capability',address:'example.com'},'user:1').id;
+  const identity=adminAPI('POST','/api/identities',{host_id:host,username:'operator',key_path:'/fixture/key'}).id;
+  for(const [type,id] of [['host',host],['identity',identity]])adminAPI('POST','/api/toggle',{type,id,enabled:true});
+  const grant=capabilities=>auth.api(actor,'/api/users/grant',{identity_id:identity,subject_type:'user',subject_id:actor.id,enabled:true,capabilities});
+  grant(['sftp:read']);
+  assert.equal(auth.canIdentity(keyActor,identity,'ssh:connect'),false);
+  assert.equal(auth.canIdentity(keyActor,identity,'sftp:read'),true);
+  assert.equal(auth.canIdentity(keyActor,identity,'sftp:write'),false);
+  assert.equal(app.allowed(key.agent_id,identity),null);
+  assert.throws(()=>grant(['unknown']),{status:400});
+  assert.throws(()=>grant([]),{status:400});
+  const group=auth.api(actor,'/api/groups',{name:'fixture-capability-group'});
+  auth.api(actor,'/api/groups/member',{user_id:actor.id,group_id:group.id,enabled:true});
+  auth.api(actor,'/api/users/grant',{identity_id:identity,subject_type:'group',subject_id:group.id,enabled:true,capabilities:['ssh:connect']});
+  grant(['sftp:read','mcp:call']);
+  assert.equal(auth.canIdentity(keyActor,identity,'ssh:connect'),true);
+  assert.ok(app.allowed(key.agent_id,identity));
+  const lease=adminAPI('POST','/api/leases',{agent_id:key.agent_id,identity_id:identity,minutes:5});
+  grant(['sftp:read']);
+  assert.equal(app.allowed(key.agent_id,identity),null);
+  assert.equal(db.prepare('SELECT revoked FROM leases WHERE id=?').get(lease.id).revoked,1);
+  assert.equal(auth.canIdentity(keyActor,identity,'ssh:connect'),true);
+  auth.api(actor,'/api/groups/member',{user_id:actor.id,group_id:group.id,enabled:false});
+  assert.equal(auth.canIdentity(keyActor,identity,'ssh:connect'),false);
+  assert.equal(auth.canIdentity(keyActor,identity,'sftp:read'),true);
+  assert.equal(auth.visibleIdentity(keyActor,identity),true);
+  await new Promise(r=>server.listen(0,'127.0.0.1',r));
+  const post=(route,body)=>fetch('http://127.0.0.1:'+server.address().port+route,{method:'POST',headers:{authorization:'Bearer '+key.token,'content-type':'application/json'},body:JSON.stringify(body)});
+  assert.equal((await post('/api/terminal/ticket',{identity_id:identity})).status,403);
+  assert.equal((await post('/api/sftp/mkdir',{identity_id:identity,path:'/fixture'})).status,403);
+ }finally{if(app)await app.close();fs.rmSync(dir,{recursive:true,force:true});}
+});
