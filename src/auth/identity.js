@@ -118,7 +118,8 @@ function install(db,log=console.log,revokeRunning=()=>{},onAccessRemoved=()=>{},
   return !!get("SELECT 1 FROM web_permissions p WHERE p.identity_id=? AND (p.capabilities & ?)<>0 AND ((p.subject_type='user' AND p.subject_id=?) OR (p.subject_type='group' AND EXISTS(SELECT 1 FROM web_members m WHERE m.group_id=p.subject_id AND m.user_id=?))) LIMIT 1",id,bit,uid,uid);
  };
  const canIdentity=(actor,id,permission='ssh:connect')=>!!actor&&scope(actor,permission)&&hasIdentityPermission(actor.id,id,permission);
- const visibleIdentity=(actor,id)=>Object.keys(ACCESS_BITS).some(permission=>canIdentity(actor,id,permission));
+ const identityCapabilities=(actor,id)=>Object.keys(ACCESS_BITS).filter(permission=>canIdentity(actor,id,permission));
+ const visibleIdentity=(actor,id)=>identityCapabilities(actor,id).length>0;
  const liveHuman=actor=>!!actor&&actor.source==='session'&&actor.kind==='human'&&!actor.must_change&&!mfaRequired(actor.id)&&stillActive(actor);
  const ownsHost=(actor,id)=>liveHuman(actor)&&Number.isSafeInteger(id)&&id>0&&!!get('SELECT 1 FROM host_ownership o JOIN hosts h ON h.id=o.host_id WHERE o.host_id=? AND o.owner_id=? AND h.archived=0',id,actor.id);
  const ownsIdentity=(actor,id)=>liveHuman(actor)&&Number.isSafeInteger(id)&&id>0&&!!get('SELECT 1 FROM identities i JOIN hosts h ON h.id=i.host_id JOIN host_ownership o ON o.host_id=h.id WHERE i.id=? AND i.archived=0 AND h.archived=0 AND o.owner_id=?',id,actor.id);
@@ -390,6 +391,6 @@ function install(db,log=console.log,revokeRunning=()=>{},onAccessRemoved=()=>{},
   if(actor.source==='key')return !mfaRequired(actor.id)&&!!get('SELECT id FROM web_keys WHERE id=? AND user_id=? AND revoked=0 AND expires>?',actor.key_id,actor.id,N());
   return false;
  };
- return {authenticate:auth,scope,canIdentity,visibleIdentity,hasIdentityPermission,liveHuman,ownsHost,ownsIdentity,hostSettings,csrf,sameOrigin,login,logout,api,apiHTTP,read,user,stillActive,rotateCsrf,mfaRequired};
+ return {authenticate:auth,scope,canIdentity,visibleIdentity,identityCapabilities,hasIdentityPermission,liveHuman,ownsHost,ownsIdentity,hostSettings,csrf,sameOrigin,login,logout,api,apiHTTP,read,user,stillActive,rotateCsrf,mfaRequired};
 }
 module.exports={install,hashPassword,verifyPassword};
