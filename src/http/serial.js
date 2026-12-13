@@ -53,7 +53,10 @@ function createSerialWeb({serialEnabled,serialPort,serialAccess,webAuth,audit,re
   if(pathname==='/api/serial/grants'){
    if(req.method==='GET')return serialAccess.manage(actor);
    if(req.method!=='POST')err('POST required',405);
-   if(Object.keys(data).some(k=>!['port_id','user_id','enabled'].includes(k)))err('Invalid serial grant');
+   if(Object.keys(data).some(k=>!['port_id','user_id','enabled','expected_enrollment'].includes(k)))err('Invalid serial grant');
+   // Check management authority before comparing the deployment revision.
+   if(actor.role!=='admin')err('MFA-authenticated administrator required',403);
+   if(data.expected_enrollment!==serialPort.enrollment)err('Serial enrollment changed. Refresh before changing access.',409);
    const result=serialAccess.setGrant(actor,data);
    if(current&&!permit(current.actor,current.binding))finish(current,'revoked');
    return result;

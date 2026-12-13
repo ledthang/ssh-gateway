@@ -49,7 +49,7 @@ function createSerialAccess({db,one,exec,transaction,audit,hash,retention,webAut
 
  function manage(actor){
   if(!webAuth.liveMfaHuman(actor)||actor.role!=='admin')err('MFA-authenticated administrator required',403);
-  return {port:serialPort?{id:serialPort.id,label:serialPort.label}:null,
+  return {port:serialPort?{id:serialPort.id,label:serialPort.label,enrollment:serialPort.enrollment}:null,
    grants:serialPort?db.prepare("SELECT g.user_id,u.username FROM serial_grants g JOIN web_users u ON u.id=g.user_id WHERE g.port_id=? AND g.enrollment=? AND u.kind='human' ORDER BY g.user_id").all(serialPort.id,serialPort.enrollment):[]};
  }
  function setGrant(actor,{port_id,user_id,enabled}){
