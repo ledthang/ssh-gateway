@@ -23,3 +23,12 @@ test('file model keeps context, path validation and sorting independent of DOM',
  assert.deepEqual(entries.map(e=>e.name),['b.txt','a.txt','z']);
  assert.equal(MAX_SELECTION,20);assert.equal(MAX_TRANSFER_BYTES,8388608);
 });
+
+test('dot entries are hidden before filtering and sorting unless explicitly shown',async()=>{
+ const {visibleEntries}=await import('../public/assets/workspace/file-model.mjs');
+ const entries=[{name:'.private.txt',is_dir:false},{name:'notes.txt',is_dir:false},{name:'.config',is_dir:true}];
+ assert.deepEqual(visibleEntries(entries,'','name').map(e=>e.name),['notes.txt']);
+ assert.deepEqual(visibleEntries(entries,'private','name'),[]);
+ assert.deepEqual(visibleEntries(entries,'private','name',true).map(e=>e.name),['.private.txt']);
+ assert.deepEqual(visibleEntries(entries,'','name',true).map(e=>e.name),['.config','.private.txt','notes.txt']);
+});
