@@ -17,7 +17,7 @@ function fixture(t){
  db.exec('CREATE TABLE jobs(id TEXT PRIMARY KEY,status TEXT,created INTEGER,expires INTEGER)');
  const job={id:jobId,status:'pending',binding:'immutable-request',owner_id:2,command:'systemctl restart example.service',target:'operator@example',requester:'fixture-key',expires:Date.now()+60000,reason:'human review'};
  db.prepare('INSERT INTO jobs VALUES(?,?,?,?)').run(job.id,job.status,Date.now()-5000,job.expires);
- let socket,active=true,privacy=true,callbacksFail=false,decisions=0;const calls=[];
+ let socket,active=true,privacy=true,callbacksFail=false,decisions=0;const failedPatches=new Set();const calls=[];
  const cfg={revision:0,enabled:true,guild_id:guild,channel_id:channel,web_url:'https://gateway.example.com',approvers:[{discord_id:person,username:'admin'}],disclose:[job.command],disclose_destination:true,token:credential};
  const transport=async(token,method,route,body)=>{
   calls.push({method,route,body});
@@ -25,7 +25,7 @@ function fixture(t){
   if(route==='/channels/'+channel)return privacy?channelInfo:{...channelInfo,permission_overwrites:[]};
   if(route.endsWith('/callback')){if(callbacksFail)throw Error('callback failed');return null;}
   if(method==='POST'&&route.endsWith('/messages'))return {id:message,channel_id:channel};
-  if(method==='PATCH')return {};
+  if(method==='PATCH'){if(failedPatches.has(route))throw Error('fixture retirement failure');return {};}
   throw Error('Unexpected route');
  };
  const service=install({db,dir,env:{},autoStart:false,adminId:name=>active&&name==='admin'?1:null,inspect:id=>id===job.id?{...job}:null,
@@ -34,7 +34,7 @@ function fixture(t){
  t.after(async()=>{await service.shutdown();db.close();fs.rmSync(dir,{recursive:true,force:true});});
  const start=async()=>{service.save(cfg);await service.tick();socket.emit('message',JSON.stringify({op:10,d:{heartbeat_interval:40000}}));socket.emit('message','{"op":11}');socket.event('READY',{user:{id:bot,bot:true}});await service.tick();};
  const click=(overrides={})=>socket.event('INTERACTION_CREATE',{id:interactionId,token:'synthetic.interaction.fixture.token',application_id:bot,type:3,guild_id:guild,channel_id:channel,member:{user:{id:person}},message:{id:message,author:{id:bot}},data:{custom_id:'sg:a:'+jobId},...overrides});
- return {db,service,cfg,job,calls,start,click,decisions:()=>decisions,socket:()=>socket,active:v=>active=v,privacy:v=>privacy=v,failCallback:v=>callbacksFail=v};
+ return {db,service,cfg,job,calls,start,click,decisions:()=>decisions,socket:()=>socket,active:v=>active=v,privacy:v=>privacy=v,failCallback:v=>callbacksFail=v,failedPatches};
 }
 const settle=()=>new Promise(resolve=>setImmediate(resolve));
 test('explicit disclosure only; arbitrary and compound commands are never sent or actionable',()=>{
@@ -97,4 +97,19 @@ test('expired notification is retired even when configuration stays unchanged',a
 test('retirement does not need retained command payload',async t=>{
  const f=fixture(t);await f.start();f.job.status='completed';f.job.command=null;f.job.binding=null;
  assert.equal(f.service.summary().cleanup_pending,1);await f.service.tick();assert.equal(f.service.summary().cleanup_pending,0);
+});
+
+test('missing history can retire; a failed message cleanup does not starve other rows',async t=>{
+ const f=fixture(t);await f.start();
+ const absent='22222222-3333-4444-8555-666666666666',otherMessage='100000000000000007';
+ f.db.prepare('INSERT INTO discord_deliveries(job_id,revision,binding,exact,channel_id,message_id) VALUES(?,?,?,?,?,?)').run(absent,1,'fixture-absent',1,channel,otherMessage);
+ f.job.status='completed';f.job.command=null;
+ const failedRoute='/channels/'+channel+'/messages/'+message;
+ f.failedPatches.add(failedRoute);
+ assert.equal(f.service.summary().cleanup_pending,2);
+ await f.service.tick();
+ assert.equal(f.service.summary().cleanup_pending,1);
+ assert.equal(f.db.prepare('SELECT finished FROM discord_deliveries WHERE job_id=?').get(absent).finished,1);
+ f.failedPatches.delete(failedRoute);await f.service.tick();
+ assert.equal(f.service.summary().cleanup_pending,0);
 });

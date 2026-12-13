@@ -18,7 +18,7 @@ function activeAgent(by,value){
 }
 function allowed(a,i){
  const principal=activeAgent('id',a);
- const t=principal&&webAuth.hasIdentityPermission(principal.user_id,i)&&target(a,i);
+ const t=principal&&webAuth.hasIdentityPermission(principal.user_id,i,'mcp:call')&&target(a,i);
  // Legacy executors see standing as disabled (enabled=0), including after rollback.
  return t&&t.ie===1&&t.he===1&&((t.mode==='temporary'&&t.ge===1)||(t.mode==='standing'&&t.ge===0&&t.username!=='root'))?t:null;
 }

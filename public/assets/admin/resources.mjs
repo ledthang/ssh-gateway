@@ -23,6 +23,33 @@ async function action(route,data){
   return value;
  }catch(e){notify(e.message,true);return null;}
 }
+function ownership(root,h){
+ const panel=section(root,'Ownership','hostOwnership');
+ panel.append(text('p','Owner: '+(h.owner_name??(h.owner_id?'Unavailable':'Unassigned'))));
+ const choose=document.createElement('select');choose.setAttribute('aria-label','New host owner');
+ const transfer=button('Transfer ownership',async()=>{
+  const owner_id=Number(choose.value),name=choose.selectedOptions[0]?.text;
+  if(!owner_id||!panel.isConnected)return;
+  transfer.disabled=true;choose.disabled=true;
+  try{
+   if(!await UI.confirm('Transfer '+h.name+' to '+name+'?','This removes all shares and invalidates sessions, leases, approvals and pending execution. The new owner must share access again.'))return;
+   if(!panel.isConnected)return;
+   await api('/api/hosts/transfer',{host_id:h.id,expected_owner_id:h.owner_id,owner_id,confirm:true});
+   await refresh();await refreshIdentities();
+  }catch(e){notify(e.message,true);}
+  finally{choose.disabled=false;transfer.disabled=!choose.value;}
+ });
+ transfer.disabled=true;choose.disabled=true;
+ choose.add(new Option('Choose new owner',''));
+ choose.onchange=()=>{transfer.disabled=!choose.value;};
+ panel.append(choose,transfer);
+ api('/api/users').then(users=>{
+  if(!panel.isConnected)return;
+  for(const u of users)if(u.kind==='human'&&u.enabled&&!u.must_change&&u.id!==h.owner_id)choose.add(new Option(u.username,String(u.id)));
+  choose.disabled=choose.options.length===1;
+  if(choose.disabled)panel.append(text('p','No other active human accounts.'));
+ }).catch(e=>{if(panel.isConnected)notify(e.message,true);});
+}
 function render(state){
  adminState.latestState=state;refreshChoices();
  const pressure=$('storagePressure'),storage=state.storage;
@@ -41,15 +68,15 @@ function render(state){
  filter.replaceChildren(new Option('All groups',''),new Option('Ungrouped','__ungrouped__'),...folders.map(f=>new Option(f,f)));filter.value=[...filter.options].some(o=>o.value===prior)?prior:'';
  $('hostFolders').replaceChildren(...folders.map(f=>new Option(f,f)));
  if(adminState.adminView==='hosts'){
-  if(adminState.selectedHostId){const h=state.hosts.find(h=>h.id===adminState.selectedHostId);if(h){section(root,'SSH accounts','hostAccounts',[button(h.enabled?'Disable host':'Enable host',()=>action('/api/toggle',{type:'host',id:h.id,enabled:!h.enabled}))]);createTable('hostAccounts',state.identities.filter(i=>i.host_id===h.id).map(i=>{const m=state.managed_ssh?.find(m=>m.identity_id===i.id);return {...i,account_state:m?.status==='draft'?'Setup required':m?.status==='revoked'?'Revoked':m?.rotating?'Rotating':i.enabled?'Enabled':'Disabled'};}),['username','account_state'],(item,td)=>{
+  if(adminState.selectedHostId){const h=state.hosts.find(h=>h.id===adminState.selectedHostId);if(h){ownership(root,h);section(root,'SSH accounts','hostAccounts',[button(h.enabled?'Disable host':'Enable host',()=>action('/api/toggle',{type:'host',id:h.id,enabled:!h.enabled}))]);createTable('hostAccounts',state.identities.filter(i=>i.host_id===h.id).map(i=>{const m=state.managed_ssh?.find(m=>m.identity_id===i.id);return {...i,account_state:m?.status==='draft'?'Setup required':m?.status==='revoked'?'Revoked':m?.rotating?'Rotating':i.enabled?'Enabled':'Disabled'};}),['username','account_state'],h.owner_id!=null&&h.owner_id===adminState.currentAdminUserId?(item,td)=>{
     const m=state.managed_ssh?.find(m=>m.identity_id===item.id);
     if(!m||m.status==='active')td.append(button(item.enabled?'Disable':'Enable',()=>action('/api/toggle',{type:'identity',id:item.id,enabled:!item.enabled})));
     if(!item.enabled){if(!m)td.append(button('Replace mounted key',async()=>{const key=await UI.input('Replace mounted SSH key','Enter the absolute private key path. Existing SSH grants and leases are removed.');if(key&&await UI.confirm('Replace credential?','Reassign access explicitly after replacement.'))await action('/api/identities/update',{id:item.id,key_path:key});}));if(!m||m.status==='revoked')td.append(button('Archive account',async()=>{if(await UI.confirm('Archive '+item.username+'?','Remove access permanently and retain job history. Remove remote key authorization separately.'))await action('/api/identities/archive',{id:item.id,confirm:true});}));}
     if(m){const add=(label,op)=>{const b=button(label,()=>managedAction(op,item.id,b));td.append(b);};if(m.status==='draft'||m.rotating)add('Resume setup','details');if(m.status==='active'&&!m.rotating)add('Rotate key','rotate');if(m.rotating)add('Cancel rotation','cancel-rotation');if(m.status!=='revoked')add('Revoke key','revoke');else add('Generate replacement','regenerate');}
-   },item=>identityLabel(item));}}
+   }:null,item=>identityLabel(item));}}
   else{const groups=new Map();for(const h of state.hosts){if(filter.value&&(filter.value==='__ungrouped__'?!!h.folder:h.folder!==filter.value))continue;const folder=h.folder||'Ungrouped';if(!groups.has(folder))groups.set(folder,[]);groups.get(folder).push(h);}
    if(!groups.size)root.append(text('p','No hosts. Add a host to get started.'));
-   let n=0;for(const [folder,hosts] of [...groups].sort((a,b)=>a[0].localeCompare(b[0]))){const id='hostGroup'+n++;section(root,folder+' ('+hosts.length+')',id,folder!=='Ungrouped'?[button('Rename group',async()=>{const d=await UI.fields('Rename host group','Move every host in this group. Empty means Ungrouped.',[{name:'to',label:'Group name',value:folder,required:false}]);if(d)await action('/api/hosts/group-rename',{from:folder,to:d.to});})]:[]);createTable(id,hosts.map(h=>({...h,account_count:state.identities.filter(i=>i.host_id===h.id).length})),['name','address','port','account_count','enabled'],null,null,'name',h=>navigate('hosts/'+h.id));}
+   let n=0;for(const [folder,hosts] of [...groups].sort((a,b)=>a[0].localeCompare(b[0]))){const id='hostGroup'+n++;section(root,folder+' ('+hosts.length+')',id,folder!=='Ungrouped'&&state.hosts.filter(h=>h.folder===folder).every(h=>h.owner_id!=null&&h.owner_id===adminState.currentAdminUserId)?[button('Rename group',async()=>{const d=await UI.fields('Rename host group','Move every host in this group. Empty means Ungrouped.',[{name:'to',label:'Group name',value:folder,required:false}]);if(d)await action('/api/hosts/group-rename',{from:folder,to:d.to});})]:[]);createTable(id,hosts.map(h=>({...h,account_count:state.identities.filter(i=>i.host_id===h.id).length})),['name','address','port','account_count','enabled'],null,null,'name',h=>navigate('hosts/'+h.id));}
   }
  }else if(['jobs','audit'].includes(adminState.adminView)){
   if(adminState.adminView==='jobs'){
