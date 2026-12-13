@@ -48,7 +48,7 @@ test('bounded download closes handle before connection and rejects growing file'
  assert.equal(pos,8*1024*1024+1);assert.equal(closed,true);assert.equal(ended,true);
 });
 
-test('read-only administrator key cannot read command history or credential status without additional scope',async()=>{
+test('administrator API keys receive only scoped workspace inventory, never administrative history',async()=>{
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'gateway-state-scope-'));let app;
  try{
   app=createApplication(loadConfig({DATA_DIR:dir}));const {db,server,adminAPI}=app;
@@ -61,9 +61,11 @@ test('read-only administrator key cannot read command history or credential stat
   db.prepare("INSERT INTO jobs(id,identity_id,command,status,created,expires) VALUES(?,?,?,'denied',?,?)").run('fixture-job',account,'fixture-private-command',Date.now(),Date.now()+60000);
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   const state=async token=>{const res=await fetch('http://127.0.0.1:'+server.address().port+'/api/state',{headers:{authorization:'Bearer '+token}});assert.equal(res.status,200);return res.json();};
-  const limited=await state(key.token);assert.equal(limited.hosts.length,1);
-  for(const field of ['agents','grants','leases','jobs','audit','managed_ssh'])assert.deepEqual(limited[field],[],field);
-  const full=await state(manager.token);assert.ok(full.jobs.some(j=>j.id==='fixture-job'));assert.ok(full.audit.length);
+  for(const token of [key.token,manager.token]){
+   const result=await state(token);assert.deepEqual(result.hosts,[]);assert.deepEqual(result.identities,[]);
+   for(const field of ['agents','grants','leases','jobs','audit','managed_ssh'])assert.deepEqual(result[field],[],field);
+   assert.equal(result.storage,undefined);
+  }
  }finally{if(app)await app.close();fs.rmSync(dir,{recursive:true,force:true});}
 });
 test('browser SFTP fails closed for missing, connecting, foreign, mismatched, closed and revoked sessions',async()=>{
