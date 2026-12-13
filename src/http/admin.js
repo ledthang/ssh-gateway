@@ -90,7 +90,7 @@ function adminAPI(method,route,d,actor='admin',source=null){
   transaction(()=>{
    if(d.enabled){
     exec('INSERT OR IGNORE INTO command_denials(agent_id,identity_id,command_hash) VALUES(?,?,?)',a,i,digest);
-    exec("UPDATE jobs SET result_revoked=1 WHERE access_mode='standing' AND agent_id=? AND identity_id=? AND command=?",a,i,command);
+    exec("UPDATE jobs SET result_revoked=1 WHERE agent_id=? AND identity_id=? AND command=?",a,i,command);
    }else exec('DELETE FROM command_denials WHERE agent_id=? AND identity_id=? AND command_hash=?',a,i,digest);
    exec('DELETE FROM command_grants WHERE agent_id=? AND identity_id=? AND command_hash=?',a,i,digest);
    for(const j of outstanding)exec("UPDATE jobs SET status='denied' WHERE id=? AND status IN ('pending','queued')",j.id);
@@ -106,19 +106,19 @@ function adminAPI(method,route,d,actor='admin',source=null){
   if(status==='queued'&&!validJob(j,t,false))err('Access revoked',403);
   if(status==='queued'&&hardDenied(j.agent_id,j.identity_id,j.command))err('Command denied by policy',403);
   let approver=null;
-  if(status==='queued'&&j.access_mode==='standing'){
-   if(d.minutes!==undefined)err('Standing access approvals are one-shot');
+  if(status==='queued'){
+   if(j.access_mode==='standing'&&d.minutes!==undefined)err('Standing access approvals are one-shot');
    approver=humanAdmin(actor);
    if(!standingReviewer(j.agent_id,approver))err('A distinct human administrator must approve the command',403);
   }
   transaction(()=>{
-   const changed=exec("UPDATE jobs SET status=?,standing_approver=? WHERE id=? AND status='pending' AND expires>?",status,approver,id,Date.now());
+   const changed=exec("UPDATE jobs SET status=?,standing_approver=?,approval_user=? WHERE id=? AND status='pending' AND expires>?",status,j.access_mode==='standing'?approver:null,approver,id,Date.now());
    if(changed.changes!==1)err('Pending request not found or expired',409);
    if(status==='queued'&&d.minutes!==undefined){
     if(t.username==='root')err('Root approvals are one-shot');
     if(manualApproval(j.agent_id,j.identity_id))err('Manual policy requires a separate approval for each job',409);
     const minutes=num(d.minutes,1,240);
-    exec('INSERT INTO command_grants(agent_id,identity_id,command_hash,expires,lease_id) VALUES(?,?,?,?,?) ON CONFLICT(agent_id,identity_id,command_hash) DO UPDATE SET expires=excluded.expires,lease_id=excluded.lease_id',j.agent_id,j.identity_id,hash(j.command),Math.min(Date.now()+minutes*60000,one('SELECT expires FROM leases WHERE id=?',j.lease_id).expires),j.lease_id);
+    exec('INSERT INTO command_grants(agent_id,identity_id,command_hash,expires,lease_id,approval_user) VALUES(?,?,?,?,?,?) ON CONFLICT(agent_id,identity_id,command_hash) DO UPDATE SET expires=excluded.expires,lease_id=excluded.lease_id,approval_user=excluded.approval_user',j.agent_id,j.identity_id,hash(j.command),Math.min(Date.now()+minutes*60000,one('SELECT expires FROM leases WHERE id=?',j.lease_id).expires),j.lease_id,approver);
    }
    audit(actor,'approval.'+status,id);
    if(source){

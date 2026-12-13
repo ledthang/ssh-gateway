@@ -30,6 +30,9 @@ for(const [table,column] of [['jobs','lease_id'],['command_grants','lease_id']])
  const cols=db.prepare('PRAGMA table_info('+table+')').all();
  if(!cols.some(c=>c.name===column))db.exec('ALTER TABLE '+table+' ADD COLUMN lease_id TEXT');
 }
+for(const [table,column,type] of [['jobs','approval_user','INTEGER'],['jobs','approval_until','INTEGER'],['command_grants','approval_user','INTEGER']]){
+ if(!db.prepare('PRAGMA table_info('+table+')').all().some(x=>x.name===column))db.exec('ALTER TABLE '+table+' ADD COLUMN '+column+' '+type);
+}
 // One transaction prevents a partial migration from turning legacy grants off.
 db.exec('BEGIN IMMEDIATE');
 try{
@@ -78,6 +81,14 @@ db.exec('CREATE INDEX IF NOT EXISTS web_keys_agent_id ON web_keys(agent_id)');
   db.exec("DELETE FROM command_grants WHERE agent_id IN (SELECT id FROM agents WHERE enabled=0);");
   db.exec("UPDATE jobs SET status='denied' WHERE status='pending' AND agent_id IN (SELECT id FROM agents WHERE enabled=0);");
   db.exec('CREATE TABLE IF NOT EXISTS gateway_meta(name TEXT PRIMARY KEY,value TEXT NOT NULL)');
+  if(!one("SELECT 1 FROM gateway_meta WHERE name='approval-provenance-v1'")){
+   db.exec("DELETE FROM command_grants; UPDATE jobs SET result_revoked=1 WHERE status NOT IN ('pending','queued','running','cancelling'); INSERT INTO gateway_meta VALUES('approval-provenance-v1','1');");
+  }
+  db.exec(`CREATE TRIGGER IF NOT EXISTS revoke_human_approval AFTER UPDATE OF role,enabled,must_change,password ON web_users
+   WHEN OLD.role<>NEW.role OR OLD.enabled<>NEW.enabled OR OLD.must_change<>NEW.must_change OR OLD.password IS NOT NEW.password BEGIN
+   DELETE FROM command_grants WHERE approval_user=OLD.id;
+   UPDATE jobs SET result_revoked=1,status=CASE WHEN status='queued' THEN 'denied' ELSE status END WHERE approval_user=OLD.id OR standing_approver=OLD.id;
+   END;`);
   if(!one("SELECT 1 FROM gateway_meta WHERE name='account-access-v1'")){
    db.exec("UPDATE leases SET revoked=1; DELETE FROM command_grants; UPDATE jobs SET status='denied' WHERE status='pending'; UPDATE grants SET enabled=0,mode='denied' WHERE mode='standing'; INSERT INTO gateway_meta VALUES('account-access-v1','1');");
   }

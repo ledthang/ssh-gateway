@@ -103,3 +103,5 @@ Console jobs are bound to the exact initiating credential and live administrator
 Terminal history retention limits logical payload and metadata; audit evidence is preserved and new command admission fails closed on pressure. Reserved Web request slots prioritize status and revocation. Disk quotas, external monitoring and deployment validation remain necessary.
 
 Workspace terminal handshakes and independent SFTP operations are cancelled on explicit account, identity and key revocation, and terminal output is guarded by live authorization. Remote side effects already delivered cannot be undone. Discord cleanup does not require historical executable payload; individual retirement errors do not block unrelated messages. Workspace and management audit events identify the initiating user or scoped key.
+
+Temporary human decisions and cached approvals retain their approver identity, are rechecked at dispatch, and cannot regain authority after approver revocation. Temporary results require the original live lease; a new lease cannot revive old results. Historical result access from before the provenance migration is revoked.

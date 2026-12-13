@@ -30,7 +30,7 @@ function revoke(a=null,i=null){
  accessRequests.revoke(a,i);
  exec('UPDATE leases SET revoked=1 WHERE '+where,...args);
  exec('DELETE FROM command_grants WHERE '+where,...args);
- exec("UPDATE jobs SET result_revoked=1 WHERE access_mode='standing' AND "+where,...args);
+ exec('UPDATE jobs SET result_revoked=1 WHERE '+where,...args);
  exec("UPDATE jobs SET status='denied' WHERE "+where+" AND status IN ('pending','queued')",...args);
  for(const [jobId,p] of running){
   if((a===null||p.a===a)&&(i===null||p.i===i))terminate(jobId,'revoked');
@@ -63,6 +63,7 @@ function revokeLease(id){
  if(!lease)return false;
  exec('UPDATE leases SET revoked=1 WHERE id=?',id);
  exec('DELETE FROM command_grants WHERE lease_id=?',id);
+  exec('UPDATE jobs SET result_revoked=1 WHERE lease_id=?',id);
  exec("UPDATE jobs SET status='denied' WHERE lease_id=? AND status IN ('pending','queued')",id);
  for(const [jobId,p] of running)if(p.leaseId===id)terminate(jobId,'revoked');
  return true;
@@ -143,16 +144,17 @@ function request(a,i,cmd){
  if(!t||t.mode==='temporary'&&!lease)err('Permission or active lease required',403);
  if(hardDenied(a,i,cmd))err('Command denied by policy',403);
  const manual=t.mode==='standing'||manualApproval(a,i);
- const cached=!manual&&t.username!=='root'&&one('SELECT g.expires FROM command_grants g JOIN leases l ON l.id=g.lease_id WHERE g.agent_id=? AND g.identity_id=? AND g.lease_id=? AND g.command_hash=? AND g.expires>? AND l.revoked=0 AND l.expires>? AND l.agent_id=? AND l.identity_id=? LIMIT 1',a,i,lease.id,hash(cmd),Date.now(),Date.now(),a,i);
+ const cached=!manual&&t.username!=='root'&&one('SELECT g.expires,g.approval_user FROM command_grants g JOIN leases l ON l.id=g.lease_id WHERE g.agent_id=? AND g.identity_id=? AND g.lease_id=? AND g.command_hash=? AND g.expires>? AND l.revoked=0 AND l.expires>? AND l.agent_id=? AND l.identity_id=? LIMIT 1',a,i,lease.id,hash(cmd),Date.now(),Date.now(),a,i);
  const recent=one("SELECT COUNT(*) AS n FROM audit WHERE actor=? AND action='command.request' AND ts>?",'agent:'+a,Date.now()-60000).n;
  if(recent>=60)err('Agent rate limit exceeded',429);
  const outstanding=one("SELECT COUNT(*) AS n FROM jobs WHERE agent_id=? AND status IN ('pending','queued','running','cancelling')",a).n;
  if(outstanding>=50)err('Too many outstanding requests for this agent',429);
  if(one("SELECT COUNT(*) n FROM jobs WHERE status IN ('pending','queued','running','cancelling')").n>=500)err('Gateway outstanding command limit reached',429);
  if(one("SELECT COUNT(*) n FROM audit WHERE action='command.request' AND ts>?",Date.now()-60000).n>=300)err('Gateway command rate limit reached',429);
- const id=uuid(),status=(!manual&&(cached||classify(cmd,t.username)==='allow'))?'queued':'pending';
+ const reusable=cached&&standingReviewer(a,cached.approval_user)?cached:null;
+ const id=uuid(),status=(!manual&&(reusable||classify(cmd,t.username)==='allow'))?'queued':'pending';
  transaction(()=>{
-  exec('INSERT INTO jobs(id,agent_id,identity_id,command,status,created,expires,lease_id,access_mode) VALUES(?,?,?,?,?,?,?,?,?)',id,a,i,cmd,status,Date.now(),Date.now()+900000,lease?.id??null,t.mode);
+  exec('INSERT INTO jobs(id,agent_id,identity_id,command,status,created,expires,lease_id,access_mode,approval_user,approval_until) VALUES(?,?,?,?,?,?,?,?,?,?,?)',id,a,i,cmd,status,Date.now(),Date.now()+900000,lease?.id??null,t.mode,reusable?.approval_user??null,reusable?.expires??null);
   audit('agent:'+a,'command.request',id);
  });
  if(status==='queued')void execute(id);else if(!manual&&aiCandidate(cmd,t.username))void aiReview(id);
@@ -163,7 +165,7 @@ async function executeJob(id){
  if(running.size>=4)return;
  const j=one('SELECT * FROM jobs WHERE id=?',id);if(!j||j.status!=='queued')return;
  const t=allowed(j.agent_id,j.identity_id);
- if(!validJob(j,t)){exec("UPDATE jobs SET status='denied' WHERE id=?",id);return;}
+ if(!validJob(j,t)){exec("UPDATE jobs SET status='denied',result_revoked=1 WHERE id=?",id);return;}
  if(hardDenied(j.agent_id,j.identity_id,j.command)){exec("UPDATE jobs SET status='denied' WHERE id=?",id);return;}
  if(j.expires<=Date.now()){exec("UPDATE jobs SET status='expired' WHERE id=?",id);return;}
  const external=one('SELECT * FROM discord_decisions WHERE job_id=?',id);
@@ -190,13 +192,13 @@ async function executeJob(id){
  clearTimeout(timeout);
  const reason=running.get(id)?.reason;
  running.delete(id);
- const current=one('SELECT status FROM jobs WHERE id=?',id)?.status;
+ const latest=one('SELECT * FROM jobs WHERE id=?',id),current=latest?.status;
  const status=reason==='shutdown'?'interrupted':current==='cancelling'||current==='cancelled'?'cancelled':reason==='timed_out'?'timed_out':
-   (reason==='revoked'||!validJob(j,allowed(j.agent_id,j.identity_id))||hardDenied(j.agent_id,j.identity_id,j.command))?'revoked':
+   (reason==='revoked'||!validJob(latest||j,allowed(j.agent_id,j.identity_id))||hardDenied(j.agent_id,j.identity_id,j.command))?'revoked':
    result.code===0?'completed':'failed';
  // Publish terminal status only after audit is persisted.
  audit('system','command.finish',id);
- exec("UPDATE jobs SET status=?,stdout=?,stderr=?,exit_code=? WHERE id=? AND status IN ('running','cancelling')",status,out,(errors+(result.error||'')).slice(0,65536),result.code,id);
+ exec("UPDATE jobs SET status=?,stdout=?,stderr=?,exit_code=?,result_revoked=CASE WHEN ?='revoked' THEN 1 ELSE result_revoked END WHERE id=? AND status IN ('running','cancelling')",status,status==='revoked'?null:out,status==='revoked'?null:(errors+(result.error||'')).slice(0,65536),status==='revoked'?null:result.code,status,id);
 }
 function cancelJob(id,actor,agentId=null){
  const j=agentId===null?one('SELECT id,status FROM jobs WHERE id=?',id):
@@ -213,7 +215,7 @@ let stopMonitor=null;
 function start(){
  if(stopMonitor||stopping)return;
  const leaseMonitor=setInterval(()=>{
- for(const [jobId,p] of running)if(!validJob(p.job,allowed(p.a,p.i)))terminate(jobId,'revoked');
+ for(const [jobId,p] of running)if(!validJob(one('SELECT * FROM jobs WHERE id=?',jobId)||p.job,allowed(p.a,p.i)))terminate(jobId,'revoked');
 },1000);
 leaseMonitor.unref();
 // Resume queued jobs when a worker slot becomes available; expire unapproved requests.

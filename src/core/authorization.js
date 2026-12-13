@@ -31,7 +31,9 @@ function standingReviewer(a,id){
  return id&&humanAdmin('user:'+id)&&!one('SELECT id FROM web_keys WHERE agent_id=? AND user_id=?',a,id);
 }
 function validJob(j,t,requireApproval=true){
- if(!t||t.mode!==j.access_mode)return false;
+ if(!t||t.mode!==j.access_mode||j.result_revoked)return false;
+ if(requireApproval&&j.approval_user!=null&&!standingReviewer(j.agent_id,j.approval_user))return false;
+ if(requireApproval&&j.approval_until!=null&&j.approval_until<=Date.now())return false;
  if(t.mode==='temporary')return leaseValid(j.lease_id,j.agent_id,j.identity_id);
  return t.mode==='standing'&&j.lease_id===null&&(!requireApproval||standingReviewer(j.agent_id,j.standing_approver));
 }
