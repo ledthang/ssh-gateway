@@ -223,47 +223,92 @@ function fixtureKey(name){
  }
 });
 
-test('delegated enrollment verifies a real SSH host before activation and rotation',{skip:!enabled},async t=>{
+test('delegated enrollment and managed rotation invalidate live SSH sessions',{skip:!enabled},async t=>{
  const DIR=fs.mkdtempSync(path.join(os.tmpdir(),'ssh-delegated-'));
- const {openStorage,migrateAccountAccess}=require('../src/core/storage');
- const storage=openStorage(DIR),{db,one,exec}=storage;
- t.after(()=>{db.close();fs.rmSync(DIR,{recursive:true,force:true});});
- const webAuth=require('../src/auth/identity').install(db,()=>{},undefined,undefined,DIR);
- migrateAccountAccess(storage);
+ const {createApplication}=require('../src/application'),{loadConfig}=require('../src/config');
+ const {WebSocket}=require('ws'),crypto=require('node:crypto');
+ const app=createApplication({...loadConfig(),DIR}),{server,db}=app;
+ const sockets=new Set();
+ t.after(async()=>{for(const socket of sockets)socket.terminate();await app.close();fs.rmSync(DIR,{recursive:true,force:true});});
+ const one=(sql,...args)=>db.prepare(sql).get(...args),exec=(sql,...args)=>db.prepare(sql).run(...args);
+ const digest=value=>crypto.createHash('sha256').update(value).digest('hex');
  exec('UPDATE web_users SET must_change=0 WHERE id=1');
  exec("INSERT INTO web_users(username,kind,role) VALUES('fixture-owner','human','operator')");
  function session(id){
-  exec('INSERT INTO web_sessions VALUES(?,?,?,?)','synthetic-'+id,id,'fixture',Date.now()+120000);
-  return {...one('SELECT * FROM web_users WHERE id=?',id),source:'session',sessionHash:'synthetic-'+id};
+  const token=crypto.randomBytes(32).toString('base64url'),csrf=digest('ssh-gateway/csrf/v2:'+token);
+  exec('INSERT INTO web_sessions VALUES(?,?,?,?)',digest(token),id,digest(csrf),Date.now()+120000);
+  return {Cookie:'sg_session='+token,'X-CSRF-Token':csrf,'Content-Type':'application/json'};
  }
- const managed=require('../src/ssh/managed').install({...storage,webAuth,DIR,revokeIdentity:()=>{}});
- const enrollment=require('../src/services/enrollment').createEnrollment({...storage,...require('../src/core/validation'),managed,webAuth});
  const owner=session(2),admin=session(1),port=Number(process.env.TEST_SSH_PORT);
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ const base='http://127.0.0.1:'+server.address().port;
+ const post=async(route,data,headers=owner,status=200)=>{
+  const response=await fetch(base+route,{method:'POST',headers,body:JSON.stringify(data)});
+  const result=await response.json();assert.equal(response.status,status,JSON.stringify(result));return result;
+ };
+ const call=(action,data,status=200)=>post('/api/managed-ssh/'+action,data,owner,status);
  const known=fs.readFileSync(process.env.TEST_KNOWN_HOSTS,'utf8').split(/\r?\n/).find(l=>l.includes(' ssh-ed25519 '));
  assert.ok(known,'the isolated SSH fixture must have an Ed25519 key');
- const fingerprint='SHA256:'+require('node:crypto').createHash('sha256').update(Buffer.from(known.split(/\s+/)[2],'base64')).digest('base64').replace(/=+$/,'');
- const grant=enrollment.configure(admin,{enabled:true,user_id:2,address:'127.0.0.1',port,username:'testoperator',fingerprint});
- const host=enrollment.claim(owner,{id:grant.id,name:'delegated-fixture'});
- const call=(action,data)=>managed.handle('/api/managed-ssh/'+action,data,owner);
+ const fingerprint='SHA256:'+crypto.createHash('sha256').update(Buffer.from(known.split(/\s+/)[2],'base64')).digest('base64').replace(/=+$/,'');
+ const grant=await post('/api/enrollment/grant',{enabled:true,user_id:2,address:'127.0.0.1',port,username:'testoperator',fingerprint},admin);
+ const host=await post('/api/enrollment/claim',{id:grant.id,name:'delegated-fixture'});
  const initial=await call('generate',{host_id:host.id,username:'testoperator'});
  const {id}=initial;
  const install=value=>require('node:child_process').execFileSync('/usr/bin/ssh',['-F','/dev/null','-o','StrictHostKeyChecking=yes','-o','UserKnownHostsFile='+process.env.TEST_KNOWN_HOSTS,'-o','IdentitiesOnly=yes','-i',process.env.TEST_SSH_KEY,'-p',String(port),'testoperator@127.0.0.1',value.install_command],{timeout:15000,stdio:'ignore'});
- await assert.rejects(call('test',{id}),{status:409});
+ await call('test',{id},409);
  await call('pin',{id,fingerprint});
- await assert.rejects(call('test',{id}),{status:422});
+ await call('test',{id},422);
  assert.equal(one('SELECT enabled FROM hosts WHERE id=?',host.id).enabled,0);
  install(initial);
  await call('test',{id});
  await call('activate',{id,enable_host:true});
- assert.equal(managed.canConnect(id),true);
- assert.equal(webAuth.canIdentity(owner,id),false);
+ await post('/api/terminal/ticket',{identity_id:id},owner,403);
+ await post('/api/hosts/share',{identity_id:id,subject_type:'user',subject_id:2,enabled:true,capabilities:['ssh:connect','sftp:read']});
+ const ticket=()=>post('/api/terminal/ticket',{identity_id:id});
+ const connect=token=>{
+  const socket=new WebSocket(base.replace('http','ws')+'/ws/terminal',['ssh-gateway','sgt.'+token],{origin:base,handshakeTimeout:5000});
+  sockets.add(socket);return socket;
+ };
+ async function openTerminal(){
+  const socket=connect((await ticket()).ticket);
+  await new Promise((resolve,reject)=>{
+   const timeout=setTimeout(()=>reject(Error('Managed PTY readiness timeout')),12000);
+   socket.once('error',e=>{clearTimeout(timeout);reject(e);});
+   socket.on('message',buf=>{
+    const packet=JSON.parse(buf.toString());
+    if(packet.type==='ready'){clearTimeout(timeout);resolve();}
+    else if(packet.type==='error'){clearTimeout(timeout);reject(Error(packet.message));}
+   });
+  });return socket;
+ }
+ function waitClosed(socket){
+  return new Promise((resolve,reject)=>{
+   const timeout=setTimeout(()=>reject(Error('Managed PTY revocation timeout')),5000);
+   socket.once('close',()=>{clearTimeout(timeout);resolve();});
+  });
+ }
+ const oldSocket=await openTerminal(),oldTicket=await ticket();
+ const oldPath=one('SELECT key_path FROM identities WHERE id=?',id).key_path;
  const rotated=await call('rotate',{id});
  assert.notEqual(rotated.public_key,initial.public_key);
  assert.equal(rotated.pinned_fingerprint,fingerprint);
  install(rotated);
  await call('test',{id});
+ assert.equal(oldSocket.readyState,WebSocket.OPEN,'staging a rotation must not disconnect the active key');
+ const oldClosed=waitClosed(oldSocket);
  await call('activate',{id});
- assert.equal(managed.canConnect(id),true);
+ await oldClosed;
+ assert.equal(server.webFeatures.sessions.size,0);
+ assert.notEqual(one('SELECT key_path FROM identities WHERE id=?',id).key_path,oldPath);
+ const stale=connect(oldTicket.ticket);
+ await new Promise((resolve,reject)=>{
+  stale.once('error',resolve);
+  stale.once('open',()=>{stale.terminate();reject(Error('Pre-rotation ticket was accepted'));});
+ });
+ const fresh=await openTerminal();
+ const freshClosed=waitClosed(fresh);
  await call('revoke',{id});
- assert.equal(managed.canConnect(id),false);
+ await freshClosed;
+ assert.equal(server.webFeatures.sessions.size,0);
+ await post('/api/terminal/ticket',{identity_id:id},owner,403);
 });
