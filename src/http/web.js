@@ -6,7 +6,7 @@ const {LOGIN_UI,ADMIN_UI,APP_UI,publicAssets}=require('./assets');
 const {actorName}=require('../core/principal');
 const {reservedControl,isGrowth,storageError}=require('./control');
 const {ownerInbox}=require('../approval/owner-inbox');
-function createWeb({recovery,enrollment,one,many,webAuth,allowed,validJob,describeApproval,approvalReuseOptions,audit,managed,accessRequests,adminAPI,getWebFeatures,handleSettings,buildVersion,consoleAPI,retention}){
+function createWeb({recovery,serialWeb,enrollment,one,many,webAuth,allowed,validJob,describeApproval,approvalReuseOptions,audit,managed,accessRequests,adminAPI,getWebFeatures,handleSettings,buildVersion,consoleAPI,retention}){
 // Workspace inventory must never be derived from the administrative state:
  // avoid loading unrelated execution history, audit data or credential metadata.
  function workspaceState(actor){
@@ -65,7 +65,7 @@ const server=configureListener(http.createServer(listenerOptions,async(req,res)=
 
   if(!actor)return send(res,401,{error:'Login required'});
   if(req.method==='POST'&&pathname!=='/api/auth/login'&&!webAuth.csrf(actor,req))return send(res,403,{error:'Invalid CSRF token'});
-  const data=req.method==='POST'?await readWithLimit(req,pathname==='/api/sftp/upload'?12*1024*1024:65536):{};
+  const data=req.method==='POST'?await readWithLimit(req,pathname==='/api/sftp/upload'?12*1024*1024:pathname.startsWith('/api/serial/')?2048:65536):{};
   if(req.method==='POST'){
    const current=webAuth.authenticate(req);
    if(!current||!webAuth.stillActive(current))return send(res,401,{error:'Session or API key expired'});
@@ -85,6 +85,7 @@ const server=configureListener(http.createServer(listenerOptions,async(req,res)=
    return send(res,200,result);
   }
   if(webAuth.mfaRequired(actor.id))return send(res,403,{error:'Administrator authenticator enrollment required'});
+  if(pathname.startsWith('/api/serial/'))return send(res,200,serialWeb.api(req,pathname,data,actor));
   if(req.method==='POST'&&isGrowth(pathname,data))retention.admitWrite();
   if(pathname.startsWith('/api/settings/'))return await handleSettings(req,res,pathname,data,actor);
   if(pathname==='/api/workspace/state'||pathname==='/api/state'&&(actor.role!=='admin'||actor.source!=='session')){

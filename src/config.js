@@ -9,7 +9,9 @@ function loadConfig(env=process.env){
  if(webPort===mcpPort)throw Error('PORT and MCP_PORT must be distinct');
  const revision=env.SSH_GATEWAY_BUILD_REVISION||'';
  if(revision&&!/^[a-f0-9]{7,40}$/.test(revision))throw Error('Invalid build revision');
+ const serialPort=loadSerialPort(env.SERIAL_PORT_JSON),serialEnabled=env.SERIAL_BROWSER_ENABLED==='true';
+ if(serialEnabled&&(!serialPort||env.WEB_SECURE_COOKIE!=='true'))throw Error('Browser serial requires enrollment and WEB_SECURE_COOKIE=true');
  const buildVersion=revision?version+'+'+revision.slice(0,7):version;
- return Object.freeze({DIR:path.resolve(env.DATA_DIR||'./data'),PORT:webPort,BIND:env.BIND||'127.0.0.1',MCP_PORT:mcpPort,MCP_BIND:env.MCP_BIND||'127.0.0.1',version,revision,buildVersion,recoveryDestinations:loadRecoveryDestinations(env.RECOVERY_CONSOLES_JSON),serialPort:loadSerialPort(env.SERIAL_PORT_JSON)});
+ return Object.freeze({DIR:path.resolve(env.DATA_DIR||'./data'),PORT:webPort,BIND:env.BIND||'127.0.0.1',MCP_PORT:mcpPort,MCP_BIND:env.MCP_BIND||'127.0.0.1',version,revision,buildVersion,recoveryDestinations:loadRecoveryDestinations(env.RECOVERY_CONSOLES_JSON),serialPort,serialEnabled});
 }
 module.exports={loadConfig};
