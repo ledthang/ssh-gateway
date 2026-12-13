@@ -3,7 +3,7 @@ import {$,node} from '../shared/dom.mjs';
 import {GatewayAuth} from '../shared/auth.mjs';
 import {state,notice,api,identity,hostFor} from './state.mjs';
 import {showView,updateSelection} from './shell.mjs';
-import {activate,createTab,closeTab} from './terminal.mjs';
+import {activate,createTab,closeTab,tabTargetAvailable} from './terminal.mjs';
 import {openRecovery} from './recovery.mjs';
 import {openHostSettings} from './host-settings.mjs';
 
@@ -23,7 +23,7 @@ async function load(){
  const selected=$('groups').value;$('groups').replaceChildren(new Option('All folders',''));
  for(const folder of folders)$('groups').add(new Option(folder,folder));
  $('groups').value=folders.includes(selected)?selected:'';
- for(const [id,tab] of state.tabs)if(!state.identities.some(i=>i.id===tab.identity&&i.enabled&&i.capabilities.includes('ssh:connect')&&hostFor(i.host_id)?.enabled))closeTab(id);
+ for(const [id,tab] of state.tabs)if(!tabTargetAvailable(tab))closeTab(id);
  updateSelection();renderHosts();
 }
 function selectIdentity(id){
@@ -32,10 +32,8 @@ function selectIdentity(id){
 }
 function connectIdentity(id){
  const account=state.identities.find(i=>i.id===id);if(!account?.enabled||!account.capabilities.includes('ssh:connect')||!hostFor(account.host_id)?.enabled)return notice('Terminal access not granted.',true);
- const existing=[...state.tabs].find(([,t])=>t.identity===id&&['Connecting','Connected'].includes(t.status));
+ const existing=[...state.tabs].find(([,t])=>t.identity===id);
  if(existing){showView('terminal');activate(existing[0]);return;}
- const previous=[...state.tabs].find(([,t])=>t.identity===id);
- if(previous)closeTab(previous[0]);
  selectIdentity(id);void createTab();
 }
 function renderHosts(){

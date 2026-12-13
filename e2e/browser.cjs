@@ -406,6 +406,20 @@ const {chromium}=require('playwright');
   const row=page.locator('#files tr').filter({hasText:'browser-fixture-dir'});
   await row.getByRole('button',{name:'browser-fixture-dir',exact:true}).click();await page.locator('#fileDelete').click();await page.getByRole('button',{name:'Confirm',exact:true}).click();
   await page.locator('#files table').waitFor();await page.locator('#files').getByRole('button',{name:/browser-fixture-dir/}).waitFor({state:'detached'});
+  const tabBefore=await page.evaluate(async()=>{const {state}=await import('/assets/workspace/state.mjs');return state.current;});
+  await page.locator('.terminal-instance.active .xterm-helper-textarea').focus();
+  await page.keyboard.type('exit');await page.keyboard.press('Enter');
+  await page.locator('#reconnect').waitFor();
+  assert.equal(await page.locator('[data-pane=files]').isVisible(),false);
+  await page.locator('#reconnect').click();
+  await page.locator('#tabs').getByText('Connected',{exact:true}).waitFor();
+  const freshShell=await page.evaluate(async()=>{
+   const {state}=await import('/assets/workspace/state.mjs'),tab=state.tabs.get(state.current);
+   const buffer=tab.terminal.buffer.active;
+   return {tab:state.current,session:tab.sessionId,oldOutput:Array.from({length:buffer.length},(_,index)=>buffer.getLine(index)?.translateToString(true)||'').join('\n').includes('browser-ssh-ok')};
+  });
+  assert.equal(freshShell.tab,tabBefore);assert.notEqual(freshShell.session,terminalSession);assert.equal(freshShell.oldOutput,true);
+  assert.equal(await page.locator('[data-pane=files]').isVisible(),false);
   await page.locator('#tabs .close-tab').click();await page.locator('#emptyTerminal').waitFor();assert.equal(await page.locator('#toggleFiles').isDisabled(),true);assert.equal(await page.locator('#hostMetrics').isVisible(),false);assert.equal(await page.locator('[data-pane=files]').isVisible(),false);await page.waitForFunction(async ({id,session})=>{try{const {GatewayAuth}=await import('/assets/shared/auth.mjs');await GatewayAuth.ready;await GatewayAuth.request('/api/sftp/list',{identity_id:id,session_id:session,path:'.'});return false;}catch(e){return /Connected terminal session required/.test(e.message);}},{id:draft.id,session:terminalSession});
   // A multi-account host expands without connecting, including disabled accounts.
   const fixtureHost=db.prepare('SELECT host_id FROM identities WHERE id=?').get(draft.id).host_id;
