@@ -46,8 +46,11 @@ Use POST /mcp on the dedicated listener, with an account-owned `sgk_` key and Au
 | get_access_status | Effective mode and current lease |
 | request_access / get_access_request | Request and track human lease review |
 | execute / execute_batch | Submit command(s); batch 1–10 independent requests, not atomic |
-| get_job / get_approval_status | Poll job state and scoped results |
+| get_job | Poll job state and scoped results |
+| get_approval_status | Same job fields plus bounded approval metadata |
 | cancel_job | Cancel own pending/queued/running job |
+
+The `approval` object from `get_approval_status` reports a phase (`reviewer_in_progress`, `waiting_for_owner`, `closed` or `unavailable`) and, after a recorded decision, its source (`built_in`, `remembered`, `ai_reviewer` or `human_webui`). Older jobs with no recorded provenance use `unknown`. The object does not include approver identities, command text or provider output. Poll the existing job `status` to distinguish execution outcomes.
 
 ```sh
 curl -fsS http://127.0.0.1:3001/mcp \

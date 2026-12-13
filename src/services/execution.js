@@ -100,6 +100,18 @@ function reviewBinding(j,t){
  if(!principal||!t)return null;
  return hash(JSON.stringify([j.id,j.agent_id,principal.user_id,j.identity_id,j.command,j.lease_id,j.access_mode,j.created,j.expires,t.username,t.address,t.port,t.key_path]));
 }
+const activeReviews=new Map();
+const approvalSources=new Set(['built_in','remembered','ai_reviewer','human_webui']);
+function describeApproval(job){
+ if(retention.failed()||job.result_revoked||job.status==='revoked'||!validJob(job,allowed(job.agent_id,job.identity_id),job.status!=='pending'))
+  return {phase:'unavailable',source:null};
+ if(job.status==='pending'){
+  if(job.expires<=Date.now())return {phase:'closed',source:null};
+  const config=activeReviews.get(job.id);
+  return {phase:config&&reviewer.unchanged(config)?'reviewer_in_progress':'waiting_for_owner',source:null};
+ }
+ return {phase:'closed',source:approvalSources.has(job.approval_source)?job.approval_source:'unknown'};
+}
 function aiReview(id){return stopping?Promise.resolve():track(reviewJob(id));}
 async function reviewJob(id) {
  try {
@@ -111,6 +123,7 @@ async function reviewJob(id) {
   if(j.access_mode!=='temporary'||!validJob(j,t)||hardDenied(j.agent_id,j.identity_id,j.command)||manualApproval(j.agent_id,j.identity_id))return;
   const shape=approval.candidateShape(j.command,t.username),binding=reviewBinding(j,t);
   if(!shape||!binding)return;
+  activeReviews.set(id,config);
   const verdict=await reviewer.query(config,[
    {role:'system',content:approval.prompt},
    {role:'user',content:JSON.stringify({operation:shape})}
@@ -127,10 +140,10 @@ async function reviewJob(id) {
    audit('ai-reviewer',auto?'approval.allow':'approval.review',id);
    audit('ai-reviewer','approval.classifier',JSON.stringify({job:id,policy:approval.revision,settings:config.revision,classification:verdict?.classification??'unknown',score:verdict?.risk_score??null,reason:verdict?.reason??'provider_unavailable'}));
    if(!auto)return false;
-   return exec("UPDATE jobs SET status='queued' WHERE id=? AND status='pending'",id).changes===1;
+   return exec("UPDATE jobs SET status='queued',approval_source='ai_reviewer' WHERE id=? AND status='pending'",id).changes===1;
   });
   if(queued)void execute(id);
- }catch{}
+ }catch{}finally{activeReviews.delete(id);}
 }
 
 function request(a,i,cmd){
@@ -152,9 +165,10 @@ function request(a,i,cmd){
  if(one("SELECT COUNT(*) n FROM jobs WHERE status IN ('pending','queued','running','cancelling')").n>=500)err('Gateway outstanding command limit reached',429);
  if(one("SELECT COUNT(*) n FROM audit WHERE action='command.request' AND ts>?",Date.now()-60000).n>=300)err('Gateway command rate limit reached',429);
  const reusable=cached&&cached.destination_binding===destinationBinding(a,t)&&reviewOwner(a,i,cached.approval_user,Date.now())?cached:null;
- const id=uuid(),status=(!manual&&(reusable||classify(cmd,t.username)==='allow'))?'queued':'pending';
+ const source=manual?null:reusable?'remembered':classify(cmd,t.username)==='allow'?'built_in':null;
+ const id=uuid(),status=source?'queued':'pending';
  transaction(()=>{
-  exec('INSERT INTO jobs(id,agent_id,identity_id,command,status,created,expires,lease_id,access_mode,approval_user,approval_until) VALUES(?,?,?,?,?,?,?,?,?,?,?)',id,a,i,cmd,status,Date.now(),Date.now()+900000,lease?.id??null,t.mode,reusable?.approval_user??null,reusable?.expires??null);
+  exec('INSERT INTO jobs(id,agent_id,identity_id,command,status,created,expires,lease_id,access_mode,approval_user,approval_until,approval_source) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',id,a,i,cmd,status,Date.now(),Date.now()+900000,lease?.id??null,t.mode,reusable?.approval_user??null,reusable?.expires??null,source);
   const createdJob=one('SELECT * FROM jobs WHERE id=?',id);
   exec('UPDATE jobs SET request_binding=? WHERE id=?',requestBinding(createdJob,t),id);
   audit('agent:'+a,'command.request',id);
@@ -172,11 +186,11 @@ async function executeJob(id){
  if(j.expires<=Date.now()){exec("UPDATE jobs SET status='expired' WHERE id=?",id);return;}
  const external=one('SELECT * FROM discord_decisions WHERE job_id=?',id);
  if(external){
-  transaction(()=>{exec("UPDATE jobs SET status='pending',standing_approver=NULL,approval_user=NULL WHERE id=?",id);exec('DELETE FROM discord_decisions WHERE job_id=?',id);audit('system','approval.discord.stale',id);});return;
+  transaction(()=>{exec("UPDATE jobs SET status='pending',standing_approver=NULL,approval_user=NULL,approval_source=NULL WHERE id=?",id);exec('DELETE FROM discord_decisions WHERE job_id=?',id);audit('system','approval.discord.stale',id);});return;
  }
  const review=one('SELECT * FROM command_reviews WHERE job_id=? AND auto_approved=1',id);
  if(review){const config=reviewer.settings();if(!config.enabled||review.settings_revision!==config.revision||review.policy_revision!==approval.revision||review.binding!==reviewBinding(j,t)||manualApproval(j.agent_id,j.identity_id)||!aiCandidate(j.command,t.username)){
-  transaction(()=>{exec("UPDATE jobs SET status='pending' WHERE id=?",id);exec("UPDATE command_reviews SET auto_approved=0,reason='policy_changed' WHERE job_id=?",id);audit('ai-reviewer','approval.stale',id);});return;
+  transaction(()=>{exec("UPDATE jobs SET status='pending',approval_source=NULL WHERE id=?",id);exec("UPDATE command_reviews SET auto_approved=0,reason='policy_changed' WHERE job_id=?",id);audit('ai-reviewer','approval.stale',id);});return;
  }}
  let prepared;try{prepared=prepareCommand(DIR,t,j.command);}catch{/* Missing or invalid credentials fail closed. */}
  if(!prepared){
@@ -242,6 +256,6 @@ async function shutdown(){
  exec("UPDATE jobs SET status='interrupted' WHERE status IN ('queued','running','cancelling')");
 }
 
- return {running,terminate,clearStanding,revoke,revokeLostAccountAccess,executionPolicies,revokeLease,invalidCommand,hardDenied,manualApproval,classify,aiCandidate,reviewBinding,aiReview,request,execute,cancelJob,start,stop,shutdown};
+ return {running,terminate,clearStanding,revoke,revokeLostAccountAccess,executionPolicies,revokeLease,invalidCommand,hardDenied,manualApproval,classify,aiCandidate,reviewBinding,aiReview,describeApproval,request,execute,cancelJob,start,stop,shutdown};
 }
 module.exports={createExecution};
