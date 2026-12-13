@@ -5,7 +5,19 @@ const {LOGIN_UI,ADMIN_UI,APP_UI,publicAssets}=require('./assets');
 const {actorName}=require('../core/principal');
 const {reservedControl,isGrowth,storageError}=require('./control');
 function createWeb({one,many,webAuth,audit,managed,accessRequests,adminAPI,getWebFeatures,handleSettings,buildVersion,consoleAPI,retention}){
-const admit=gate(32,4,8);
+// Workspace inventory must never be derived from the administrative state:
+ // avoid loading unrelated execution history, audit data or credential metadata.
+ function workspaceState(actor){
+  const human=webAuth.liveHuman(actor);
+  const hosts=many('SELECT h.id,h.name,h.address,h.port,h.enabled,h.suspended,h.folder,h.favorite,o.owner_id FROM hosts h LEFT JOIN host_ownership o ON o.host_id=h.id WHERE h.archived=0');
+  const owned=new Set(hosts.filter(h=>human&&h.owner_id===actor.id).map(h=>h.id));
+  const activeHosts=new Set(hosts.map(h=>h.id));
+  const identities=many('SELECT id,host_id,username,enabled FROM identities WHERE archived=0').filter(i=>activeHosts.has(i.host_id)).map(i=>({...i,can_manage:owned.has(i.host_id),capabilities:webAuth.identityCapabilities(actor,i.id)})).filter(i=>i.can_manage||i.capabilities.length);
+  const visible=new Set(identities.map(i=>i.host_id));
+  return {hosts:hosts.filter(h=>owned.has(h.id)||visible.has(h.id)).map(({owner_id,...h})=>({...h,can_manage:owned.has(h.id)})),identities,
+   agents:[],grants:[],leases:[],jobs:[],audit:[],managed_ssh:[]};
+ }
+ const admit=gate(32,4,8);
 const server=configureListener(http.createServer(listenerOptions,async(req,res)=>{
  try {
   const url=new URL(req.url,'http://localhost'),pathname=url.pathname;
@@ -66,6 +78,11 @@ const server=configureListener(http.createServer(listenerOptions,async(req,res)=
   if(webAuth.mfaRequired(actor.id))return send(res,403,{error:'Administrator authenticator enrollment required'});
   if(req.method==='POST'&&isGrowth(pathname,data))retention.admitWrite();
   if(pathname.startsWith('/api/settings/'))return await handleSettings(req,res,pathname,data,actor);
+  if(pathname==='/api/workspace/state'||pathname==='/api/state'&&(actor.role!=='admin'||actor.source!=='session')){
+   if(req.method!=='GET')return send(res,405,{error:'GET required'});
+   if(!webAuth.scope(actor,'web:read')||!webAuth.stillActive(actor))return send(res,403,{error:'Permission denied'});
+   return send(res,200,workspaceState(actor));
+  }
   if(pathname==='/api/hosts/transfer'){
    if(req.method!=='POST')return send(res,405,{error:'POST required'});
    if(!webAuth.liveHuman(actor)||actor.role!=='admin')return send(res,403,{error:'Human administrator session required'});
@@ -153,21 +170,8 @@ const server=configureListener(http.createServer(listenerOptions,async(req,res)=
   }
   const feature=await getWebFeatures().handle(req,res,pathname,data,actor,scope);
   if(feature!==false)return send(res,200,feature);
-  if(actor.role!=='admin'){
-   if(pathname!=='/api/state')return send(res,403,{error:'Admin-only management API'});
-   const state=adminAPI(req.method,pathname,data);
-   const identities=state.identities.filter(i=>webAuth.visibleIdentity(actor,i.id));
-   state.identities=identities;
-   state.hosts=state.hosts.filter(h=>identities.some(i=>i.host_id===h.id));
-   state.agents=[];state.grants=[];state.leases=[];state.jobs=[];state.audit=[];state.managed_ssh=[];delete state.storage;
-   return send(res,200,state);
-  }
+  if(actor.role!=='admin')return send(res,403,{error:'Admin-only management API'});
   const result=adminAPI(req.method,pathname,data,actorName(actor));
-  if(req.method==='GET'&&pathname==='/api/state'&&actor.source==='key'){
-   // A read-only administrative key must not inherit unrelated command/audit data.
-   if(!webAuth.scope(actor,'agents:manage')){result.agents=[];result.grants=[];result.leases=[];result.jobs=[];result.audit=[];delete result.storage;}
-   if(!webAuth.scope(actor,'hosts:manage'))result.managed_ssh=[];
-  }
   if(req.method==='GET'&&pathname==='/api/state'&&actor.kind==='human'&&actor.source==='session'&&webAuth.scope(actor,'agents:manage')&&webAuth.stillActive(actor))
    result.access_requests=accessRequests.list();
   return send(res,200,result);
