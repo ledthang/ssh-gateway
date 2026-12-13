@@ -1,7 +1,7 @@
 import {$,node} from '../shared/dom.mjs';
 import {state,notice,api,identity,hostFor} from './state.mjs';
 import {showView,closeFiles,updateSelection} from './shell.mjs';
-import {selectIdentity} from './explorer.mjs';
+import {load,selectIdentity} from './explorer.mjs';
 import {renderMetrics,requestMetrics} from './telemetry.mjs';
 import {openRecovery,recoveryDetails} from './recovery.mjs';
 import {connectionFailure,nativeSshCommand} from './terminal-diagnostics.mjs';
@@ -10,7 +10,7 @@ const diagnostics=$('connectionDiagnostics');
 let detailsTab=null,detailsGeneration=0;
 function detailsContext(){
  const tab=state.tabs.get(state.current);
- if(state.view!=='terminal'||!tab?.failure)return null;
+ if(state.view!=='terminal'||!tab?.failure||!tabTargetAvailable(tab))return null;
  const account=state.identities.find(({id})=>id===tab.identity);
  if(!account?.enabled||!account.capabilities.includes('ssh:connect')||account.host_id!==tab.hostId)return null;
  const host=hostFor(account.host_id);
@@ -73,7 +73,7 @@ function failTab(tab,stage,fromGateway=false){
   tab.failure=connectionFailure(stage);tab.failureFromGateway=fromGateway;
   tab.terminal.writeln('\r\n\x1b[31m'+tab.failure.message+'\x1b[0m');
  }
- tab.status='Failed';renderTabs();
+ tab.status='Failed';tab.sessionId=null;renderTabs();
 }
 
 function makeTabLabel(id,label){
@@ -94,41 +94,103 @@ function activate(id){
  const tab=state.tabs.get(id);if(state.view==='terminal'){tab.fit.fit();tab.terminal.focus();resizeTab(tab);}
 }
 function resizeTab(tab){if(state.view==='terminal'&&tab.ws.readyState===WebSocket.OPEN)tab.ws.send(JSON.stringify({type:'resize',cols:tab.terminal.cols,rows:tab.terminal.rows}));}
-async function createTab(){
- let id=null;
+function tabTargetAvailable(tab){
+ const account=state.identities.find(i=>i.id===tab.identity),host=account&&hostFor(account.host_id);
+ return !!(account?.enabled&&account.capabilities.includes('ssh:connect')&&host?.enabled&&!host.suspended&&
+  host.id===tab.hostId&&host.address===tab.address&&host.port===tab.port&&account.username===tab.username);
+}
+
+async function connectTab(id,tab,reconnect=false){
+ const attempt=Symbol('terminal attempt'),previous=tab.ws;
+ tab.attempt=attempt;tab.ws={readyState:0,close:()=>{}};
+ const live=()=>state.tabs.get(id)===tab&&tab.attempt===attempt;
+ try{previous.close();}catch{/* The old transport is already inactive. */}
+ const {terminal}=tab;
+ tab.sessionId=null;tab.failure=null;tab.failureFromGateway=false;
+ tab.telemetry=null;tab.telemetryReceived=0;tab.telemetryRequested=0;tab.telemetryUnavailable=false;
+ tab.status='Connecting';renderTabs();
+ if(reconnect){
+  // Returning from an active alternate buffer restores its saved cursor.
+  // Do not restore a cursor in the normal buffer: it would overwrite history.
+  const leaveAlternate=terminal.buffer.active.type==='alternate'?'\x1b[?1049l':'';
+  terminal.writeln(leaveAlternate+'\x1b[!p\r\n[Reconnecting with a new SSH shell. Previous output is local.]');
+  if(state.current===id&&state.view==='terminal')terminal.focus();
+ }else terminal.writeln('\x1b[36mConnecting…\x1b[0m');
  try{
-  const user=identity(),host=hostFor(user.host_id);
-  if(!host?.enabled||state.role==='viewer')throw Error('SSH account unavailable');
-  if(state.tabs.size>=8)throw Error('Maximum eight terminal tabs');
-  showView('terminal');
-  id=String(Date.now())+'-'+String(Math.random());
-  const area=node('div');area.className='terminal-instance';$('terminalArea').append(area);
-  const terminal=new Terminal({cursorBlink:true,convertEol:false,scrollback:2000,
-   theme:{background:'#101212',foreground:'#e4e7e5'},fontSize:13});
-  const fit=new FitAddon.FitAddon();terminal.loadAddon(fit);terminal.open(area);
-  const tab={identity:user.id,hostId:host.id,attemptCommand:nativeSshCommand(user,host),label:host.name+' / '+user.username,status:'Connecting',container:area,terminal,fit,ws:{readyState:0,close:()=>{}}};
-  state.tabs.set(id,tab);activate(id);terminal.writeln('\x1b[36mConnecting to '+host.name+'...\x1b[0m');
-  const ticket=await api('/api/terminal/ticket',{identity_id:user.id,cols:terminal.cols,rows:terminal.rows});
-  if(!state.tabs.has(id))return;
+  const ticket=await api('/api/terminal/ticket',{identity_id:tab.identity,cols:terminal.cols,rows:terminal.rows});
+  if(!live())return;
+  if(!tabTargetAvailable(tab)){closeTab(id);return;}
   const protocol=location.protocol==='https:'?'wss:':'ws:';
   const ws=new WebSocket(protocol+'//'+location.host+'/ws/terminal',['ssh-gateway','sgt.'+ticket.ticket]);
   tab.ws=ws;
   let socketOpened=false;
-  ws.onopen=()=>{socketOpened=true;resizeTab(tab);};
+  ws.onopen=()=>{if(live()){socketOpened=true;resizeTab(tab);}};
   ws.onmessage=event=>{
-   if(!state.tabs.has(id))return;
-   try{const data=JSON.parse(event.data);
-    if(data.type==='data')terminal.write(data.data);
-    if(data.type==='ready'){tab.sessionId=data.session_id;tab.status='Connected';renderTabs();requestMetrics();terminal.writeln('\r\n\x1b[32mConnected.\x1b[0m');}
-    if(data.type==='telemetry'){tab.telemetry=data.metrics||null;tab.telemetryReceived=Date.now();tab.telemetryUnavailable=!!data.unavailable;if(state.current===id)renderMetrics();}
+   if(!live())return;
+   try{
+    const data=JSON.parse(event.data);
+    if(data.type==='data'&&['Connecting','Connected'].includes(tab.status))terminal.write(data.data);
+    if(data.type==='ready'&&tab.status==='Connecting'){
+     tab.sessionId=data.session_id;tab.status='Connected';renderTabs();requestMetrics();
+     terminal.writeln(reconnect?'\r\n\x1b[32mConnected to a new SSH shell.\x1b[0m':'\r\n\x1b[32mConnected.\x1b[0m');
+    }
+    if(data.type==='telemetry'&&tab.status==='Connected'){
+     tab.telemetry=data.metrics||null;tab.telemetryReceived=Date.now();tab.telemetryUnavailable=!!data.unavailable;
+     if(state.current===id)renderMetrics();
+    }
     if(data.type==='error')failTab(tab,data.stage==='browser'?'unknown':data.stage,true);
    }catch{terminal.writeln('\r\nInvalid terminal event');}
   };
-  ws.onclose=()=>{if(!state.tabs.has(id))return;if(tab.status==='Connecting')failTab(tab,socketOpened?'unknown':'browser');else if(tab.status!=='Failed')tab.status='Disconnected';renderTabs();terminal.writeln('\r\n\x1b[33m[SSH disconnected]\x1b[0m');};
-  ws.onerror=()=>{if(!state.tabs.has(id))return;failTab(tab,socketOpened?'unknown':'browser');};
-  terminal.onData(data=>{if(ws.readyState===WebSocket.OPEN)ws.send(JSON.stringify({type:'input',data}));});
+  ws.onclose=()=>{
+   if(!live())return;
+   tab.sessionId=null;
+   if(tab.status==='Connecting')failTab(tab,socketOpened?'unknown':'browser');
+   else if(tab.status!=='Failed')tab.status='Disconnected';
+   renderTabs();terminal.writeln('\r\n\x1b[33m[SSH disconnected]\x1b[0m');
+  };
+  ws.onerror=()=>{if(live())failTab(tab,socketOpened?'unknown':'browser');};
+ }catch(error){
+  if(!live())return;
+  if(reconnect&&(error.status===401||error.status===403)){closeTab(id);notice('Terminal access is no longer available.',true);}
+  else failTab(tab,'gateway');
+ }
+}
+
+function createTab(){
+ try{
+  const user=identity(),host=hostFor(user.host_id);
+  if(!host?.enabled||host.suspended||state.role==='viewer')throw Error('SSH account unavailable');
+  if(state.tabs.size>=8)throw Error('Maximum eight terminal tabs');
+  showView('terminal');
+  const id=String(Date.now())+'-'+String(Math.random());
+  const area=node('div');area.className='terminal-instance';$('terminalArea').append(area);
+  const terminal=new Terminal({cursorBlink:true,convertEol:false,scrollback:2000,
+   theme:{background:'#101212',foreground:'#e4e7e5'},fontSize:13});
+  const fit=new FitAddon.FitAddon();terminal.loadAddon(fit);terminal.open(area);
+  const tab={identity:user.id,hostId:host.id,address:host.address,port:host.port,username:user.username,
+   attemptCommand:nativeSshCommand(user,host),label:host.name+' / '+user.username,status:'Connecting',
+   container:area,terminal,fit,ws:{readyState:0,close:()=>{}}};
+  terminal.onData(data=>{
+   if(state.tabs.get(id)===tab&&state.current===id&&state.view==='terminal'&&tab.status==='Connected'&&tab.ws.readyState===WebSocket.OPEN)
+    tab.ws.send(JSON.stringify({type:'input',data}));
+  });
   terminal.onResize(()=>resizeTab(tab));
- }catch(error){if(id&&state.tabs.has(id))failTab(state.tabs.get(id),'gateway');else if(!id)notice(error.message,true);}
+  state.tabs.set(id,tab);activate(id);void connectTab(id,tab);
+ }catch(error){notice(error.message,true);}
+}
+
+async function reconnectActive(){
+ const id=state.current,tab=state.tabs.get(id);
+ if(state.view!=='terminal'||!tab||tab.checkingAccess||!['Failed','Disconnected'].includes(tab.status))return;
+ tab.checkingAccess=true;updateSelection();
+ try{
+  await load();
+  if(state.tabs.get(id)!==tab){notice('Connection settings or access changed. Select an available SSH account.',true);return;}
+  if(state.current!==id||state.view!=='terminal')return;
+  if(!tabTargetAvailable(tab)){closeTab(id);return;}
+  await connectTab(id,tab,true);
+ }catch{if(state.tabs.get(id)===tab)notice('Could not verify access to reconnect. Try again.',true);}
+ finally{tab.checkingAccess=false;updateSelection();}
 }
 function closeTab(id){
  const tab=state.tabs.get(id);if(!tab)return;
@@ -140,4 +202,4 @@ function closeTab(id){
 
 const terminalResize=new ResizeObserver(()=>{if(state.view!=='terminal')return;const tab=state.tabs.get(state.current);if(tab){tab.fit.fit();resizeTab(tab);}});terminalResize.observe($('terminalArea'));
 
-export {activate,createTab,closeTab,renderTabs,updateConnectionDetails};
+export {activate,createTab,closeTab,renderTabs,updateConnectionDetails,tabTargetAvailable,reconnectActive};

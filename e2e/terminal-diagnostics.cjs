@@ -29,7 +29,7 @@ const {chromium}=require('playwright');
   let allowed=identities,stage='tcp',rejectTicket=false,sockets=0;
   await page.route('**/api/workspace/state',route=>route.fulfill({json:{hosts,identities:allowed}}));
   await page.route('**/api/terminal/ticket',route=>rejectTicket?
-   route.fulfill({status:403,json:{error:'Raw fixture: /not-publishable-fixture-path'}}):
+   route.fulfill({status:503,json:{error:'Raw fixture: /not-publishable-fixture-path'}}):
    route.fulfill({json:{ticket:'synthetic-browser-ticket'}}));
   await page.routeWebSocket('**/ws/terminal',ws=>{
    sockets++;
@@ -49,8 +49,19 @@ const {chromium}=require('playwright');
   const trigger=page.locator('#connectionDetails'),dialog=page.locator('#connectionDiagnostics');
   const failure=page.locator('#connectionFailure'),ssh=page.locator('#nativeSshCommand');
   async function openDetails(account,prefix){
+   const sessionCount=await page.locator('#tabs .tab').count();
+   const identity=await account.evaluate(el=>Number(el.closest('[data-identity]').dataset.identity));
+   const known=await page.evaluate(async id=>{
+    const {state}=await import('/assets/workspace/state.mjs');
+    return [...state.tabs.values()].some(tab=>tab.identity===id&&['Failed','Disconnected'].includes(tab.status));
+   },identity);
    await account.click();
-   await trigger.waitFor();
+   if(known){
+    assert.equal(await page.locator('#tabs .tab').count(),sessionCount);
+    const ticket=page.waitForResponse(response=>response.url().endsWith('/api/terminal/ticket'));
+    await page.locator('#reconnect').click();await ticket;
+   }
+   await trigger.waitFor({state:'visible'});
    await trigger.press('Enter');
    await dialog.waitFor();
    assert.ok((await failure.inputValue()).startsWith(prefix), 'Expected '+prefix+'; got '+await failure.inputValue());

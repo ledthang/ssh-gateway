@@ -1,8 +1,7 @@
 import {$,node} from '../shared/dom.mjs';
 import {state,hostFor,hasCapability} from './state.mjs';
-import {connectIdentity} from './explorer.mjs';
 import {renderMetrics} from './telemetry.mjs';
-import {activate,updateConnectionDetails} from './terminal.mjs';
+import {activate,updateConnectionDetails,reconnectActive} from './terminal.mjs';
 import {browse,resetFilePane,updateFileControls} from './files.mjs';
 import {updateRecovery} from './recovery.mjs';
 import {refreshMyKeys} from './account.mjs';
@@ -34,7 +33,7 @@ function updateSelection(){
  $('fileConnection').textContent=tab?.label||'No connected session';
  const active=state.tabs.get(state.current),i=state.identities.find(i=>i.id===active?.identity),h=i&&hostFor(i.host_id);
  $('sessionEndpoint').textContent=available&&h?h.address+':'+h.port:'';
- $('reconnect').hidden=!active||!['Failed','Disconnected'].includes(active.status);updateConnectionDetails();updateRecovery();renderMetrics();
+ $('reconnect').hidden=!active||!['Failed','Disconnected'].includes(active.status);$('reconnect').disabled=!!active?.checkingAccess;updateConnectionDetails();updateRecovery();renderMetrics();
 }
 $('toggleFiles').onclick=()=>{
  const tab=connectedTab();if(!tab||!hasCapability(tab.identity,'sftp:read'))return;
@@ -42,7 +41,7 @@ $('toggleFiles').onclick=()=>{
  else{state.filesOpen=true;state.fileSession=tab.sessionId;document.querySelector('[data-pane=files]').hidden=false;$('splitHandle').hidden=false;$('workSplit').classList.add('split-open');$('toggleFiles').setAttribute('aria-pressed','true');void browse();}
  updateSelection();
 };
-$('reconnect').onclick=()=>{const tab=state.tabs.get(state.current);if(tab)connectIdentity(tab.identity);};
+$('reconnect').onclick=()=>void reconnectActive();
 let fileWidth=40;
 function resizeSplit(value){fileWidth=Math.max(25,Math.min(65,Math.round(value)));$('workSplit').style.setProperty('--file-width',fileWidth+'%');$('splitHandle').setAttribute('aria-valuenow',String(fileWidth));}
 $('splitHandle').addEventListener('keydown',e=>{if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();resizeSplit(fileWidth+(e.key==='ArrowLeft'?5:-5));}});

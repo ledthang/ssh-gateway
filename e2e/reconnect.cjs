@@ -1,0 +1,117 @@
+'use strict';
+const assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+const {chromium}=require('playwright');
+
+(async()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'ssh-gateway-reconnect-browser-'));
+ process.env.DATA_DIR=dir;
+ process.env.REQUIRE_ADMIN_MFA='false';
+ let bootstrap='';
+ const log=console.log;
+ console.log=(...args)=>{const line=args.join(' ');if(line.startsWith('Password: '))bootstrap=line.slice(10);};
+ let app,browser;
+ try{
+  try{app=require('../server');}finally{console.log=log;}
+  await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));
+  const base='http://127.0.0.1:'+app.server.address().port;
+  browser=await chromium.launch({headless:true});
+  const page=await browser.newPage({viewport:{width:1440,height:900}}),errors=[];
+  page.on('pageerror',error=>errors.push(error.message));
+  const hosts=[{id:1,name:'Example host',address:'example.com',port:22,enabled:true}];
+  let identities=[{id:10,host_id:1,username:'operator',enabled:true,capabilities:['ssh:connect','sftp:read']}];
+  const tickets=[],sessions=[],input=[],sftpRequests=[];
+  let upcoming,confirmInput;
+  await page.route('**/api/workspace/state',route=>route.fulfill({json:{hosts,identities}}));
+  await page.route('**/api/terminal/ticket',route=>{
+   const request=route.request().postDataJSON();tickets.push(request);
+   return route.fulfill({json:{ticket:'synthetic-ticket-'+tickets.length}});
+  });
+  await page.route('**/api/sftp/list',route=>{
+   sftpRequests.push(route.request().postDataJSON());
+   return route.fulfill({json:{path:'.',entries:[{name:'example.txt',is_dir:false,size:12}]}});
+  });
+  await page.routeWebSocket('**/ws/terminal',ws=>{
+   const index=sessions.push(ws);
+   ws.onMessage(message=>{const parsed=JSON.parse(message);if(parsed.type==='input'){input.push([index,parsed.data]);if(input.map(([,data])=>data).join('').endsWith('new-input'))confirmInput?.();}});
+   if(index===1)ws.send(JSON.stringify({type:'ready',session_id:'fixture-shell-1'}));
+   else upcoming?.();
+  });
+  async function hasOutput(value){
+   await page.waitForFunction(async pattern=>{
+    const {state}=await import('/assets/workspace/state.mjs');
+    const buffer=state.tabs.get(state.current)?.terminal.buffer.active;
+    if(!buffer)return false;
+    for(let i=0;i<buffer.length;i++)if(buffer.getLine(i)?.translateToString(true).includes(pattern))return true;
+    return false;
+   },value);
+  }
+  await page.goto(base+'/login');await page.locator('#username').fill('admin');await page.locator('#loginPassword').fill(bootstrap);
+  await page.locator('#loginForm button[type=submit]').click();
+  await page.locator('#newPassword').fill('Browser_Test_New_Password_1234');
+  await page.locator('#confirmPassword').fill('Browser_Test_New_Password_1234');
+  await page.locator('#passwordForm button[type=submit]').click();
+  const host=page.locator('[data-identity="10"] .identity'),reconnect=page.locator('#reconnect');
+  const tabs=page.locator('#tabs .tab'),files=page.getByRole('button',{name:'Files',exact:true});
+  await host.click();await page.locator('#tabs').getByText('Connected',{exact:true}).waitFor();
+  sessions[0].send(JSON.stringify({type:'data',data:'previous shell output\r\n'}));
+  await hasOutput('previous shell output');
+  await files.click();await page.locator('#files table').waitFor();
+  assert.equal(sftpRequests[0].session_id,'fixture-shell-1');
+  sessions[0].close();
+  await reconnect.waitFor();
+  assert.equal(await files.isDisabled(),true);
+  assert.equal(await page.locator('[data-pane=files]').isVisible(),false);
+  const initialTab=await page.evaluate(async()=>{const {state}=await import('/assets/workspace/state.mjs');return state.current;});
+  await host.click();assert.equal(tickets.length,1);
+  fs.mkdirSync('browser-screenshots',{recursive:true});
+  await page.screenshot({path:'browser-screenshots/reconnect-disconnected.png'});
+  const newSocket=new Promise(resolve=>{upcoming=resolve;});
+  await reconnect.press('Enter');
+  await newSocket;
+  await page.keyboard.type('not sent before ready');
+  assert.deepEqual(input,[]);
+  await hasOutput('Reconnecting with a new SSH shell.');
+  sessions[1].send(JSON.stringify({type:'ready',session_id:'fixture-shell-2'}));
+  await page.locator('#tabs').getByText('Connected',{exact:true}).waitFor();
+  await hasOutput('Connected to a new SSH shell.');
+  await hasOutput('previous shell output');
+  const lines=await page.evaluate(async()=>{
+   const {state}=await import('/assets/workspace/state.mjs'),buffer=state.tabs.get(state.current).terminal.buffer.active;
+   return Array.from({length:buffer.length},(_,index)=>buffer.getLine(index)?.translateToString(true)||'').join('\n');
+  });
+  assert.ok(lines.indexOf('previous shell output')<lines.indexOf('Reconnecting with a new SSH shell.'));
+  assert.ok(lines.indexOf('Reconnecting with a new SSH shell.')<lines.indexOf('Connected to a new SSH shell.'));
+  assert.equal(await tabs.count(),1);
+  assert.equal(await page.evaluate(async()=>{const {state}=await import('/assets/workspace/state.mjs');return state.current;}),initialTab);
+  assert.deepEqual(tickets.map(({identity_id})=>identity_id),[10,10]);
+  assert.equal(await page.locator('[data-pane=files]').isVisible(),false);
+  await page.locator('.terminal-instance.active .xterm-helper-textarea').focus();
+  const received=new Promise(resolve=>{confirmInput=resolve;});
+  await page.keyboard.type('new-input');
+  await received;
+  assert.equal(input.map(([,data])=>data).join(''),'new-input');
+  assert.ok(input.every(([index])=>index===2));
+  await files.click();await page.locator('#files table').waitFor();
+  assert.equal(sftpRequests[1].session_id,'fixture-shell-2');
+  await files.click();
+  await page.setViewportSize({width:390,height:844});
+  await page.locator('.terminal-instance.active').scrollIntoViewIfNeeded();
+  await hasOutput('previous shell output');
+  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+  await page.screenshot({path:'browser-screenshots/reconnect-narrow.png'});
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+2));
+
+  sessions[1].close();await reconnect.waitFor();
+  identities=[];
+  await reconnect.click();
+  await page.locator('#emptyTerminal').waitFor();
+  assert.equal(tickets.length,2);
+  assert.equal(await tabs.count(),0);
+  assert.deepEqual(errors,[]);
+  console.log('Fresh reconnect browser checks passed.');
+ }finally{
+  await browser?.close();
+  await app?.close();
+  fs.rmSync(dir,{recursive:true,force:true});
+ }
+})().catch(error=>{console.error(error);process.exitCode=1;});
