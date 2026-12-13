@@ -426,3 +426,46 @@ test('owner control survives ordinary HTTP saturation without consuming the fina
   assert.equal((await fetch(base+'/api/state',{headers:admin})).status,200);
  }finally{for(const req of held)req.destroy();if(app)await app.close();fs.rmSync(DIR,{recursive:true,force:true});}
 });
+
+test('SQLite page exhaustion blocks mutations, preserves audit and enters observable degraded mode',async()=>{
+ const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),crypto=require('node:crypto');
+ const {createApplication}=require('../src/application'),{loadConfig}=require('../src/config');
+ const DIR=fs.mkdtempSync(path.join(os.tmpdir(),'sqlite-full-fixture-'));let app;
+ try{
+  app=createApplication(loadConfig({DATA_DIR:DIR}));const {db,server}=app;
+  db.exec('UPDATE web_users SET must_change=0 WHERE id=1');
+  const digest=v=>crypto.createHash('sha256').update(v).digest('hex'),token=crypto.randomBytes(32).toString('base64url'),csrf=digest('ssh-gateway/csrf/v2:'+token);
+  db.prepare('INSERT INTO web_sessions VALUES(?,?,?,?)').run(digest(token),1,digest(csrf),Date.now()+60000);
+  db.exec("INSERT INTO audit(ts,actor,action,target) VALUES(0,'fixture','fixture.evidence','example'); CREATE TABLE fixture_pressure(data BLOB);");
+  db.exec("CREATE TEMP TRIGGER fixture_full AFTER INSERT ON audit WHEN NEW.action='host.create' BEGIN INSERT INTO fixture_pressure VALUES(zeroblob(1048576)); END");
+  const pageCount=db.prepare('PRAGMA page_count').get().page_count;
+  assert.equal(db.prepare('PRAGMA max_page_count='+pageCount).get().max_page_count,pageCount);
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  const base='http://127.0.0.1:'+server.address().port,headers={cookie:'sg_session='+token,'x-csrf-token':csrf,'content-type':'application/json'};
+  const create=()=>fetch(base+'/api/hosts',{method:'POST',headers,body:JSON.stringify({name:'example-host',address:'example.com'})});
+  assert.equal((await create()).status,500);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM hosts').get().n,0);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM host_ownership').get().n,0);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM audit WHERE action='fixture.evidence'").get().n,1);
+  const state=await fetch(base+'/api/state',{headers});assert.equal(state.status,200);
+  assert.ok((await state.json()).storage.reasons.includes('storage_fault'));
+  db.exec('DROP TRIGGER fixture_full; PRAGMA max_page_count=1073741823;');
+  assert.equal((await create()).status,503,'Removing the fault must not bypass maintenance recovery');
+ }finally{if(app)await app.close();fs.rmSync(DIR,{recursive:true,force:true});}
+});
+
+test('transaction preserves original error after SQLite automatically rolls back',()=>{
+ const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+ const {openStorage}=require('../src/core/storage');
+ const DIR=fs.mkdtempSync(path.join(os.tmpdir(),'sqlite-rollback-fixture-')),s=openStorage(DIR);
+ try{
+  s.db.exec("CREATE TEMP TRIGGER fixture_auto_rollback BEFORE INSERT ON audit BEGIN SELECT RAISE(ROLLBACK,'fixture automatic rollback'); END");
+  assert.throws(()=>s.transaction(()=>{
+   s.exec("INSERT INTO hosts(name,address,port) VALUES('example-host','example.com',22)");
+   s.audit('fixture','fixture.event','example');
+  }),/fixture automatic rollback/);
+  assert.equal(s.one('SELECT COUNT(*) n FROM hosts').n,0);
+  s.db.exec('DROP TRIGGER fixture_auto_rollback');
+  assert.doesNotThrow(()=>s.transaction(()=>s.audit('fixture','fixture.recovered','example')));
+ }finally{s.db.close();fs.rmSync(DIR,{recursive:true,force:true});}
+});
