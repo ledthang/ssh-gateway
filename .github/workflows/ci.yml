@@ -19,6 +19,8 @@ jobs:
       - run: npm test
       - name: Verify local serial worker with Linux pseudo-terminals
         run: python3 -B -m unittest serial.test_worker
+      - name: Verify the Node serial link against the Python worker
+        run: SERIAL_LINK_INTEGRATION=1 node --test test/serial-link.integration.test.js
       - run: npm run check
       - run: npm run lint
       - name: Audit production dependencies
