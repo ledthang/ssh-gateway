@@ -222,3 +222,48 @@ function fixtureKey(name){
   db.close();fs.rmSync(dataDir,{recursive:true,force:true});
  }
 });
+
+test('delegated enrollment verifies a real SSH host before activation and rotation',{skip:!enabled},async t=>{
+ const DIR=fs.mkdtempSync(path.join(os.tmpdir(),'ssh-delegated-'));
+ const {openStorage,migrateAccountAccess}=require('../src/core/storage');
+ const storage=openStorage(DIR),{db,one,exec}=storage;
+ t.after(()=>{db.close();fs.rmSync(DIR,{recursive:true,force:true});});
+ const webAuth=require('../src/auth/identity').install(db,()=>{},undefined,undefined,DIR);
+ migrateAccountAccess(storage);
+ exec('UPDATE web_users SET must_change=0 WHERE id=1');
+ exec("INSERT INTO web_users(username,kind,role) VALUES('fixture-owner','human','operator')");
+ function session(id){
+  exec('INSERT INTO web_sessions VALUES(?,?,?,?)','synthetic-'+id,id,'fixture',Date.now()+120000);
+  return {...one('SELECT * FROM web_users WHERE id=?',id),source:'session',sessionHash:'synthetic-'+id};
+ }
+ const managed=require('../src/ssh/managed').install({...storage,webAuth,DIR,revokeIdentity:()=>{}});
+ const enrollment=require('../src/services/enrollment').createEnrollment({...storage,...require('../src/core/validation'),managed,webAuth});
+ const owner=session(2),admin=session(1),port=Number(process.env.TEST_SSH_PORT);
+ const known=fs.readFileSync(process.env.TEST_KNOWN_HOSTS,'utf8').split(/\r?\n/).find(l=>l.includes(' ssh-ed25519 '));
+ assert.ok(known,'the isolated SSH fixture must have an Ed25519 key');
+ const fingerprint='SHA256:'+require('node:crypto').createHash('sha256').update(Buffer.from(known.split(/\s+/)[2],'base64')).digest('base64').replace(/=+$/,'');
+ const grant=enrollment.configure(admin,{enabled:true,user_id:2,address:'127.0.0.1',port,username:'testoperator',fingerprint});
+ const host=enrollment.claim(owner,{id:grant.id,name:'delegated-fixture'});
+ const call=(action,data)=>managed.handle('/api/managed-ssh/'+action,data,owner);
+ const initial=await call('generate',{host_id:host.id,username:'testoperator'});
+ const {id}=initial;
+ const install=value=>require('node:child_process').execFileSync('/usr/bin/ssh',['-F','/dev/null','-o','StrictHostKeyChecking=yes','-o','UserKnownHostsFile='+process.env.TEST_KNOWN_HOSTS,'-o','IdentitiesOnly=yes','-i',process.env.TEST_SSH_KEY,'-p',String(port),'testoperator@127.0.0.1',value.install_command],{timeout:15000,stdio:'ignore'});
+ await assert.rejects(call('test',{id}),{status:409});
+ await call('pin',{id,fingerprint});
+ await assert.rejects(call('test',{id}),{status:422});
+ assert.equal(one('SELECT enabled FROM hosts WHERE id=?',host.id).enabled,0);
+ install(initial);
+ await call('test',{id});
+ await call('activate',{id,enable_host:true});
+ assert.equal(managed.canConnect(id),true);
+ assert.equal(webAuth.canIdentity(owner,id),false);
+ const rotated=await call('rotate',{id});
+ assert.notEqual(rotated.public_key,initial.public_key);
+ assert.equal(rotated.pinned_fingerprint,fingerprint);
+ install(rotated);
+ await call('test',{id});
+ await call('activate',{id});
+ assert.equal(managed.canConnect(id),true);
+ await call('revoke',{id});
+ assert.equal(managed.canConnect(id),false);
+});

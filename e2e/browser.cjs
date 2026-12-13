@@ -174,9 +174,9 @@ const {chromium}=require('playwright');
   await grantPage.locator('#userList').getByRole('button',{name:'fixture-browser-reader',exact:true}).click();
   const authorizeServer=async()=>{
    await grantPage.getByRole('button',{name:'Grant Add server',exact:true}).click();
-   await grantPage.getByLabel('IPv4 address',{exact:true}).fill('192.0.2.44');
-   await grantPage.getByLabel('SSH username',{exact:true}).fill('fixtureoperator');
-   await grantPage.getByLabel('Ed25519 fingerprint (SHA256)',{exact:true}).fill('SHA256:'+require('node:crypto').createHash('sha256').update('synthetic-host').digest('base64url').replaceAll('-','+').replaceAll('_','/'));
+   await grantPage.locator('#dialogBody').getByLabel('IPv4 address',{exact:true}).fill('192.0.2.44');
+   await grantPage.locator('#dialogBody').getByLabel('SSH username',{exact:true}).fill('fixtureoperator');
+   await grantPage.locator('#dialogBody').getByLabel('Ed25519 fingerprint (SHA256)',{exact:true}).fill('SHA256:'+require('node:crypto').createHash('sha256').update('synthetic-host').digest('base64url').replaceAll('-','+').replaceAll('_','/'));
    await grantPage.locator('#dialogOK').click();
    await grantPage.getByRole('button',{name:'Revoke Add server'}).waitFor();
   };
