@@ -74,9 +74,19 @@ test('Discord settings cannot disclose or decide commands and legacy deliveries 
   const transaction=fn=>{db.exec('BEGIN IMMEDIATE');try{const x=fn();db.exec('COMMIT');return x;}catch(e){db.exec('ROLLBACK');throw e;}};
   exec('UPDATE jobs SET created=? WHERE id=?',Date.now()-8*86400000,job);
   exec('INSERT INTO discord_deliveries(job_id,revision,binding,exact,channel_id,message_id) VALUES(?,?,?,?,?,?)',job,1,decision.binding,1,channel,'100000000000000005');
+  // Historical standing jobs must retire through the same path as temporary jobs.
+  const standing='22222222-3333-4444-8555-666666666666';
+  exec("INSERT INTO jobs(id,agent_id,identity_id,command,status,created,access_mode) VALUES(?,?,?,?,?,?,?)",standing,agent.agent_id,identity,command,'completed',Date.now()-8*86400000,'standing');
+  exec('INSERT INTO discord_deliveries(job_id,revision,binding,exact,channel_id,message_id) VALUES(?,?,?,?,?,?)',standing,1,'fixture-standing-binding',1,channel,'100000000000000006');
   const ret=createRetention({DIR:dir,one,many,exec,transaction,audit:auditWrite,err,space:()=>LIMITS.reserveBytes+1024});ret.sweep();
-  assert.equal(one('SELECT command FROM jobs WHERE id=?',job).command,null);assert.equal(bridge.inspect(job),null);
-  assert.equal((await (await get(route,headers)).json()).cleanup_pending,1);
-  await discordService.tick();assert.equal(retired.length,1);assert.equal((await (await get(route,headers)).json()).cleanup_pending,0);
+  for(const id of [job,standing]){
+   const history=one('SELECT command,result_revoked FROM jobs WHERE id=?',id);
+   assert.equal(history.command,null);assert.equal(history.result_revoked,1);assert.equal(bridge.inspect(id),null);
+   assert.throws(()=>bridge.decide({...decision,job_id:id}),/host owner inbox/);
+  }
+  assert.equal((await (await get(route,headers)).json()).cleanup_pending,2);
+  await discordService.tick();
+  assert.deepEqual(new Set(retired),new Set(['/channels/'+channel+'/messages/100000000000000005','/channels/'+channel+'/messages/100000000000000006']));
+  assert.equal((await (await get(route,headers)).json()).cleanup_pending,0);
  }finally{await server.shutdown();if(server.listening)await new Promise(resolve=>server.close(resolve));db.close();fs.rmSync(dir,{recursive:true,force:true});}
 });
