@@ -91,7 +91,7 @@ function createSftp({DIR,knownHosts,getTarget,exec,sessions,authorized,webAuth,r
       safeAudit(actorName(actor), 'sftp.download', identity);
       return result;
     }
-    if (action === 'list') return runSftp(async sftp => {
+    if (action === 'list') {const listing=await runSftp(async sftp => {
       const handle=await call(sftp,'opendir',remotePath),values=[];let bytes=0;
       try{while(true){let page;try{page=await call(sftp,'readdir',handle);}catch(e){guard();if(e.code===1)break;throw e;}if(page===false||!page?.length)break;
        for(const entry of page){bytes+=Buffer.byteLength(entry.filename||'')+128;if(values.length>=MAX_ENTRIES||bytes>MAX_LIST_BYTES)throw fail('Directory listing limit exceeded',413);values.push(entry);}
@@ -103,12 +103,12 @@ function createSftp({DIR,knownHosts,getTarget,exec,sessions,authorized,webAuth,r
         mtime: entry.attrs?.mtime || 0,
         is_dir: !!entry.attrs?.isDirectory?.()
       })).filter(e => e.name !== '.' && e.name !== '..') };
-    });
-    if (action === 'stat') return runSftp(async sftp => {
+    });safeAudit(actorName(actor),'sftp.list',identity);return listing;}
+    if (action === 'stat') {const stat=await runSftp(async sftp => {
       const result = await call(sftp, 'stat', remotePath);
       return { path: remotePath, size: result.size, mode: result.mode,
         is_dir: !!result.isDirectory?.(), mtime: result.mtime };
-    });
+    });safeAudit(actorName(actor),'sftp.stat',identity);return stat;}
     if (action === 'rename') {
       const to = validateRemotePath(body.to);
       await runSftp(sftp => call(sftp, 'rename', remotePath, to));

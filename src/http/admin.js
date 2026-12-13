@@ -54,8 +54,8 @@ function dispatch(method,route,d,actor,source){
    if(d.type==='host')for(const item of many('SELECT id FROM identities WHERE host_id=?',id))managed.beforeToggle(item.id,!!on);
   if(!one('SELECT id FROM '+table+' WHERE id=? AND archived=0',id))err('Not found',404);
   exec('UPDATE '+table+' SET enabled=? WHERE id=?',on,id);
-  if(!on&&d.type==='host')for(const i of many('SELECT id FROM identities WHERE host_id=?',id)){clearStanding(null,i.id);revoke(null,i.id);revokeConsole(i.id);getWebFeatures().revokeSessions(i.id);}
-  if(!on&&d.type==='identity'){clearStanding(null,id);revoke(null,id);revokeConsole(id);getWebFeatures().revokeSessions(id);}
+  if(!on&&d.type==='host')for(const i of many('SELECT id FROM identities WHERE host_id=?',id)){clearStanding(null,i.id);revoke(null,i.id);revokeConsole(i.id);getWebFeatures().revokeSessions(i.id,actor);}
+  if(!on&&d.type==='identity'){clearStanding(null,id);revoke(null,id);revokeConsole(id);getWebFeatures().revokeSessions(id,actor);}
   if(!on&&d.type==='agent'){clearStanding(id,null);revoke(id,null);}
   audit(actor,'toggle.'+d.type,id);return{ok:true};
  }

@@ -52,21 +52,21 @@ function installWebFeatures(server, deps) {
     const actor=entry?.actor;
     try{return actor&&webAuth.stillActive(actor)&&webAuth.scope(actor,'ssh:connect')&&webAuth.canIdentity(actor,entry.identity)&&!!getTarget(entry.identity);}catch{return false;}
   }
-  function stopSession(id,session,reason){
+  function stopSession(id,session,reason,initiator='system'){
     sessions.delete(id);
     session.controller?.abort();
     try{session.conn?.end();}catch{}
     try{session.ws.terminate();}catch{}
-    backgroundAudit(actorName(session.actor),'terminal.revoke',id+':'+reason);
+    backgroundAudit(initiator,'terminal.revoke',JSON.stringify({session_id:id,identity_id:session.identity,owner:actorName(session.actor),reason}));
   }
-  function revokeMatching(matches,reason){
+  function revokeMatching(matches,reason,initiator){
     for(const [id,t] of tickets)if(matches(t))tickets.delete(id);
-    for(const [id,session] of sessions)if(matches(session))stopSession(id,session,reason);
+    for(const [id,session] of sessions)if(matches(session))stopSession(id,session,reason,initiator);
     handleSftp.revoke(matches);
   }
-  function revokeUserSessions(userId=null){revokeMatching(s=>userId===null||s.actor.id===userId,'user');}
-  function revokeSessions(identityId=null){revokeMatching(s=>identityId===null||s.identity===identityId,'identity');}
-  function revokeCredential(actor){revokeMatching(s=>s.actor.source===actor.source&&(actor.source==='key'?s.actor.key_id===actor.key_id:s.actor.sessionHash===actor.sessionHash),'credential');}
+  function revokeUserSessions(userId=null,initiator='system'){revokeMatching(s=>userId===null||s.actor.id===userId,'user',initiator);}
+  function revokeSessions(identityId=null,initiator='system'){revokeMatching(s=>identityId===null||s.identity===identityId,'identity',initiator);}
+  function revokeCredential(actor,initiator=actorName(actor)){revokeMatching(s=>s.actor.source===actor.source&&(actor.source==='key'?s.actor.key_id===actor.key_id:s.actor.sessionHash===actor.sessionHash),'credential',initiator);}
 
   server.on('upgrade', (req, socket, head) => {
     try {

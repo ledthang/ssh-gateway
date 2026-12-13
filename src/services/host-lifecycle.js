@@ -26,11 +26,11 @@ function createHostLifecycle({
 
   // Revocations run before metadata changes. On SQL rollback any already-closed
   // local connections stay closed, which is conservative.
-  function invalidate(id) {
+  function invalidate(id,actor) {
     clearStanding(null, id);
     revoke(null, id);
     revokeConsole(id);
-    getWebFeatures().revokeSessions(id);
+    getWebFeatures().revokeSessions(id,actor);
     exec('UPDATE jobs SET result_revoked=1 WHERE identity_id=?', id);
     exec('DELETE FROM web_permissions WHERE identity_id=?', id);
   }
@@ -84,7 +84,7 @@ function createHostLifecycle({
     if (!path.isAbsolute(key)) err('Use an absolute mounted private key path');
     managed.ensureLegacyPath(key);
     transaction(() => {
-      invalidate(account.id);
+      invalidate(account.id,actor);
       exec('UPDATE identities SET key_path=? WHERE id=?', key, account.id);
       audit(actor, 'identity.credential.replace', account.id);
     });
@@ -102,7 +102,7 @@ function createHostLifecycle({
     for (const account of accounts) assertArchivable(account);
     transaction(() => {
       for (const account of accounts) {
-        invalidate(account.id);
+        invalidate(account.id,actor);
         exec('UPDATE identities SET enabled=0,archived=1 WHERE id=?', account.id);
         audit(actor, 'identity.archive', account.id);
       }

@@ -4,14 +4,16 @@ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'discord-api-test-'));
 process.env.DATA_DIR=dir;
 const guild='100000000000000001',channel='100000000000000002',bot='100000000000000003',person='100000000000000004';
 const secret=['synthetic','discord','integration','fixture','token'].join('.');
+let discordService;const retired=[];
 let bridge;
 const integration=require('../src/approval/discord'),install=integration.install;
-integration.install=options=>{bridge=options;return install({...options,autoStart:false,transport:async(_token,method,route)=>{
+integration.install=options=>{bridge=options;discordService=install({...options,autoStart:false,transport:async(_token,method,route)=>{
+ if(method==='PATCH'){retired.push(route);return {};}
  assert.equal(method,'GET');
  if(route==='/users/@me')return {id:bot,bot:true};
  if(route==='/channels/'+channel)return {id:channel,guild_id:guild,type:0,permission_overwrites:[{id:guild,type:0,deny:'1024',allow:'0'}]};
  throw Error('Unexpected Discord route');
-}});};
+}});return discordService;};
 const log=console.log;let bootstrap;
 console.log=(...args)=>{const line=args.join(' ');if(line.startsWith('Password: '))bootstrap=line.slice(10);};
 const {server,db,adminAPI,request}=require('../server');console.log=log;integration.install=install;
@@ -68,5 +70,15 @@ test('Discord configuration and shared approval dispatch use live human authoriz
   assert.equal(db.prepare('SELECT count(*) n FROM discord_decisions WHERE job_id=?').get(pending).n,0);
   assert.equal((await post('/api/approvals',{job_id:pending,approve:false},headers)).status,200,'WebUI fallback remains authoritative');
   assert.equal(db.prepare('SELECT status FROM jobs WHERE id=?').get(pending).status,'denied');
+  const {createRetention,LIMITS}=require('../src/core/retention'),{err}=require('../src/core/validation');
+  const one=(sql,...v)=>db.prepare(sql).get(...v),many=(sql,...v)=>db.prepare(sql).all(...v),exec=(sql,...v)=>db.prepare(sql).run(...v);
+  const auditWrite=(actor,action,target)=>exec('INSERT INTO audit(ts,actor,action,target) VALUES(?,?,?,?)',Date.now(),actor,action,target);
+  const transaction=fn=>{db.exec('BEGIN IMMEDIATE');try{const x=fn();db.exec('COMMIT');return x;}catch(e){db.exec('ROLLBACK');throw e;}};
+  exec('UPDATE jobs SET created=? WHERE id=?',Date.now()-8*86400000,job);
+  exec('INSERT INTO discord_deliveries(job_id,revision,binding,exact,channel_id,message_id) VALUES(?,?,?,?,?,?)',job,1,decision.binding,1,channel,'100000000000000005');
+  const ret=createRetention({DIR:dir,one,many,exec,transaction,audit:auditWrite,err,space:()=>LIMITS.reserveBytes+1024});ret.sweep();
+  assert.equal(one('SELECT command FROM jobs WHERE id=?',job).command,null);assert.equal(bridge.inspect(job).binding,null);
+  assert.equal((await (await get(route,headers)).json()).cleanup_pending,1);
+  await discordService.tick();assert.equal(retired.length,1);assert.equal((await (await get(route,headers)).json()).cleanup_pending,0);
  }finally{await server.shutdown();if(server.listening)await new Promise(resolve=>server.close(resolve));db.close();fs.rmSync(dir,{recursive:true,force:true});}
 });
