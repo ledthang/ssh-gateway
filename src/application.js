@@ -8,6 +8,7 @@ const {createExecution}=require('./services/execution');
 const {createConsole}=require('./services/console');
 const {createAdminAPI}=require('./http/admin');
 const {createMcp}=require('./http/mcp');
+const {createSerialAccess}=require('./services/serial-access');
 const {createRecovery}=require('./services/recovery');
 const {createWeb}=require('./http/web');
 const {createSettingsHandler}=require('./http/settings');
@@ -35,6 +36,7 @@ function createApplication(config=loadConfig()){
  const {mcpServer,tool}=createMcp({...shared,...execution});
  const handleSettings=createSettingsHandler(shared);
  const recovery=createRecovery(shared);
+ const serialAccess=createSerialAccess(shared);
  const server=createWeb({...shared,recovery,adminAPI,handleSettings,describeApproval:execution.describeApproval,approvalReuseOptions:execution.approvalReuseOptions,consoleAPI:consoleService.consoleAPI});
  webFeatures=require('./ssh/workspace').installWebFeatures(server,{managed,db,DIR,one,many,exec,audit,webAuth,retention,transaction:storage.transaction});
  server.webFeatures=webFeatures;server.auth=webAuth;
@@ -52,6 +54,6 @@ function createApplication(config=loadConfig()){
   await Promise.all([webClosed,server.shutdown()]);
   db.close();
  })();
- return {server,mcpServer,db,classify:execution.classify,aiCandidate:execution.aiCandidate,adminAPI,tool,request:execution.request,allowed:authorization.allowed,leased:authorization.leased,hash,config,close};
+ return {server,mcpServer,db,classify:execution.classify,aiCandidate:execution.aiCandidate,adminAPI,tool,request:execution.request,allowed:authorization.allowed,leased:authorization.leased,serialAccess,hash,config,close};
 }
 module.exports={createApplication};

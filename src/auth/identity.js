@@ -53,6 +53,7 @@ function install(db,log=console.log,revokeRunning=()=>{},onAccessRemoved=()=>{},
   "CREATE TABLE IF NOT EXISTS web_members(user_id INTEGER NOT NULL REFERENCES web_users(id) ON DELETE CASCADE,group_id INTEGER NOT NULL REFERENCES web_groups(id) ON DELETE CASCADE,PRIMARY KEY(user_id,group_id))",
   "CREATE TABLE IF NOT EXISTS web_permissions(identity_id INTEGER NOT NULL REFERENCES identities(id) ON DELETE CASCADE,subject_type TEXT NOT NULL,subject_id INTEGER NOT NULL,capabilities INTEGER NOT NULL DEFAULT 15 CHECK(capabilities BETWEEN 0 AND 15),PRIMARY KEY(identity_id,subject_type,subject_id))",
   "CREATE TABLE IF NOT EXISTS web_sessions(hash TEXT PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES web_users(id) ON DELETE CASCADE,csrf TEXT NOT NULL,expires INTEGER NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS web_mfa_sessions(session_hash TEXT PRIMARY KEY REFERENCES web_sessions(hash) ON DELETE CASCADE)",
   "CREATE TABLE IF NOT EXISTS web_keys(id INTEGER PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES web_users(id) ON DELETE CASCADE,name TEXT NOT NULL,hash TEXT NOT NULL UNIQUE,scopes TEXT NOT NULL,expires INTEGER NOT NULL,revoked INTEGER DEFAULT 0,last_used INTEGER)",
   "CREATE TABLE IF NOT EXISTS web_attempts(username TEXT PRIMARY KEY,count INTEGER NOT NULL,since INTEGER NOT NULL)"
  ].join(';')+';');
@@ -129,6 +130,9 @@ function install(db,log=console.log,revokeRunning=()=>{},onAccessRemoved=()=>{},
  const identityCapabilities=(actor,id)=>Object.keys(ACCESS_BITS).filter(permission=>canIdentity(actor,id,permission));
  const visibleIdentity=(actor,id)=>identityCapabilities(actor,id).length>0;
  const liveHuman=actor=>!!actor&&actor.source==='session'&&actor.kind==='human'&&!actor.must_change&&!mfaRequired(actor.id)&&stillActive(actor);
+ // Enrollment is not proof that this credential presented a second factor.
+ const liveMfaHuman=actor=>liveHuman(actor)&&mfa.enabled(actor.id)&&
+  !!get('SELECT 1 FROM web_mfa_sessions WHERE session_hash=?',actor.sessionHash);
  const hasOwnedHost=actor=>liveHuman(actor)&&!!get('SELECT 1 FROM host_ownership o JOIN hosts h ON h.id=o.host_id WHERE o.owner_id=? AND h.archived=0 LIMIT 1',actor.id);
  const ownsHost=(actor,id)=>liveHuman(actor)&&Number.isSafeInteger(id)&&id>0&&!!get('SELECT 1 FROM host_ownership o JOIN hosts h ON h.id=o.host_id WHERE o.host_id=? AND o.owner_id=? AND h.archived=0',id,actor.id);
  const ownsIdentity=(actor,id)=>liveHuman(actor)&&Number.isSafeInteger(id)&&id>0&&!!get('SELECT 1 FROM identities i JOIN hosts h ON h.id=i.host_id JOIN host_ownership o ON o.host_id=h.id WHERE i.id=? AND i.archived=0 AND h.archived=0 AND o.owner_id=?',id,actor.id);
@@ -160,24 +164,33 @@ function install(db,log=console.log,revokeRunning=()=>{},onAccessRemoved=()=>{},
   if(attempts?.count>=8&&attempts.since>N()-900000)fail('Too many login attempts',429);
   const row=get("SELECT * FROM web_users WHERE username=? AND kind='human' AND enabled=1",name);
   const verified=await verifyOnline(b.password,row?.password);
-  const current=get("SELECT * FROM web_users WHERE username=? AND kind='human' AND enabled=1",name);
-  const latestAttempts=get('SELECT * FROM web_attempts WHERE username=?',name);
-  if(latestAttempts?.count>=8&&latestAttempts.since>N()-900000)fail('Too many login attempts',429);
-  if(!verified||!row||!current||current.id!==row.id||current.password!==row.password||current.role!==row.role||current.must_change!==row.must_change||!mfa.verify(row.id,b.otp)){
-   if(row)run('INSERT INTO web_attempts(username,count,since) VALUES(?,1,?) ON CONFLICT(username) DO UPDATE SET count=CASE WHEN since<? THEN 1 ELSE count+1 END,since=excluded.since',name,N(),N()-900000);
-   fail('Invalid username, password or authenticator code',401);
-  }
-  const id=random(),c=csrfFor(id),expires=N()+12*3600000;
-  let outcome;
+  const id=random(),sessionHash=digest(id),c=csrfFor(id),expires=N()+12*3600000;
+  let outcome,invalidCredentials=false;
   db.exec('BEGIN IMMEDIATE');
   try{
+   const latestAttempts=get('SELECT * FROM web_attempts WHERE username=?',name);
+   if(latestAttempts?.count>=8&&latestAttempts.since>N()-900000)fail('Too many login attempts',429);
+   const current=get("SELECT * FROM web_users WHERE username=? AND kind='human' AND enabled=1",name);
+   if(!verified||!row||!current||current.id!==row.id||current.password!==row.password||current.role!==row.role||current.must_change!==row.must_change){
+    invalidCredentials=true;fail('Invalid username, password or authenticator code',401);
+   }
+   const hasFactor=mfa.enabled(current.id);
+   if(!mfa.verify(current.id,b.otp)){
+    invalidCredentials=true;fail('Invalid username, password or authenticator code',401);
+   }
    run('DELETE FROM web_attempts WHERE username=?',name);
    run('DELETE FROM web_sessions WHERE expires<=?',N());
-   if(get('SELECT COUNT(*) n FROM web_sessions WHERE user_id=?',row.id).n>=32||get('SELECT COUNT(*) n FROM web_sessions').n>=2048)fail('Session capacity reached; sign out an existing session',429);
-   run('INSERT INTO web_sessions(hash,user_id,csrf,expires) VALUES(?,?,?,?)',digest(id),row.id,digest(c),expires);
-   outcome={user:user(row.id),csrf:c,expires};onSuccess(outcome);
+   if(get('SELECT COUNT(*) n FROM web_sessions WHERE user_id=?',current.id).n>=32||get('SELECT COUNT(*) n FROM web_sessions').n>=2048)fail('Session capacity reached; sign out an existing session',429);
+   run('INSERT INTO web_sessions(hash,user_id,csrf,expires) VALUES(?,?,?,?)',sessionHash,current.id,digest(c),expires);
+   if(hasFactor)run('INSERT INTO web_mfa_sessions(session_hash) VALUES(?)',sessionHash);
+   outcome={user:user(current.id),csrf:c,expires};onSuccess(outcome);
    db.exec('COMMIT');
-  }catch(error){rollbackAndThrow(db,error);}
+  }catch(error){
+   try{rollbackAndThrow(db,error);}catch(rolledBack){
+    if(invalidCredentials&&row)run('INSERT INTO web_attempts(username,count,since) VALUES(?,1,?) ON CONFLICT(username) DO UPDATE SET count=CASE WHEN since<? THEN 1 ELSE count+1 END,since=excluded.since',name,N(),N()-900000);
+    throw rolledBack;
+   }
+  }
   cookie(res,id,false);
   return outcome;
  });
@@ -401,6 +414,6 @@ function install(db,log=console.log,revokeRunning=()=>{},onAccessRemoved=()=>{},
   if(actor.source==='key')return !mfaRequired(actor.id)&&!!get('SELECT id FROM web_keys WHERE id=? AND user_id=? AND revoked=0 AND expires>?',actor.key_id,actor.id,N());
   return false;
  };
- return {authenticate:auth,scope,canIdentity,visibleIdentity,identityCapabilities,hasIdentityPermission,liveHuman,hasOwnedHost,ownsHost,ownsIdentity,hostSettings,csrf,sameOrigin,login,logout,api,apiHTTP,read,user,stillActive,rotateCsrf,mfaRequired};
+ return {authenticate:auth,scope,canIdentity,visibleIdentity,identityCapabilities,hasIdentityPermission,liveHuman,liveMfaHuman,hasOwnedHost,ownsHost,ownsIdentity,hostSettings,csrf,sameOrigin,login,logout,api,apiHTTP,read,user,stillActive,rotateCsrf,mfaRequired};
 }
 module.exports={install,hashPassword,verifyPassword};
