@@ -48,7 +48,7 @@ test('bounded download closes handle before connection and rejects growing file'
  assert.equal(pos,8*1024*1024+1);assert.equal(closed,true);assert.equal(ended,true);
 });
 
-test('read-only administrator key cannot read command history or credential status without additional scope',async()=>{
+test('administrator API keys receive only scoped workspace inventory, never administrative history',async()=>{
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'gateway-state-scope-'));let app;
  try{
   app=createApplication(loadConfig({DATA_DIR:dir}));const {db,server,adminAPI}=app;
@@ -61,9 +61,11 @@ test('read-only administrator key cannot read command history or credential stat
   db.prepare("INSERT INTO jobs(id,identity_id,command,status,created,expires) VALUES(?,?,?,'denied',?,?)").run('fixture-job',account,'fixture-private-command',Date.now(),Date.now()+60000);
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   const state=async token=>{const res=await fetch('http://127.0.0.1:'+server.address().port+'/api/state',{headers:{authorization:'Bearer '+token}});assert.equal(res.status,200);return res.json();};
-  const limited=await state(key.token);assert.equal(limited.hosts.length,1);
-  for(const field of ['agents','grants','leases','jobs','audit','managed_ssh'])assert.deepEqual(limited[field],[],field);
-  const full=await state(manager.token);assert.ok(full.jobs.some(j=>j.id==='fixture-job'));assert.ok(full.audit.length);
+  for(const token of [key.token,manager.token]){
+   const result=await state(token);assert.deepEqual(result.hosts,[]);assert.deepEqual(result.identities,[]);
+   for(const field of ['agents','grants','leases','jobs','audit','managed_ssh'])assert.deepEqual(result[field],[],field);
+   assert.equal(result.storage,undefined);
+  }
  }finally{if(app)await app.close();fs.rmSync(dir,{recursive:true,force:true});}
 });
 test('browser SFTP fails closed for missing, connecting, foreign, mismatched, closed and revoked sessions',async()=>{
@@ -97,7 +99,7 @@ test('host disable cancels in-flight managed SSH pinning and activation even if 
   const password='Synthetic_fixture_password_1234';db.prepare("UPDATE web_users SET password=?,must_change=0 WHERE username='admin'").run(hashPassword(password));
   let cookie;await auth.login({headers:{}},{setHeader(_k,value){cookie=value.split(';')[0];}},{username:'admin',password});
   const actor=auth.authenticate({headers:{cookie}});
-  const host=adminAPI('POST','/api/hosts',{name:'example-host',address:'example.com'}).id;
+  const host=adminAPI('POST','/api/hosts',{name:'example-host',address:'example.com'},'user:'+actor.id).id;
   const generated=await service.handle('/api/managed-ssh/generate',{host_id:host,username:'operator'},actor);
   publicKey=generated.public_key.split(' ').slice(0,2).join(' ');
   const fingerprint='SHA256:'+crypto.createHash('sha256').update(Buffer.from(publicKey.split(' ')[1],'base64')).digest('base64').replace(/=+$/,'');
@@ -108,6 +110,8 @@ test('host disable cancels in-flight managed SSH pinning and activation even if 
   reply();await assert.rejects(pin,{status:409});
   block=false;await service.handle('/api/managed-ssh/pin',{id:generated.id,fingerprint},actor);
   await service.handle('/api/managed-ssh/test',{id:generated.id},actor);
+  await assert.rejects(service.handle('/api/managed-ssh/activate',{id:generated.id,enable_host:true},actor),{status:403});
+  adminAPI('POST','/api/toggle',{type:'host',id:host,enabled:true});
   block=true;const activate=service.handle('/api/managed-ssh/activate',{id:generated.id,enable_host:true},actor);
   assert.deepEqual(adminAPI('POST','/api/toggle',{type:'host',id:host,enabled:false}),{ok:true});
   reply();await assert.rejects(activate,{status:409});

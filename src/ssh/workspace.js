@@ -66,6 +66,10 @@ function installWebFeatures(server, deps) {
     handleSftp.revoke(matches);
   }
   function revokeUserSessions(userId=null,initiator='system'){revokeMatching(s=>userId===null||s.actor.id===userId,'user',initiator);}
+  function revokeLostAccountAccess(userId,identityId,initiator='system'){
+    const affected=s=>s.actor.id===userId&&(identityId===null||s.identity===identityId);
+    revokeMatching(s=>affected(s)&&!webAuth.hasIdentityPermission(userId,s.identity,s.permission||'ssh:connect'),'grant',initiator);
+  }
   function revokeSessions(identityId=null,initiator='system'){revokeMatching(s=>identityId===null||s.identity===identityId,'identity',initiator);}
   function revokeCredential(actor,initiator=actorName(actor)){revokeMatching(s=>s.actor.source===actor.source&&(actor.source==='key'?s.actor.key_id===actor.key_id:s.actor.sessionHash===actor.sessionHash),'credential',initiator);}
 
@@ -162,9 +166,9 @@ function installWebFeatures(server, deps) {
     }
   }, 1000).unref();
 
-  const required = (id,actor) => {
+  const required = (id,actor,permission='ssh:connect') => {
     const identity = validateIdentity(id);
-    if (!webAuth.stillActive(actor) || !getTarget(identity) || !webAuth.canIdentity(actor,identity))
+    if (!webAuth.stillActive(actor) || !getTarget(identity) || !webAuth.canIdentity(actor,identity,permission))
       throw Object.assign(new Error('SSH identity not granted'), { status: 403 });
     return identity;
   };
@@ -195,7 +199,7 @@ function installWebFeatures(server, deps) {
     }
     if (pathname === '/api/hosts/organize') {
       const id = requestNumber(body.id), host = one('SELECT id FROM hosts WHERE id=? AND archived=0', id);
-      if (!host) throw Object.assign(new Error('Host not found'), { status: 404 });
+      if (!host || !webAuth.ownsHost(actor,id)) throw Object.assign(new Error('Host owner session required'), { status: 403 });
       const folder = String(body.folder || '').trim();
       if (folder.length > 80 || /[\0\r\n]/.test(folder))
         throw Object.assign(new Error('Invalid folder name'), { status: 400 });
@@ -218,6 +222,6 @@ function installWebFeatures(server, deps) {
       wss.close(()=>{clearTimeout(timeout);resolve();});
     });
   }
-  return { handle, revokeSessions, revokeUserSessions, revokeCredential, sessions, getTarget, shutdown };
+  return { handle, revokeSessions, revokeUserSessions, revokeCredential, revokeLostAccountAccess, sessions, getTarget, shutdown };
 }
 module.exports = { installWebFeatures, validateRemotePath, parseKnownHostKeys };

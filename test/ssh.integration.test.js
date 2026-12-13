@@ -34,6 +34,7 @@ function fixtureKey(name){
   const a=fixtureKey('ci-agent');
   adminAPI('POST','/api/toggle',{type:'host',id:h,enabled:true});
   adminAPI('POST','/api/toggle',{type:'identity',id:i,enabled:true});
+  server.auth.api(adminAccount,'/api/users/grant',{identity_id:i,subject_type:'user',subject_id:adminAccount.id,enabled:true});
   fixtureGrant({agent_id:a.id,identity_id:i,enabled:true});
   adminAPI('POST','/api/leases',{agent_id:a.id,identity_id:i,minutes:5});
   let rid=0;
