@@ -128,6 +128,7 @@ function install(db,log=console.log,revokeRunning=()=>{},onAccessRemoved=()=>{},
  const identityCapabilities=(actor,id)=>Object.keys(ACCESS_BITS).filter(permission=>canIdentity(actor,id,permission));
  const visibleIdentity=(actor,id)=>identityCapabilities(actor,id).length>0;
  const liveHuman=actor=>!!actor&&actor.source==='session'&&actor.kind==='human'&&!actor.must_change&&!mfaRequired(actor.id)&&stillActive(actor);
+ const hasOwnedHost=actor=>liveHuman(actor)&&!!get('SELECT 1 FROM host_ownership o JOIN hosts h ON h.id=o.host_id WHERE o.owner_id=? AND h.archived=0 LIMIT 1',actor.id);
  const ownsHost=(actor,id)=>liveHuman(actor)&&Number.isSafeInteger(id)&&id>0&&!!get('SELECT 1 FROM host_ownership o JOIN hosts h ON h.id=o.host_id WHERE o.host_id=? AND o.owner_id=? AND h.archived=0',id,actor.id);
  const ownsIdentity=(actor,id)=>liveHuman(actor)&&Number.isSafeInteger(id)&&id>0&&!!get('SELECT 1 FROM identities i JOIN hosts h ON h.id=i.host_id JOIN host_ownership o ON o.host_id=h.id WHERE i.id=? AND i.archived=0 AND h.archived=0 AND o.owner_id=?',id,actor.id);
  const hostSettings=(actor,id)=>{
@@ -399,6 +400,6 @@ function install(db,log=console.log,revokeRunning=()=>{},onAccessRemoved=()=>{},
   if(actor.source==='key')return !mfaRequired(actor.id)&&!!get('SELECT id FROM web_keys WHERE id=? AND user_id=? AND revoked=0 AND expires>?',actor.key_id,actor.id,N());
   return false;
  };
- return {authenticate:auth,scope,canIdentity,visibleIdentity,identityCapabilities,hasIdentityPermission,liveHuman,ownsHost,ownsIdentity,hostSettings,csrf,sameOrigin,login,logout,api,apiHTTP,read,user,stillActive,rotateCsrf,mfaRequired};
+ return {authenticate:auth,scope,canIdentity,visibleIdentity,identityCapabilities,hasIdentityPermission,liveHuman,hasOwnedHost,ownsHost,ownsIdentity,hostSettings,csrf,sameOrigin,login,logout,api,apiHTTP,read,user,stillActive,rotateCsrf,mfaRequired};
 }
 module.exports={install,hashPassword,verifyPassword};

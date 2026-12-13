@@ -3,11 +3,19 @@ const statusRoutes=new Map([
  ['/api/state','web:read'],['/api/workspace/state','web:read'],['/api/auth/logout',null],['/api/auth/me',null],['/api/auth/session',null],
  ['/api/console/cancel','ssh:connect'],['/api/jobs/cancel','agents:manage'],['/api/keys/revoke','users:manage'],['/api/leases/revoke','agents:manage'],['/api/toggle','hosts:manage'],['/api/users/update','users:manage'],['/api/users/reset','users:manage'],['/api/users/grant','users:manage'],['/api/hosts/share','web:read'],['/api/groups/member','users:manage'],['/api/managed-ssh/revoke','hosts:manage']
 ]);
+const ownerReads=new Set(['/api/workspace/state','/api/state','/api/hosts/settings','/api/owner/inbox','/api/access-requests']);
+const ownerWrites=new Set(['/api/hosts/share','/api/users/grant','/api/managed-ssh/revoke','/api/managed-ssh/cancel-rotation','/api/toggle','/api/approvals','/api/access-requests','/api/hosts/archive','/api/identities/archive']);
 function reservedControl(pathname,req,auth){
  const scope=pathname.startsWith('/api/console/jobs/')?'ssh:connect':statusRoutes.get(pathname);
- if(scope===undefined)return false;
+ const ownerRoute=req.method==='GET'?ownerReads.has(pathname):req.method==='POST'&&ownerWrites.has(pathname);
+ if(scope===undefined&&!ownerRoute)return false;
  const actor=auth.authenticate(req,false);
- return !!(actor&&actor.role==='admin'&&auth.stillActive(actor)&&(!scope||auth.scope(actor,scope))&&(req.method!=='POST'||auth.csrf(actor,req)));
+ if(!actor||!auth.stillActive(actor)||req.method==='POST'&&!auth.csrf(actor,req))return false;
+ if(actor.role==='admin'&&scope!==undefined&&(!scope||auth.scope(actor,scope)))return true;
+ // Body/target checks happen in the normal handler, not in admission.
+ // Owners can use the shared control tier, never the final admin-only slots.
+ if(ownerRoute&&auth.hasOwnedHost(actor))return actor.role==='admin'?true:'owner';
+ return false;
 }
 function isGrowth(path,data){
  if(['/api/auth/logout','/api/auth/password','/api/auth/mfa/start','/api/auth/mfa/confirm','/api/keys/revoke','/api/leases/revoke','/api/jobs/cancel','/api/console/cancel','/api/managed-ssh/revoke','/api/managed-ssh/cancel-rotation','/api/hosts/archive','/api/identities/archive'].includes(path))return false;

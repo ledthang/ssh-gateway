@@ -14,7 +14,8 @@ const listenerOptions={requestTimeout:30000,headersTimeout:10000,keepAliveTimeou
 function gate(max=32,maxUploads=4,reserve=0){
  let active=0,uploads=0;
  return (req,res,upload=false,control=false)=>{
-  if(active>=max||!control&&active>=max-reserve||upload&&uploads>=maxUploads){res.setHeader('Connection','close');send(res,429,{error:'Too many active requests'});return false;}
+  const ceiling=control===true?max:control==='owner'?max-Math.ceil(reserve/2):max-reserve;
+  if(active>=ceiling||upload&&uploads>=maxUploads){res.setHeader('Connection','close');send(res,429,{error:'Too many active requests'});return false;}
   active++;if(upload)uploads++;
   let released=false;const release=()=>{if(released)return;released=true;active--;if(upload)uploads--;};
   res.once('finish',release);res.once('close',release);
