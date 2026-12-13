@@ -9,6 +9,8 @@ const labels=Object.freeze({
  mkdir:'Creating folder…'
 });
 
+const transferId=()=>Array.from(globalThis.crypto.getRandomValues(new Uint8Array(16)),byte=>byte.toString(16).padStart(2,'0')).join('');
+
 export function createFileRequests({api,capture,isCurrent,onChange}){
  const pending=new Map();
  function pendingFor(session){return pending.get(session);}
@@ -17,8 +19,9 @@ export function createFileRequests({api,capture,isCurrent,onChange}){
   if(!context)throw Error('Connect to a host and open Files first');
   if(!Object.hasOwn(labels,action))throw Error('Unsupported file operation');
   if(pending.has(context.session))throw Error('File operation already running');
+  const id=action==='upload'||action==='download'?transferId():null;
   const operation={
-   label:labels[action],
+   label:labels[action],transferId:id,cancelling:false,context,
    done:Promise.resolve().then(()=>{
     if(!isCurrent(context))throw Error('File context changed before dispatch');
     // Caller parameters cannot replace the bound session or SSH identity.
@@ -26,7 +29,8 @@ export function createFileRequests({api,capture,isCurrent,onChange}){
      ...extra,
      path:extra.path??context.dir,
      identity_id:context.identity,
-     session_id:context.session
+     session_id:context.session,
+     ...(id?{transfer_id:id}:{})
     });
    })
   };
@@ -35,5 +39,17 @@ export function createFileRequests({api,capture,isCurrent,onChange}){
   try{return await operation.done;}
   finally{pending.delete(context.session);onChange();}
  }
- return {run,pendingFor};
+ async function cancel(){
+  const context=capture();
+  const operation=context&&pending.get(context.session);
+  if(!operation?.transferId||operation.cancelling||!isCurrent(operation.context))return;
+  operation.cancelling=true;onChange();
+  try{
+   await api('/api/sftp/cancel',{identity_id:context.identity,session_id:context.session,transfer_id:operation.transferId});
+  }catch(error){
+   operation.cancelling=false;onChange();
+   if(pending.get(context.session)===operation&&isCurrent(operation.context))throw error;
+  }
+ }
+ return {run,pendingFor,cancel};
 }

@@ -1,0 +1,86 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict');
+const {createSftp}=require('../src/ssh/sftp');
+const {isGrowth}=require('../src/http/control');
+const turn=()=>new Promise(resolve=>setImmediate(resolve));
+const id='a'.repeat(32),otherId='b'.repeat(32),path='/fixture/transfer.txt';
+
+function fixtures(){
+ const actor={source:'session',id:1,sessionHash:'fixture-browser'},sessions=new Map(),pending=new Map(),events=[];
+ const permissions=new Set(['sftp:read','sftp:write']);
+ for(const [name,identity] of [['a',7],['b',8]]){
+  const channel={
+   stat(_path,done){done(null,{size:7});},
+   open(_path,_flags,...args){args.at(-1)(null,Buffer.from('fixture'));},
+   read(_handle,_buffer,_off,_len,_pos,done){pending.set(name+'-read',done);},
+   write(_handle,_buffer,_off,_len,_pos,done){pending.set(name+'-write',done);},
+   close(_handle,done){done();},
+   ext_openssh_hardlink(_stage,_dest,done){pending.set(name+'-publish',done);},
+   unlink(_path,done){done();},
+   end(){events.push('channel-'+name);}
+  };
+  sessions.set(name,{actor,identity,ws:{readyState:1},channel:{},conn:{
+   sftp(done){done(null,channel);},
+   end(){assert.fail('Cancellation must not stop the PTY transport');}
+  }});
+ }
+ const handler=createSftp({DIR:'/fixture',knownHosts:'/fixture',getTarget:()=>({host_id:1}),exec:()=>{},sessions,authorized:()=>true,
+  webAuth:{stillActive:()=>true,scope:(_actor,p)=>permissions.has(p),canIdentity:()=>true},required:value=>value,safeAudit:(_actor,action)=>events.push(action)});
+ const transfer=(action,session='a',transferId=id)=>handler('/api/sftp/'+action,{session_id:session,identity_id:sessions.get(session).identity,transfer_id:transferId,path,data:Buffer.from('fixture').toString('base64')},actor);
+ const cancel=(data={},principal=actor)=>handler('/api/sftp/cancel',{session_id:'a',identity_id:7,transfer_id:id,...data},principal);
+ return {transfer,cancel,actor,pending,events,sessions,permissions,handler};
+}
+
+test('only the initiating live browser session can cancel its exact SFTP transfer',async()=>{
+ const f=fixtures(),first=f.transfer('download'),second=f.transfer('download','b',otherId);
+ const cancelled=assert.rejects(first,{status:409,message:'File transfer cancelled'});
+ await turn();
+ await assert.rejects(f.cancel({}, {...f.actor,sessionHash:'other-browser'}),{status:404});
+ await assert.rejects(f.cancel({}, {source:'key',id:1}),{status:403});
+ await assert.rejects(f.cancel({identity_id:8}),{status:404});
+ await assert.rejects(f.cancel({session_id:'b'}),{status:404});
+ await assert.rejects(f.cancel({transfer_id:otherId}),{status:404});
+ await assert.rejects(f.cancel({transfer_id:'not-a-transfer-id'}),{status:400});
+ assert.equal(f.events.length,0);
+ assert.deepEqual(await f.cancel(),{ok:true});
+ await cancelled;
+ assert.equal(f.sessions.get('a').fileBusy,false);
+ assert.equal(f.sessions.get('b').fileBusy,true);
+ assert.ok(f.events.includes('channel-a'));assert.ok(!f.events.includes('channel-b'));
+ assert.equal(f.events.filter(v=>v==='sftp.transfer.cancel').length,1);
+ await assert.rejects(f.cancel(),{status:404});
+ f.pending.get('a-read')(null,0);
+ f.pending.get('b-read')(null,0);
+ assert.equal((await second).bytes,0);
+ assert.equal(isGrowth('/api/sftp/cancel',{}),false);
+});
+
+test('cancel before upload publication refuses late writes; publication cannot be cancelled once started',async()=>{
+ const f=fixtures(),staged=f.transfer('upload');
+ const cancelled=assert.rejects(staged,{status:409,message:'File transfer cancelled'});
+ await turn();
+ assert.deepEqual(await f.cancel(),{ok:true});
+ await cancelled;
+ f.pending.get('a-write')();
+ await turn();
+ assert.ok(!f.pending.has('a-publish'));
+ const later=f.transfer('upload','a',otherId);
+ await turn();f.pending.get('a-write')();await turn();
+ assert.ok(f.pending.has('a-publish'));
+ await assert.rejects(f.cancel({transfer_id:otherId}),{status:409,message:'Upload is already being published; check the destination'});
+ f.pending.get('a-publish')();
+ assert.deepEqual(await later,{ok:true,bytes:7});
+});
+
+test('a transfer cannot be cancelled with stale permissions, or cancelled when no file transfer is active',async()=>{
+ const f=fixtures();
+ await assert.rejects(f.cancel(),{status:404});
+ const transfer=f.transfer('download');
+ const denied=assert.rejects(transfer,{status:403});
+ await turn();
+ f.permissions.delete('sftp:read');
+ await assert.rejects(f.cancel(),{status:404});
+ f.handler.revoke(slot=>slot.identity===7);
+ await denied;
+ f.pending.get('a-read')(null,0);
+});

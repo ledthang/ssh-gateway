@@ -22,7 +22,9 @@ function updateFileControls(){
  const context=captureContext(),active=!!context,busy=active&&requests.pendingFor(context.session),writable=active&&hasCapability(context.identity,'sftp:write');
  for(const id of ['sftpReload','sftpHome','sftpHidden','sftpParent','sftpGo','upload','mkdir','remoteDir','uploadFile','fileSearch','fileSort'])$(id).disabled=!active||!!busy;
  for(const id of ['upload','mkdir','uploadFile'])$(id).disabled=!writable||!!busy;
- $('fileProgress').hidden=!busy;$('fileActivity').textContent=busy?.label||'';
+ $('fileProgress').hidden=!busy;$('fileActivity').textContent=busy?.cancelling?'Cancelling…':busy?.label||'';
+ const canCancel=!!busy?.transferId&&currentContext(busy.context);
+ $('fileCancel').hidden=!canCancel;$('fileCancel').disabled=!canCancel||busy.cancelling;
  const selected=chosen.size===1?[...chosen.values()][0]:null,valid=active&&!busy&&!!selected&&currentContext(selected.context);
  if(preview.open&&(!currentContext(previewFile?.context)||selected!==previewFile))closePreview();
  $('filePreview').disabled=!valid||selected.is_dir||selected.size>PREVIEW_LIMIT;
@@ -31,6 +33,10 @@ function updateFileControls(){
 }
 const requests=createFileRequests({api,capture:captureContext,isCurrent:currentContext,onChange:updateFileControls});
 const sftp=requests.run;
+$('fileCancel').onclick=async()=>{
+ try{await requests.cancel();}
+ catch(error){notice(error.message,true);}
+};
 function syncSelection(){
  state.fileSelection=chosen.size===1?[...chosen.values()][0]:null;
  renderFileSelection(chosen);
@@ -130,7 +136,7 @@ async function download(name){
   for(let i=0;i<binary.length;i++)bytes[i]=binary.charCodeAt(i);
   const url=URL.createObjectURL(new Blob([bytes],{type:'application/octet-stream'}));
   const a=node('a');a.href=url;a.download=data.filename;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
- }catch(e){if(currentContext(context))notice(e.message,true);}
+ }catch(e){if(currentContext(context))notice(e.message,e.message!=='File transfer cancelled');}
 }
 $('remoteDir').addEventListener('input',()=>{state.browseSequence++;listing=null;$('fileCrumbs').replaceChildren();setFileSelection(null);$('files').replaceChildren(node('p','Press Enter or Go to load this directory.'));});
 $('remoteDir').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();void browse();}});
@@ -161,7 +167,7 @@ $('uploadFile').addEventListener('change',async()=>{
   if(!currentContext(context))return notice('Connection or directory changed; retry the upload.',true);
   await sftp('upload',{path:remoteJoin(context.dir,file.name),data:btoa(binary)});
   if(currentContext(context)){notice('Uploaded '+file.name);await browse();}
- }catch(e){if(currentContext(context))notice(e.message,true);}
+ }catch(e){if(currentContext(context))notice(e.message,e.message!=='File transfer cancelled');}
 });
 
 export {setFileSelection,browse,resetFilePane,updateFileControls};
