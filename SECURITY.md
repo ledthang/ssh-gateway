@@ -90,7 +90,7 @@ Only authenticated human administrators can configure the provider; saved creden
 
 ## Discord user approval
 
-The Discord bridge can emit generic owner-inbox reminders only for a single mapped active administrator who is the independent current host owner. It supplies no job identifiers, command or destination data and rejects external decisions. Legacy configurations are disabled until explicitly re-enabled. Channel privacy checks do not prove audience isolation; keep the channel private and trusted. Existing messages may remain visible. Outbound configuration and connection tests are separate from approval authority.
+The Discord bridge can emit generic owner-inbox reminders only for a single mapped active human with completed account setup who is the independent current host owner, regardless of administrator role. Integration settings remain administrator-only. It supplies no job identifiers, command or destination data and rejects external decisions. Legacy configurations are disabled until explicitly re-enabled. Channel privacy checks do not prove audience isolation; keep the channel private and trusted. Existing messages may remain visible. Outbound configuration and connection tests are separate from approval authority.
 
 ## Residual risks and release gate
 
