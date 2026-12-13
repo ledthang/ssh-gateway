@@ -177,7 +177,7 @@ jobs:
       - name: Build local runtime candidate
         run: docker buildx build --platform linux/${{ matrix.arch }} --load --build-arg BUILD_REVISION="${GITHUB_SHA}" -t ssh-gateway:scan .
       - name: Scan OS and runtime libraries
-        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # 0.36.0
         with:
           image-ref: ssh-gateway:scan
           version: v0.69.3
@@ -279,7 +279,7 @@ jobs:
             echo "$arch=$IMAGE@$child" >> "$GITHUB_OUTPUT"
           done
       - name: Gate staged AMD64 digest
-        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # 0.36.0
         with:
           image-ref: ${{ steps.candidate.outputs.amd64 }}
           version: v0.69.3
@@ -292,7 +292,7 @@ jobs:
           timeout: 10m
           trivyignores: .trivyignore.yaml
       - name: Gate staged ARM64 digest
-        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # 0.36.0
         with:
           image-ref: ${{ steps.candidate.outputs.arm64 }}
           version: v0.69.3
