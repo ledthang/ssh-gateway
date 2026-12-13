@@ -66,6 +66,7 @@ Publishing a build does not certify its suitability for production.
 | [Access and MCP](docs/access.md) | Users, groups, API keys, leases and tool protocol |
 | [Command approval](docs/approval.md) | Host owner and AI approval |
 | [Operations](docs/operations.md) | Backup, restore, recovery, archival and audit |
+| [USB serial console](docs/serial-console.md) | Optional Linux Docker worker, device enrollment and physical acceptance |
 | [Architecture](docs/architecture.md) | Module boundaries and execution lifecycle |
 | [Development](docs/development.md) | Local tests, contributions and release workflow |
 | [Release readiness](docs/release-readiness.md) | Required verification before production |

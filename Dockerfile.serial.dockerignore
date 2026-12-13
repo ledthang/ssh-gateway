@@ -1,0 +1,4 @@
+*
+!Dockerfile.serial
+!serial/
+!serial/worker.py

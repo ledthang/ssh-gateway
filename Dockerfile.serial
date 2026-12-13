@@ -1,0 +1,6 @@
+FROM python:3.13-alpine@sha256:b47659d21a60135f52f162f9a9234784dcef99bdbaf6cd57c8486bfd0eddb29d
+
+WORKDIR /app
+COPY serial/worker.py ./worker.py
+USER 10002:10001
+CMD ["python3", "-I", "-B", "/app/worker.py"]

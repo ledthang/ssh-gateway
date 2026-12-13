@@ -1,0 +1,44 @@
+# Opt-in overlay for compose.example.yml on rootful native Linux Docker.
+# See docs/serial-console.md before starting the worker or attaching hardware.
+services:
+  ssh-gateway:
+    environment:
+      WEB_SECURE_COOKIE: "true"
+      SERIAL_BROWSER_ENABLED: "true"
+      SERIAL_PORT_JSON: "${SERIAL_PORT_JSON:?Set the enrolled serial port JSON}"
+    volumes:
+      - type: bind
+        source: "${SERIAL_SOCKET_DIR:?Set the private socket directory}"
+        target: /run/ssh-gateway-serial
+        read_only: true
+        bind:
+          create_host_path: false
+
+  serial-worker:
+    profiles: [serial]
+    build:
+      context: .
+      dockerfile: Dockerfile.serial
+    restart: "no"
+    stop_grace_period: 5s
+    network_mode: none
+    user: "10002:10001"
+    group_add:
+      - "${SERIAL_DEVICE_GID:?Set the enrolled TTY device group ID}"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      SERIAL_SOCKET: /run/ssh-gateway-serial/console.sock
+      SERIAL_PORT: "${SERIAL_PORT_ID:?Set the enrolled port ID}"
+      SERIAL_BAUD: "${SERIAL_BAUD:-115200}"
+      SERIAL_IDLE_SECONDS: "${SERIAL_IDLE_SECONDS:-300}"
+    devices:
+      - "${SERIAL_DEVICE:?Set the single enrolled host TTY}:/dev/gateway-console:rw"
+    volumes:
+      - type: bind
+        source: "${SERIAL_SOCKET_DIR:?Set the private socket directory}"
+        target: /run/ssh-gateway-serial
+        bind:
+          create_host_path: false
