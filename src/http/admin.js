@@ -52,7 +52,7 @@ function dispatch(method,route,d,actor,source){
    exec('DELETE FROM web_permissions WHERE identity_id=?',account.id);
    clearStanding(null,account.id);
    revoke(null,account.id);
-   revokeConsole(account.id);
+   revokeConsole(account.id,actor);
    getWebFeatures().revokeSessions(account.id,actor);
   }
   exec('INSERT INTO host_ownership(host_id,owner_id,assigned_at) VALUES(?,?,?) ON CONFLICT(host_id) DO UPDATE SET owner_id=excluded.owner_id,assigned_at=excluded.assigned_at',id,next,Date.now());
@@ -103,8 +103,8 @@ function dispatch(method,route,d,actor,source){
    if(on&&one('SELECT h.suspended FROM identities i JOIN hosts h ON h.id=i.host_id WHERE i.id=?',id)?.suspended)err('Host suspended by administrator',403);
    exec('UPDATE '+table+' SET enabled=? WHERE id=?',on,id);
   }
-  if(!on&&d.type==='host')for(const i of many('SELECT id FROM identities WHERE host_id=?',id)){clearStanding(null,i.id);revoke(null,i.id);revokeConsole(i.id);getWebFeatures().revokeSessions(i.id,actor);}
-  if(!on&&d.type==='identity'){clearStanding(null,id);revoke(null,id);revokeConsole(id);getWebFeatures().revokeSessions(id,actor);}
+  if(!on&&d.type==='host')for(const i of many('SELECT id FROM identities WHERE host_id=?',id)){clearStanding(null,i.id);revoke(null,i.id);revokeConsole(i.id,actor);getWebFeatures().revokeSessions(i.id,actor);}
+  if(!on&&d.type==='identity'){clearStanding(null,id);revoke(null,id);revokeConsole(id,actor);getWebFeatures().revokeSessions(id,actor);}
   if(!on&&d.type==='agent'){clearStanding(id,null);revoke(id,null);}
   audit(actor,'toggle.'+d.type,id);return{ok:true};
  }
