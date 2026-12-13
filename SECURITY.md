@@ -41,8 +41,7 @@ Run `npm ci --ignore-scripts` and `npm run lint` from the repository root. CI ap
 
 ## MCP command policy
 
-A valid agent credential, enabled identity grant and live lease are prerequisites;
-none are created by command approval. A hard denial takes precedence over the
+A valid agent credential and enabled identity assignment are prerequisites. Temporary access also requires a live lease; explicitly granted standing access is non-root and one-shot human-approved. Command approval never creates access. A hard denial takes precedence over the
 built-in exact read-only rules, the optional reviewer and human approvals.
 Commands containing ASCII control characters are rejected. Complex commands never
 qualify for automatic approval by the built-in classifier or reviewer; they need

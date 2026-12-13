@@ -16,19 +16,20 @@ src/
                              SFTP and telemetry
   approval/                  Versioned policy, provider transport, verdict parser,
                              Discord integration
-  services/                  Command execution, console, Discord decision bridge
+  services/                  Command execution, console, host lifecycle,
+                             Discord decision bridge
   http/                      Web/MCP listeners, admin/settings handlers,
                              response helpers and exact asset manifest
 public/assets/
   shared/                    Auth, dialogs, DOM helpers
-  workspace/                 State, explorer, terminal, file controller/model,
-                             telemetry, account
+  workspace/                 State, explorer, terminal, file controller,
+                             file model/view/requests, telemetry, account
   admin/                     State, navigation, editors, tables, resources,
                              accounts, managed SSH, console and settings
   styles/                    Ordered shared and feature stylesheet layers
 app.html / ui.html / login.html    Page markup only
 test/ / e2e/                 Unit, synthetic security and real SSH/browser tests
-bin/reset-admin.js            Local operator recovery
+bin/                         Local operator recovery and audit retention
 docs/                        Operator and developer documentation
 ```
 
@@ -38,18 +39,18 @@ The composition root constructs SQLite storage, account auth, authorization, man
 
 - Web listener authenticates sessions or scoped keys, checks same-origin/CSRF on mutations, then dispatches by route and scope. Admin actions remain server-authorized, never authorized by the UI.
 - MCP listener accepts only scoped account-owned bearer credentials, validates before and after body read, and exposes only MCP/health routes. It cannot serve Web assets or terminal upgrades.
-- Core authorization resolves live principal, account/group assignment, identity and host enabled state, key execution mode, lease and distinct standing approver. Revocation invalidates dependent state.
+- Core authorization resolves live principal, account/group assignment, identity and host enabled state, key execution mode, lease and distinct human approver for command approval. Revocation invalidates dependent state.
 - Execution validates exact command bytes, checks policy and lease, reserves a job, then uses the bounded local worker queue. AI/Discord decisions bind to the immutable request and are revalidated before dispatch. Local SSH processes run with pinned host keys.
 - Browser PTY consumes a short-lived single-use ticket, uses ssh2 transport and revalidates live access. Browser SFTP opens a channel on the exact live terminal; scoped API-key SFTP has a separate connection. Telemetry uses a bounded separate channel.
 - Approval providers and Discord are optional outbound services. Their failures never grant authorization.
 
 ## Data and lifecycle
 
-SQLite WAL database contains host/account records, principals, grants, leases, jobs, audits and encrypted provider configuration. Managed SSH keys and pinned host keys live on the private volume. Do not replay uncertain queued/running/cancelling commands on restart. Access revocation and process shutdown cannot guarantee remote process-tree termination.
+SQLite WAL database contains host/account records, principals, grants, leases, jobs, audits and encrypted provider configuration. Encrypted managed SSH keys and pinned host keys live on the private volume; independently protected master key material is required for production. Archived hosts/accounts preserve identifiers and history while removing access. Do not replay uncertain queued/running/cancelling commands on restart. Access revocation and process shutdown cannot guarantee remote process-tree termination.
 
 ## UI composition
 
-HTML pages contain markup; native modules import shared DOM/auth/dialog primitives and domain-specific state. Page entry points initialize UI. The Web listener serves only exact manifest paths; self-only script CSP prohibits inline scripts. Stylesheets preserve ordered design-system and feature layers. See [DESIGN.md](../DESIGN.md) for the current UX contract.
+HTML pages contain markup; native modules import shared DOM/auth/dialog primitives and domain-specific state. Page entry points initialize UI. The file controller owns session/path/generation and workflow state, file-model handles pure path/selection helpers, file-view renders controls and rows without executing SSH, and file-requests owns per-session in-flight requests. The Web listener serves only exact manifest paths; self-only script CSP prohibits inline scripts. Stylesheets preserve ordered design-system and feature layers. See [DESIGN.md](../DESIGN.md) for the current UX contract.
 
 ## Extending safely
 
