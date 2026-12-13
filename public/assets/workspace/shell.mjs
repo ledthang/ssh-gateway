@@ -1,5 +1,5 @@
 import {$,node} from '../shared/dom.mjs';
-import {state,hostFor} from './state.mjs';
+import {state,hostFor,hasCapability} from './state.mjs';
 import {connectIdentity} from './explorer.mjs';
 import {renderMetrics} from './telemetry.mjs';
 import {activate} from './terminal.mjs';
@@ -26,9 +26,9 @@ function closeFiles(){
  $('toggleFiles').setAttribute('aria-pressed','false');
 }
 function updateSelection(){
- const tab=connectedTab(),available=!!tab&&state.view==='terminal';
- if(!available||state.fileSession&&state.fileSession!==tab.sessionId){if(state.filesOpen||state.fileSession)closeFiles();}
- $('toggleFiles').disabled=!available;
+ const tab=connectedTab(),available=!!tab&&state.view==='terminal',filesAvailable=available&&hasCapability(tab.identity,'sftp:read');
+ if(!filesAvailable||state.fileSession&&state.fileSession!==tab.sessionId){if(state.filesOpen||state.fileSession)closeFiles();}
+ $('toggleFiles').disabled=!filesAvailable;
  updateFileControls();
  $('fileConnection').textContent=tab?.label||'No connected session';
  const active=state.tabs.get(state.current),i=state.identities.find(i=>i.id===active?.identity),h=i&&hostFor(i.host_id);
@@ -36,7 +36,7 @@ function updateSelection(){
  $('reconnect').hidden=!active||!['Failed','Disconnected'].includes(active.status);renderMetrics();
 }
 $('toggleFiles').onclick=()=>{
- const tab=connectedTab();if(!tab)return;
+ const tab=connectedTab();if(!tab||!hasCapability(tab.identity,'sftp:read'))return;
  if(state.filesOpen)closeFiles();
  else{state.filesOpen=true;state.fileSession=tab.sessionId;document.querySelector('[data-pane=files]').hidden=false;$('splitHandle').hidden=false;$('workSplit').classList.add('split-open');$('toggleFiles').setAttribute('aria-pressed','true');void browse();}
  updateSelection();
