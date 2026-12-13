@@ -4,17 +4,17 @@
 
 | Principal | Browser | SSH access |
 | --- | --- | --- |
-| Administrator | Full administration | All enabled accounts for interactive WebUI |
+| Administrator | Full administration | Direct/group SSH account assignments only |
 | User | Workspace | Direct/group SSH account assignments |
 | Service account | No login | Assigned SSH accounts via scoped API keys |
 
-Old viewer records are disabled without elevating privileges. Assign a host's SSH account once to a user or group under Access. API keys inherit their owner's assignment, never expand it. Administrators' MCP keys also require explicit assignments. Keys have selected scopes, expiry (1–365 days) and one-time display. Revoke and replace a compromised key.
+Old viewer records are disabled without elevating privileges. Assign a host's SSH account once to a user or group under Access. API keys inherit their owner's assignment, never expand it. Administrators and host owners need explicit assignments for interactive terminal, SFTP, console and MCP; role or ownership alone does not grant SSH access. Removing the last effective assignment revokes the affected account's execution state, terminal tickets, sessions, transfers and console results. Keys have selected scopes, expiry (1–365 days) and one-time display. Revoke and replace a compromised key.
 
 Scopes: `web:read`, `ssh:connect`, `sftp:read`, `sftp:write`, `mcp:call`; administrative scopes are `hosts:manage`, `users:manage`, `agents:manage`. Scope selection cannot exceed the owner's current role. Browser SFTP requires the same live authenticated terminal session; scoped API clients can use separate SFTP connections subject to their account access. The MCP listener does not accept browser cookies or standalone legacy keys.
 
 ## Host enrollment
 
-New host creation through the Web API requires a live human administrator browser session. The server records that creator as the host's owner in the same transaction as creation and audit; API keys cannot enroll hosts or supply an owner. Ownership records currently do not confer management, approval, or SSH access. Existing host records are not backfilled. Owner delegation, explicit capabilities and removal of implicit interactive administrator access remain separate pre-release work (#59); do not treat ownership metadata as an authorization boundary yet.
+New host creation through the Web API requires a live human administrator browser session. The server records that creator as the host's owner in the same transaction as creation and audit; API keys cannot enroll hosts or supply an owner. Ownership records currently do not confer management, approval, or SSH access. Existing host records are not backfilled. Owner delegation, explicit per-capability assignments and scoped management/inventory remain separate pre-release work (#59); do not treat ownership metadata as a management authorization boundary yet. The administrative inventory still lists resources for management, not as evidence of permission to connect.
 
 ## Execution policy
 
