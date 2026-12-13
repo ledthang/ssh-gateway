@@ -1,5 +1,10 @@
 FROM python:3.13-alpine@sha256:b47659d21a60135f52f162f9a9234784dcef99bdbaf6cd57c8486bfd0eddb29d
 
+# The worker uses only the standard library. Remove the base image's installer,
+# bundled bootstrap wheel and third-party libraries from the runtime filesystem.
+RUN rm -rf /usr/local/lib/python3.13/site-packages /usr/local/lib/python3.13/ensurepip \
+ && rm -f /usr/local/bin/pip /usr/local/bin/pip3 /usr/local/bin/pip3.13
+
 WORKDIR /app
 COPY serial/worker.py ./worker.py
 USER 10002:10001

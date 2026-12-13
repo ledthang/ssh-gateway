@@ -62,7 +62,9 @@ done
 test "$ready" = 1
 "${compose[@]}" up -d --no-build serial-worker
 "${compose[@]}" exec -T serial-worker python3 -I -c '
-import os
+import fcntl, importlib.util, os, select, socket, termios
+for name in ("pip", "ensurepip", "setuptools", "msgpack", "urllib3"):
+    assert importlib.util.find_spec(name) is None, name
 assert (os.getuid(), os.getgid()) == (10002, 10001)
 assert 65534 in os.getgroups()
 with open("/proc/self/status") as f:

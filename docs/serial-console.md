@@ -21,7 +21,7 @@ docker compose --env-file .env.serial -f compose.example.yml -f compose.serial.y
 docker compose --env-file .env.serial -f compose.example.yml -f compose.serial.yml up -d --build --no-deps serial-worker
 ```
 
-The worker has no network, published ports, privilege, or capability additions. Only it receives the one device with read/write permission. The gateway mounts only the private socket directory, read-only. A human administrator who signed in with MFA must explicitly grant the port in Administration → Users. The recipient signs in with MFA and selects Serial console → Connect serial. Neither administrator nor SSH permissions imply a serial grant.
+The worker uses only the Python standard library and ships without package installers or third-party Python libraries. It has no network, published ports, privilege, or capability additions. Only it receives the one device with read/write permission. The gateway mounts only the private socket directory, read-only. A human administrator who signed in with MFA must explicitly grant the port in Administration → Users. The recipient signs in with MFA and selects Serial console → Connect serial. Neither administrator nor SSH permissions imply a serial grant.
 
 ## Unplug, worker failure, and rollback
 
