@@ -2,6 +2,7 @@
 
 const net=require('node:net');
 const {isAbsolute}=require('node:path');
+const {isSerialEnrollment}=require('./serial-access');
 
 const MAX_QUEUE=16*1024,MAX_READ=64*1024,MAX_STATUS=12,AUTH_CHECK_MS=250,HANDSHAKE_MS=2000;
 const PORT=/^[a-z0-9][a-z0-9_-]{0,31}$/;
@@ -12,11 +13,11 @@ const statuses=new Map([
 
 // socketPath and portId come from trusted deployment configuration. This
 // transport has no browser or MCP entry point and never reconnects itself.
-function openSerialLink({socketPath,portId,authorized,onOutput,onClose=()=>{},
+function openSerialLink({socketPath,portId,enrollment,authorized,onOutput,onClose=()=>{},
  connect=options=>net.createConnection(options),handshakeMs=HANDSHAKE_MS}){
  if(typeof socketPath!=='string'||!isAbsolute(socketPath)||Buffer.byteLength(socketPath)>100||socketPath.includes('\0')||
     typeof portId!=='string'||portId!==portId.trim()||!PORT.test(portId)||
-    typeof authorized!=='function'||typeof onOutput!=='function'){
+    !isSerialEnrollment(enrollment)||typeof authorized!=='function'||typeof onOutput!=='function'){
   throw TypeError('Invalid serial link configuration');
  }
  let socket,opened=false,closed=false,outputEnabled=false,timer,monitor,resolve,reject,status=Buffer.alloc(0);
@@ -90,7 +91,7 @@ function openSerialLink({socketPath,portId,authorized,onOutput,onClose=()=>{},
   socket.on('close',()=>finish(opened?'disconnected':'worker-offline'));
   socket.on('data',data);
   socket.once('connect',()=>{
-   if(access())socket.write('OPEN '+portId+'\n');
+   if(access())socket.write('OPEN '+portId+' '+enrollment+'\n');
   });
   monitor=setInterval(access,AUTH_CHECK_MS);monitor.unref();
   timer=setTimeout(()=>finish('timeout'),handshakeMs);timer.unref();

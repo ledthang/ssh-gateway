@@ -1,5 +1,6 @@
 """Local Linux serial transport. No HTTP, shell subprocesses or browser auth."""
 import fcntl
+import json
 import os
 import re
 import select
@@ -11,11 +12,27 @@ import time
 from pathlib import Path
 
 BUFFER_SIZE = 16 * 1024
-MAX_HELLO = 64
+PORT = re.compile(r"[a-z0-9][a-z0-9_-]{0,31}")
+ENROLLMENT = re.compile(r"[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}")
+# OPEN, separators, maximum port ID, UUIDv4 and terminating LF.
+MAX_HELLO = len(b"OPEN ") + 32 + 1 + 36 + 1
 HELLO_TIMEOUT = 1.0
 BAUDS = {str(n): getattr(termios, f"B{n}") for n in (9600, 19200, 38400, 57600, 115200)}
 CLOSED = select.POLLHUP | select.POLLERR | select.POLLNVAL
 PEER_EOF = select.POLLRDHUP
+
+
+def load_port_config(raw):
+    if not isinstance(raw, str) or len(raw) > 1024:
+        raise ValueError("invalid port configuration")
+    entry = json.loads(raw)
+    if (not isinstance(entry, dict) or set(entry) != {"id", "label", "enrollment"}
+            or not isinstance(entry["id"], str) or not PORT.fullmatch(entry["id"])
+            or not isinstance(entry["enrollment"], str) or not ENROLLMENT.fullmatch(entry["enrollment"])
+            or not isinstance(entry["label"], str) or not re.fullmatch(r"[ -~]{1,64}", entry["label"])
+            or not entry["label"].strip()):
+        raise ValueError("invalid port configuration")
+    return entry["id"], entry["enrollment"]
 
 
 def device_identity(info):
@@ -55,14 +72,14 @@ def reply(peer, status):
 
 
 class Worker:
-    def __init__(self, socket_path, device, port, baud, idle_seconds):
-        if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,31}", port):
-            raise ValueError("invalid configured port ID")
+    def __init__(self, socket_path, device, port, enrollment, baud, idle_seconds):
+        if not PORT.fullmatch(port) or not ENROLLMENT.fullmatch(enrollment):
+            raise ValueError("invalid configured port or enrollment")
         self.socket_path = Path(socket_path)
         self.device = Path(device)
         if not self.socket_path.is_absolute() or not self.device.is_absolute():
             raise ValueError("paths must be absolute")
-        self.hello = f"OPEN {port}\n".encode("ascii")
+        self.hello = f"OPEN {port} {enrollment}\n".encode("ascii")
         self.baud = BAUDS[baud]
         self.ready_line = f"READY {baud}".encode("ascii")
         if not 0 < idle_seconds <= 3600:
@@ -274,7 +291,7 @@ class Worker:
                     hello.extend(chunk)
                     if chunk and b"\n" not in hello and len(hello) < MAX_HELLO:
                         continue
-                    other.send(b"BUSY\n")
+                    other.send(b"BUSY\n" if hello == self.hello else b"INVALID\n")
                 except BlockingIOError:
                     continue
                 except OSError:
@@ -324,8 +341,9 @@ def main():
     try:
         if os.geteuid() == 0:
             raise ValueError("must not run as root")
+        port, enrollment = load_port_config(os.environ["SERIAL_PORT_JSON"])
         worker = Worker(
-            os.environ["SERIAL_SOCKET"], "/dev/gateway-console", os.environ["SERIAL_PORT"],
+            os.environ["SERIAL_SOCKET"], "/dev/gateway-console", port, enrollment,
             os.environ.get("SERIAL_BAUD", "115200"), int(os.environ.get("SERIAL_IDLE_SECONDS", "300")),
         )
         signal.signal(signal.SIGTERM, worker.stop)

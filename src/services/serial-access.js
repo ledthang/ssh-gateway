@@ -6,6 +6,7 @@ const {err,num}=require('../core/validation');
 
 const PORT=/^[a-z0-9][a-z0-9_-]{0,31}$/;
 const GENERATION=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+const isSerialEnrollment=value=>typeof value==='string'&&value.length===36&&GENERATION.test(value);
 const TICKET=/^sgs_[A-Za-z0-9_-]{43}$/;
 const TICKET_TTL=15000,MAX_TICKETS=128;
 
@@ -17,7 +18,7 @@ function loadSerialPort(value){
  try{entry=JSON.parse(value);}catch{invalid();}
  if(!entry||typeof entry!=='object'||Array.isArray(entry)||Object.keys(entry).length!==3||
     typeof entry.id!=='string'||entry.id!==entry.id.trim()||!PORT.test(entry.id)||
-    typeof entry.enrollment!=='string'||entry.enrollment!==entry.enrollment.trim()||!GENERATION.test(entry.enrollment)||
+    !isSerialEnrollment(entry.enrollment)||
     typeof entry.label!=='string'||entry.label.length>64||/[^\x20-\x7e]/.test(entry.label)||!entry.label.trim())invalid();
  return Object.freeze({id:entry.id,label:entry.label.trim(),enrollment:entry.enrollment});
 }
@@ -101,4 +102,4 @@ function createSerialAccess({db,one,exec,transaction,audit,hash,retention,webAut
  }
  return Object.freeze({visiblePort,manage,setGrant,stillAuthorized,issueTicket,consumeTicket});
 }
-module.exports={loadSerialPort,createSerialAccess};
+module.exports={loadSerialPort,createSerialAccess,isSerialEnrollment};
