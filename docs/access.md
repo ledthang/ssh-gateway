@@ -12,6 +12,10 @@ Old viewer records are disabled without elevating privileges. Assign a host's SS
 
 Scopes: `web:read`, `ssh:connect`, `sftp:read`, `sftp:write`, `mcp:call`; administrative scopes are `hosts:manage`, `users:manage`, `agents:manage`. Scope selection cannot exceed the owner's current role. Browser SFTP requires the same live authenticated terminal session; scoped API clients can use separate SFTP connections subject to their account access. The MCP listener does not accept browser cookies or standalone legacy keys.
 
+## Host enrollment
+
+New host creation through the Web API requires a live human administrator browser session. The server records that creator as the host's owner in the same transaction as creation and audit; API keys cannot enroll hosts or supply an owner. Ownership records currently do not confer management, approval, or SSH access. Existing host records are not backfilled. Owner delegation, explicit capabilities and removal of implicit interactive administrator access remain separate pre-release work (#59); do not treat ownership metadata as an authorization boundary yet.
+
 ## Execution policy
 
 After adding a service account, create an API key with `mcp:call`, save the credential securely, then grant SSH access to its owning account or group. In that account's Access tab select the key and configure its execution policy:
