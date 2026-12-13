@@ -49,6 +49,11 @@ db.exec('CREATE INDEX IF NOT EXISTS jobs_lease_id ON jobs(lease_id); CREATE INDE
 db.exec('CREATE TABLE IF NOT EXISTS command_reviews(job_id TEXT PRIMARY KEY REFERENCES jobs(id),policy_revision TEXT NOT NULL,settings_revision INTEGER NOT NULL,binding TEXT NOT NULL,classification TEXT NOT NULL,risk_score INTEGER,reason TEXT NOT NULL,auto_approved INTEGER NOT NULL DEFAULT 0)');
 db.exec('CREATE TABLE IF NOT EXISTS discord_decisions(job_id TEXT PRIMARY KEY REFERENCES jobs(id),revision INTEGER NOT NULL,user_id INTEGER NOT NULL,discord_id TEXT NOT NULL,channel_id TEXT NOT NULL,binding TEXT NOT NULL)');
 db.exec("CREATE TABLE IF NOT EXISTS console_jobs(id TEXT PRIMARY KEY,identity_id INTEGER,command TEXT,status TEXT,created INTEGER,stdout TEXT,stderr TEXT,exit_code INTEGER,completed INTEGER)");
+// Console results are credential-bound and never survive a process restart.
+for(const [column,type] of [['owner_id','INTEGER'],['credential_source','TEXT'],['credential_ref','TEXT'],['result_revoked','INTEGER NOT NULL DEFAULT 0']]){
+ if(!db.prepare('PRAGMA table_info(console_jobs)').all().some(x=>x.name===column))db.exec('ALTER TABLE console_jobs ADD COLUMN '+column+' '+type);
+}
+db.exec("UPDATE console_jobs SET result_revoked=1,stdout=NULL,stderr=NULL,credential_ref=NULL");
 // Replaying an uncertain execution on restart is unsafe: require explicit resubmission.
 db.exec("UPDATE jobs SET status='interrupted' WHERE status IN ('queued','running','cancelling');");
 db.exec("UPDATE console_jobs SET status='interrupted' WHERE status IN ('queued','running','cancelling');");

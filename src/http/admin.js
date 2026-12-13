@@ -1,27 +1,9 @@
 'use strict';
 const path=require('node:path');
 const {createHostLifecycle}=require('../services/host-lifecycle');
-function createAdminAPI({one,many,exec,audit,transaction,uuid,hash,err,str,num,webAuth,managed,target,activeAgent,allowed,humanAdmin,standingReviewer,validJob,executionPolicies,clearStanding,revoke,revokeLease,invalidCommand,hardDenied,manualApproval,running,terminate,execute,cancelJob,consoleTarget,runConsoleCommand,cancelConsole,revokeConsole,getWebFeatures}){
+function createAdminAPI({one,many,exec,audit,transaction,uuid,hash,err,str,num,webAuth,managed,target,activeAgent,allowed,humanAdmin,standingReviewer,validJob,executionPolicies,clearStanding,revoke,revokeLease,invalidCommand,hardDenied,manualApproval,running,terminate,execute,cancelJob,revokeConsole,getWebFeatures}){
 const lifecycle=createHostLifecycle({one,many,exec,audit,transaction,str,num,err,managed,clearStanding,revoke,revokeConsole,getWebFeatures});
 function adminAPI(method,route,d,actor='admin',source=null){
- if(method==='POST'&&route==='/api/console/execute'){
-  const identity=num(d.identity_id),command=str(d.command,4096);
-  if(!consoleTarget(identity))err('Host or SSH identity disabled',403);
-  const count=one("SELECT COUNT(*) n FROM console_jobs WHERE status IN ('queued','running','cancelling')").n;
-  if(count>=4)err('Too many simultaneous console jobs',429);
-  const id=uuid();
-  exec("INSERT INTO console_jobs(id,identity_id,command,status,created) VALUES (?,?,?,'queued',?)",id,identity,command,Date.now());
-  audit('admin','console.request',id);
-  void runConsoleCommand(id);
-  return{job_id:id,status:'queued'};
- }
- if(method==='POST'&&route==='/api/console/cancel')return cancelConsole(str(d.job_id,80));
- if(method==='GET'&&route.startsWith('/api/console/jobs/')){
-  const id=str(route.slice('/api/console/jobs/'.length),80);
-  const j=one('SELECT id,status,stdout,stderr,exit_code,created,completed FROM console_jobs WHERE id=?',id);
-  if(!j)err('Console job not found',404);
-  return j;
- }
  if(method==='GET'&&route==='/api/state')return {
   hosts:many('SELECT * FROM hosts WHERE archived=0'),identities:many('SELECT id,host_id,username,enabled FROM identities WHERE archived=0'),
   agents:many('SELECT a.id,a.name,a.enabled,k.id key_id,k.user_id,k.name key_name,k.expires key_expires,k.revoked key_revoked,u.username owner_name FROM agents a JOIN web_keys k ON k.agent_id=a.id JOIN web_users u ON u.id=k.user_id'),grants:executionPolicies(),

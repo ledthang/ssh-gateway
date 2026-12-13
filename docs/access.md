@@ -56,3 +56,5 @@ The inventory endpoint `/api/state` gives administrator API keys with `web:read`
 
 
 Command admission is limited to 50 outstanding jobs and 60 requests/minute per agent, plus 500 outstanding jobs and 300 requests/minute across the gateway. These are engineering guardrails, not throughput guarantees.
+
+Administrative noninteractive console jobs are scoped to the exact initiating administrator session or API key with ssh:connect. A different login or key cannot read or cancel them. Logout, key revocation, role change, host disable and restart invalidate result access; running local processes are terminated on revocation checks. Access is audited by account. Remote descendants may survive local cancellation.

@@ -2,7 +2,7 @@
 const http=require('node:http'),fs=require('node:fs');
 const {readWithLimit,send,listenerOptions,gate,configureListener}=require('./response');
 const {LOGIN_UI,ADMIN_UI,APP_UI,publicAssets}=require('./assets');
-function createWeb({one,many,webAuth,audit,managed,accessRequests,adminAPI,getWebFeatures,handleSettings,buildVersion}){
+function createWeb({one,many,webAuth,audit,managed,accessRequests,adminAPI,getWebFeatures,handleSettings,buildVersion,consoleAPI}){
 const admit=gate();
 const server=configureListener(http.createServer(listenerOptions,async(req,res)=>{
  try {
@@ -95,13 +95,7 @@ const server=configureListener(http.createServer(listenerOptions,async(req,res)=
    }
    return send(res,200,adminAPI(req.method,pathname,data,'user:'+approver.id));
   }
-  // Legacy non-interactive console jobs are not yet owner-scoped.
-  // Until they are, limit their management to administrators.
-  if(pathname.startsWith('/api/console/')&&actor.role!=='admin')return send(res,403,{error:'Admin-only console API'});
-  if(req.method==='POST'&&pathname.startsWith('/api/console/')&&data.identity_id!==undefined&&!webAuth.canIdentity(actor,data.identity_id))
-   return send(res,403,{error:'SSH identity not granted'});
-  if(req.method==='GET'&&pathname.startsWith('/api/console/jobs/')&&actor.role!=='admin')
-   return send(res,403,{error:'Admin-only console history'});
+  if(pathname.startsWith('/api/console/'))return send(res,200,consoleAPI(req.method,pathname,data,actor));
   if(pathname.startsWith('/api/managed-ssh/')){
    if(req.method!=='POST')return send(res,405,{error:'POST required'});
    return send(res,200,await managed.handle(pathname,data,actor));
