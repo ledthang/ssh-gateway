@@ -2,7 +2,7 @@ import {$,node} from '../shared/dom.mjs';
 import {UI} from '../shared/dialog.mjs';
 import {api,notice} from './state.mjs';
 
-const dialog=$('hostSettings'),form=$('hostShareForm');
+const dialog=$('hostSettings'),form=$('hostShareForm'),recoveryForm=$('recoveryForm'),recoverySettings=$('recoverySettings');
 const labels=[['ssh:connect','Terminal',1],['sftp:read','Read files',2],['sftp:write','Write files',4],['mcp:call','MCP',8]];
 let context=null;
 const account=$('shareAccount'),recipient=$('shareRecipient');
@@ -87,6 +87,17 @@ function credentialPanel(current,key=null){
 }
 function render(data){
  credentialPanel(context);
+ const recovery=data.recovery;
+ recoverySettings.hidden=!recovery;
+ if(recovery){
+  for(const [kind,id] of [['kvm','recoveryKvm'],['hypervisor','recoveryHypervisor']]){
+   $(id+'Row').hidden=!recovery.available.includes(kind);
+   $(id).checked=recovery[kind];
+  }
+  $('recoveryNoConsoles').hidden=!!recovery.available.length;
+  $('recoveryNotes').value=recovery.notes;
+  $('recoveryShared').checked=recovery.shared;
+ }
  const priorAccount=account.value,priorRecipient=recipient.value;
  $('hostSettingsTitle').textContent=data.host.name+' — Host Settings';
  $('hostSettingsOwner').textContent='Owner: '+data.host.owner_name;
@@ -113,7 +124,7 @@ function render(data){
  }
  sync();
 }
-function busy(value){for(const element of dialog.querySelectorAll('section button,form input,form select,form button,#hostShareRows button'))element.disabled=value||element.dataset.unavailable==='true'; if(context)context.busy=value;}
+function busy(value){for(const element of dialog.querySelectorAll('section button,form input,form select,form button,form textarea,#hostShareRows button'))element.disabled=value||element.dataset.unavailable==='true'; if(context)context.busy=value;}
 async function fetchSettings(current){
  const data=await api('/api/hosts/settings?host_id='+current.host);
  if(context!==current||!dialog.open)return false;
@@ -140,5 +151,16 @@ form.onsubmit=async event=>{
  if(!capabilities.length)return error('Select at least one capability, or revoke the share.');
  await mutate(current,{...selected(),enabled:true,capabilities});
 };
+recoveryForm.onsubmit=async event=>{
+ event.preventDefault();
+ const current=context;if(!current?.data?.recovery||current.busy)return;
+ const payload={host_id:current.host,notes:$('recoveryNotes').value,shared:$('recoveryShared').checked,kvm:$('recoveryKvm').checked,hypervisor:$('recoveryHypervisor').checked};
+ busy(true);error('');
+ try{
+  await api('/api/hosts/recovery',payload);
+  if(await fetchSettings(current))error('Recovery settings saved.');
+ }catch(e){if(context===current&&dialog.open)error(e.message);}
+ finally{if(context===current&&dialog.open)busy(false);}
+};
 $('closeHostSettings').onclick=()=>dialog.close();
-dialog.addEventListener('close',()=>{context=null;credentials.replaceChildren();account.replaceChildren();recipient.replaceChildren();form.hidden=true;$('hostShareRows').replaceChildren();});
+dialog.addEventListener('close',()=>{context=null;recoverySettings.hidden=true;recoverySettings.open=false;recoveryForm.reset();credentials.replaceChildren();account.replaceChildren();recipient.replaceChildren();form.hidden=true;$('hostShareRows').replaceChildren();});

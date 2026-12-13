@@ -115,6 +115,7 @@ function createHostLifecycle({
         audit(actor, 'identity.archive', account.id);
       }
       if (record) {
+        exec('DELETE FROM host_recovery WHERE host_id=?',record.id);
         exec('UPDATE hosts SET enabled=0,archived=1 WHERE id=?', record.id);
         audit(actor, 'host.archive', record.id);
       }

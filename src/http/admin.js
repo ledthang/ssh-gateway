@@ -55,6 +55,7 @@ function dispatch(method,route,d,actor,source){
    revokeConsole(account.id,actor);
    getWebFeatures().revokeSessions(account.id,actor);
   }
+  exec('DELETE FROM host_recovery WHERE host_id=?',id);
   exec('INSERT INTO host_ownership(host_id,owner_id,assigned_at) VALUES(?,?,?) ON CONFLICT(host_id) DO UPDATE SET owner_id=excluded.owner_id,assigned_at=excluded.assigned_at',id,next,Date.now());
   audit(actor,'host.owner.transfer',JSON.stringify({host_id:id,previous_owner_id:prior,owner_id:next,shares_reset:true}));
   return {host_id:id,owner_id:next,previous_owner_id:prior,shares_reset:true};

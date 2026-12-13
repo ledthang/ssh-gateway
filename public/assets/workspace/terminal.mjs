@@ -3,21 +3,24 @@ import {state,notice,api,identity,hostFor} from './state.mjs';
 import {showView,closeFiles,updateSelection} from './shell.mjs';
 import {selectIdentity} from './explorer.mjs';
 import {renderMetrics,requestMetrics} from './telemetry.mjs';
+import {openRecovery,recoveryDetails} from './recovery.mjs';
 import {connectionFailure,nativeSshCommand} from './terminal-diagnostics.mjs';
 
 const diagnostics=$('connectionDiagnostics');
-let detailsTab=null;
+let detailsTab=null,detailsGeneration=0;
 function detailsContext(){
  const tab=state.tabs.get(state.current);
  if(state.view!=='terminal'||!tab?.failure)return null;
  const account=state.identities.find(({id})=>id===tab.identity);
  if(!account?.enabled||!account.capabilities.includes('ssh:connect')||account.host_id!==tab.hostId)return null;
  const host=hostFor(account.host_id);
- if(!host?.enabled)return null;
+ if(!host?.enabled||host.suspended)return null;
  const command=nativeSshCommand(account,host);
  return {tab,command:tab.failure.stage!=='host_trust'&&command===tab.attemptCommand?command:null};
 }
 function clearDetails(){
+ detailsGeneration++;
+ $('connectionRecovery').hidden=true;
  $('connectionTarget').textContent='';
  $('connectionFailure').value='';
  $('nativeSshCommand').value='';
@@ -36,9 +39,20 @@ function updateConnectionDetails(){
  $('nativeSshCommand').value=command||'';
 }
 diagnostics.addEventListener('close',()=>{if(!diagnostics.open){detailsTab=null;clearDetails();}});
-$('connectionDetails').onclick=()=>{
+$('connectionDetails').onclick=async()=>{
  const context=detailsContext();if(!context||diagnostics.open)return;
  detailsTab=context.tab;clearDetails();diagnostics.showModal();updateConnectionDetails();
+ const generation=detailsGeneration;
+ try{
+  const recovery=await recoveryDetails(context.tab.hostId);
+  if(diagnostics.open&&detailsGeneration===generation&&detailsContext()?.tab===context.tab)$('connectionRecovery').hidden=!recovery?.configured;
+ }catch{/* Diagnostics remain usable if the optional recovery settings cannot be read. */}
+};
+$('connectionRecovery').onclick=()=>{
+ const context=detailsContext();
+ if(!diagnostics.open||!context||context.tab!==detailsTab)return;
+ diagnostics.close();
+ void openRecovery(context.tab.hostId);
 };
 async function copyDetails(field,command=false){
  const context=detailsContext();

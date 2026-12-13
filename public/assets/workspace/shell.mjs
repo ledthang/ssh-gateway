@@ -4,6 +4,7 @@ import {connectIdentity} from './explorer.mjs';
 import {renderMetrics} from './telemetry.mjs';
 import {activate,updateConnectionDetails} from './terminal.mjs';
 import {browse,resetFilePane,updateFileControls} from './files.mjs';
+import {updateRecovery} from './recovery.mjs';
 import {refreshMyKeys} from './account.mjs';
 
 function showView(view){
@@ -33,7 +34,7 @@ function updateSelection(){
  $('fileConnection').textContent=tab?.label||'No connected session';
  const active=state.tabs.get(state.current),i=state.identities.find(i=>i.id===active?.identity),h=i&&hostFor(i.host_id);
  $('sessionEndpoint').textContent=available&&h?h.address+':'+h.port:'';
- $('reconnect').hidden=!active||!['Failed','Disconnected'].includes(active.status);updateConnectionDetails();renderMetrics();
+ $('reconnect').hidden=!active||!['Failed','Disconnected'].includes(active.status);updateConnectionDetails();updateRecovery();renderMetrics();
 }
 $('toggleFiles').onclick=()=>{
  const tab=connectedTab();if(!tab||!hasCapability(tab.identity,'sftp:read'))return;
