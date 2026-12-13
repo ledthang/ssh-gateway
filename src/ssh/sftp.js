@@ -3,6 +3,7 @@ const path=require('node:path');
 const {WebSocket}=require('ws');
 const {promiseSSH}=require('./connection');
 const {actorName}=require('../core/principal');
+const {uploadNewFile}=require('./upload');
 const MAX_FILE=8*1024*1024,MAX_ENTRIES=10000,MAX_LIST_BYTES=4*1024*1024;
 const fail=(message,status)=>Object.assign(Error(message),{status});
 function validateRemotePath(value) {
@@ -63,9 +64,10 @@ function createSftp({DIR,knownHosts,getTarget,exec,sessions,authorized,webAuth,r
         throw Object.assign(new Error('Invalid upload data'), { status: 400 });
       const bytes = Buffer.from(body.data, 'base64');
       if (bytes.length > MAX_FILE) throw Object.assign(new Error('File size limit exceeded'), { status: 413 });
-      await runSftp(sftp => call(sftp, 'writeFile', remotePath, bytes));
+      const {cleanupPending}=await runSftp(sftp=>uploadNewFile({sftp,call,guard,remotePath,bytes}));
       safeAudit(actorName(actor), 'sftp.upload', identity);
-      return { ok: true, bytes: bytes.length };
+      if(cleanupPending)safeAudit(actorName(actor),'sftp.upload.cleanup_pending',identity);
+      return {ok:true,bytes:bytes.length,...(cleanupPending?{cleanup_pending:true}:{})};
     }
     if (action === 'download') {
       const result = await runSftp(async sftp => {
