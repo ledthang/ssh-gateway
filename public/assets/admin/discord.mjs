@@ -14,6 +14,8 @@ function showDiscord(state){
  discordState=state;$('discordMode').value=state.configured?'enabled':'disabled';
  $('discordGuild').value=state.guild_id;$('discordChannel').value=state.channel_id;$('discordWeb').value=state.web_url;
  $('discordApprovers').value=state.approvers.map(a=>a.discord_id+' = '+a.username).join('\n');
+ $('discordDestination').checked=state.disclose_destination===true;
+ $('discordCleanup').textContent=state.cleanup_pending||state.delivery_uncertain?'Retirement pending: '+state.cleanup_pending+' known messages; '+state.delivery_uncertain+' uncertain deliveries. Review old channels manually if credentials changed.':'';
  $('discordDisclose').value=state.disclose.join('\n');$('discordToken').value='';discordControls();
 }
 async function discordTask(fn){
@@ -27,6 +29,7 @@ $('discordForm').onsubmit=e=>{
  const enabled=$('discordMode').value==='enabled',data={revision:discordState.revision,enabled};
  if(enabled){data.guild_id=$('discordGuild').value.trim();data.channel_id=$('discordChannel').value.trim();data.web_url=$('discordWeb').value.trim();
   data.approvers=$('discordApprovers').value.split('\n').filter(v=>v.trim()).map(v=>{const [discord_id,username,...rest]=v.split('=');return {discord_id:discord_id.trim(),username:rest.length?'':username?.trim()||''};});
+  data.disclose_destination=$('discordDestination').checked;
   data.disclose=$('discordDisclose').value.split('\n').filter(v=>v.trim());if($('discordToken').value)data.token=$('discordToken').value;
  }
  $('discordToken').value='';void discordTask(async()=>{showDiscord(await api('/api/settings/discord',data));return 'User approval saved.';});

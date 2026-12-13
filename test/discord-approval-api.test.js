@@ -30,7 +30,7 @@ test('Discord configuration and shared approval dispatch use live human authoriz
   assert.equal((await get(route,{Authorization:'Bearer '+token})).status,403);
   assert.equal((await post(route,{enabled:false,revision:0},{cookie})).status,403);
   const command='systemctl restart example.service';
-  const save=await post(route,{enabled:true,revision:0,guild_id:guild,channel_id:channel,approvers:[{discord_id:person,username:'admin'}],disclose:[command],token:secret},headers);
+  const save=await post(route,{enabled:true,revision:0,guild_id:guild,channel_id:channel,approvers:[{discord_id:person,username:'admin'}],disclose:[command],disclose_destination:true,token:secret},headers);
   assert.equal(save.status,200);const state=await save.json();assert.equal(state.has_token,true);assert.equal(Object.hasOwn(state,'token'),false);
   assert.ok(!(await (await get(route,headers)).text()).includes(secret));
   assert.equal((await post(route,{enabled:false,revision:0},headers)).status,409);

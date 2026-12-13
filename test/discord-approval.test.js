@@ -18,7 +18,7 @@ function fixture(t){
  const job={id:jobId,status:'pending',binding:'immutable-request',owner_id:2,command:'systemctl restart example.service',target:'operator@example',requester:'fixture-key',expires:Date.now()+60000,reason:'human review'};
  db.prepare('INSERT INTO jobs VALUES(?,?,?,?)').run(job.id,job.status,Date.now()-5000,job.expires);
  let socket,active=true,privacy=true,callbacksFail=false,decisions=0;const calls=[];
- const cfg={revision:0,enabled:true,guild_id:guild,channel_id:channel,web_url:'https://gateway.example.com',approvers:[{discord_id:person,username:'admin'}],disclose:[job.command],token:credential};
+ const cfg={revision:0,enabled:true,guild_id:guild,channel_id:channel,web_url:'https://gateway.example.com',approvers:[{discord_id:person,username:'admin'}],disclose:[job.command],disclose_destination:true,token:credential};
  const transport=async(token,method,route,body)=>{
   calls.push({method,route,body});
   if(route==='/users/@me')return {id:bot,bot:true};
@@ -38,13 +38,14 @@ function fixture(t){
 }
 const settle=()=>new Promise(resolve=>setImmediate(resolve));
 test('explicit disclosure only; arbitrary and compound commands are never sent or actionable',()=>{
- const config={disclose:['systemctl restart example.service'],web_url:'https://gateway.example.com'};
+ const config={disclose:['systemctl restart example.service'],disclose_destination:true,web_url:'https://gateway.example.com'};
  const base={id:jobId,expires:Date.now()+60000,target:'secret-target',requester:'secret-requester'};
  for(const command of ['cat /etc/shadow','echo token=secret','systemctl restart example.service; id','systemctl restart other.service']){
   const n=notification({...base,command},config);assert.equal(n.exact,false);assert.ok(!n.payload.content.includes(command));assert.ok(!n.payload.content.includes(base.target));assert.ok(!JSON.stringify(n.payload.components).includes('Approve once'));
  }
  assert.equal(allowedCommand('systemctl restart example.service\n'),false);
  const n=notification({...base,command:config.disclose[0]},config);assert.equal(n.exact,true);assert.ok(n.payload.content.includes(config.disclose[0]));assert.deepEqual(n.payload.allowed_mentions,{parse:[]});
+ const opaque=notification({...base,command:config.disclose[0]},{...config,disclose_destination:false});assert.equal(opaque.exact,false);assert.ok(!opaque.payload.content.includes(base.target));assert.ok(!n.payload.content.includes(base.requester));
  assert.equal(privateChannel(channelInfo,{channel_id:channel,guild_id:guild}),true);
  assert.equal(privateChannel({...channelInfo,permission_overwrites:[]},{channel_id:channel,guild_id:guild}),false);
 });
@@ -55,6 +56,7 @@ test('settings encrypt token, reject stale revisions and revoke old buttons on d
  assert.ok(!JSON.stringify(f.db.prepare('SELECT * FROM discord_settings').get()).includes(credential));
  assert.throws(()=>f.service.save(f.cfg),/changed/);
  f.service.save({revision:1,enabled:false});f.service.changed();
+ assert.equal(f.service.summary().cleanup_pending,1);await f.service.tick();assert.equal(f.service.summary().cleanup_pending,0);
  assert.equal(f.service.summary().enabled,false);assert.equal(f.service.summary().has_token,true);assert.equal(f.service.authorizedDecision(decision),false);
  f.service.save({revision:2,enabled:false,token:null});assert.equal(f.service.summary().has_token,false);
 });
