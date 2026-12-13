@@ -71,7 +71,6 @@ const server=configureListener(http.createServer(listenerOptions,async(req,res)=
    // Disabling an account or changing its privileges disconnects live SSH sessions.
    if(req.method==='POST'&&pathname==='/api/keys/revoke')getWebFeatures().revokeCredential({source:'key',key_id:data.id},actorName(actor));
    if(req.method==='POST'&&['/api/users/update','/api/users/reset'].includes(pathname))getWebFeatures().revokeUserSessions(data.id,actorName(actor));
-   if(req.method==='POST'&&['/api/users/grant','/api/groups/member'].includes(pathname))getWebFeatures().revokeUserSessions(null,actorName(actor));
    return send(res,200,result);
   }
   const scope=pathname.startsWith('/api/sftp/')?(pathname==='/api/sftp/list'||pathname==='/api/sftp/stat'||pathname==='/api/sftp/download'?'sftp:read':'sftp:write'):
