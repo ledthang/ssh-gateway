@@ -20,7 +20,7 @@ const {chromium}=require('playwright');
   const hosts=[{id:1,name:'Example host',address:'example.com',port:22,enabled:true}];
   let identities=[{id:10,host_id:1,username:'operator',enabled:true,capabilities:['ssh:connect','sftp:read']}];
   const tickets=[],sessions=[],input=[],sftpRequests=[];
-  let upcoming,confirmInput;
+  let upcoming,confirmInput,confirmCursor;
   await page.route('**/api/workspace/state',route=>route.fulfill({json:{hosts,identities}}));
   await page.route('**/api/terminal/ticket',route=>{
    const request=route.request().postDataJSON();tickets.push(request);
@@ -32,7 +32,7 @@ const {chromium}=require('playwright');
   });
   await page.routeWebSocket('**/ws/terminal',ws=>{
    const index=sessions.push(ws);
-   ws.onMessage(message=>{const parsed=JSON.parse(message);if(parsed.type==='input'){input.push([index,parsed.data]);if(input.map(([,data])=>data).join('').endsWith('new-input'))confirmInput?.();}});
+   ws.onMessage(message=>{const parsed=JSON.parse(message);if(parsed.type==='input'){input.push([index,parsed.data]);if(input.map(([,data])=>data).join('').endsWith('new-input'))confirmInput?.();if(/^\x1b\[\d+;\d+R$/.test(parsed.data))confirmCursor?.();}});
    if(index===1)ws.send(JSON.stringify({type:'ready',session_id:'fixture-shell-1'}));
    else upcoming?.();
   });
@@ -55,6 +55,23 @@ const {chromium}=require('playwright');
   await host.click();await page.locator('#tabs').getByText('Connected',{exact:true}).waitFor();
   sessions[0].send(JSON.stringify({type:'data',data:'previous shell output\r\n'}));
   await hasOutput('previous shell output');
+  // An inactive terminal must respond to the protocol without accepting a
+  // browser paste directed at the now-hidden terminal DOM.
+  await page.locator('.account-menu summary').click();
+  await page.locator('#accountButton').click();
+  await page.locator('[data-pane=account]').waitFor();
+  await page.locator('.terminal-instance.active .xterm-helper-textarea').evaluate(textarea=>{
+   const text=new DataTransfer();text.setData('text/plain','do not send from a hidden terminal');
+   textarea.dispatchEvent(new ClipboardEvent('paste',{clipboardData:text,bubbles:true,cancelable:true}));
+  });
+  const cursorReply=new Promise(resolve=>{confirmCursor=resolve;});
+  sessions[0].send(JSON.stringify({type:'data',data:'\x1b[6n'}));
+  const guard=setTimeout(()=>confirmCursor(false),5000);
+  try{await cursorReply;}finally{clearTimeout(guard);}
+  assert.equal(input.length,1);
+  assert.match(input[0][1],/^\x1b\[\d+;\d+R$/);
+  input.length=0;
+  await page.locator('#backWorkspace').click();
   await files.click();await page.locator('#files table').waitFor();
   assert.equal(sftpRequests[0].session_id,'fixture-shell-1');
   sessions[0].close();

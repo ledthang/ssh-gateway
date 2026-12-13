@@ -170,10 +170,16 @@ function createTab(){
   const tab={identity:user.id,hostId:host.id,address:host.address,port:host.port,username:user.username,
    attemptCommand:nativeSshCommand(user,host),label:host.name+' / '+user.username,status:'Connecting',
    container:area,terminal,fit,ws:{readyState:0,close:()=>{}}};
-  terminal.onData(data=>{
-   if(state.tabs.get(id)===tab&&state.current===id&&state.view==='terminal'&&tab.status==='Connected'&&tab.ws.readyState===WebSocket.OPEN)
-    tab.ws.send(JSON.stringify({type:'input',data}));
-  });
+  const connected=()=>state.tabs.get(id)===tab&&tab.status==='Connected'&&tab.ws.readyState===WebSocket.OPEN;
+  // xterm emits both browser interaction and terminal replies via onData.
+  // Gate browser events before xterm, not the replies produced by a live shell.
+  const guardInteraction=event=>{
+   if(state.tabs.get(id)===tab&&state.current===id&&state.view==='terminal')return;
+   event.preventDefault();event.stopImmediatePropagation();
+  };
+  for(const type of ['keydown','keypress','keyup','beforeinput','input','paste','compositionstart','compositionupdate','compositionend'])
+   area.addEventListener(type,guardInteraction,true);
+  terminal.onData(data=>{if(connected())tab.ws.send(JSON.stringify({type:'input',data}));});
   terminal.onResize(()=>resizeTab(tab));
   state.tabs.set(id,tab);activate(id);void connectTab(id,tab);
  }catch(error){notice(error.message,true);}
