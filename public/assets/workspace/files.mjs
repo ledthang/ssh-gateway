@@ -2,7 +2,7 @@ import {$,node} from '../shared/dom.mjs';
 import {UI} from '../shared/dialog.mjs';
 import {state,notice,api,hasCapability} from './state.mjs';
 import {connectedTab} from './shell.mjs';
-import {remoteJoin,sameContext,validName,MAX_SELECTION,MAX_TRANSFER_BYTES} from './file-model.mjs';
+import {fileSize,remoteJoin,sameContext,validName,MAX_SELECTION,MAX_TRANSFER_BYTES} from './file-model.mjs';
 import {createFileRequests} from './file-requests.mjs';
 import {renderFileCrumbs,renderFileTable,renderFileSelection} from './file-view.mjs';
 let listing=null,loadedDir='.';
@@ -22,7 +22,14 @@ function updateFileControls(){
  const context=captureContext(),active=!!context,busy=active&&requests.pendingFor(context.session),writable=active&&hasCapability(context.identity,'sftp:write');
  for(const id of ['sftpReload','sftpHome','sftpHidden','sftpParent','sftpGo','upload','mkdir','remoteDir','uploadFile','fileSearch','fileSort'])$(id).disabled=!active||!!busy;
  for(const id of ['upload','mkdir','uploadFile'])$(id).disabled=!writable||!!busy;
- $('fileProgress').hidden=!busy;$('fileActivity').textContent=busy?.cancelling?'Cancelling…':busy?.label||'';
+ const progress=busy&&currentContext(busy.context)?busy.progress:null,bar=$('fileProgress');
+ bar.hidden=!busy;
+ if(progress?.total>0){bar.max=progress.total;bar.value=progress.bytes;}
+ else{bar.removeAttribute('value');bar.removeAttribute('max');}
+ const label=busy?.cancelling?'Cancelling…':progress?.phase==='publishing'?'Publishing file…':
+  progress?.phase==='writing'?'SFTP written: '+fileSize(progress.bytes)+' / '+fileSize(progress.total):
+  progress?.phase==='reading'?'SFTP read: '+fileSize(progress.bytes):busy?.label||'';
+ if($('fileActivity').textContent!==label)$('fileActivity').textContent=label;
  const canCancel=!!busy?.transferId&&currentContext(busy.context);
  $('fileCancel').hidden=!canCancel;$('fileCancel').disabled=!canCancel||busy.cancelling;
  const selected=chosen.size===1?[...chosen.values()][0]:null,valid=active&&!busy&&!!selected&&currentContext(selected.context);
@@ -31,7 +38,7 @@ function updateFileControls(){
  $('filePreview').title=valid&&!selected.is_dir&&selected.size>PREVIEW_LIMIT?'Preview requires a file of at most 64 KiB':'Read-only text preview';
  $('fileOpen').disabled=!valid;$('fileRename').disabled=!valid||!writable;$('fileDelete').disabled=!writable||!!busy||!chosen.size||![...chosen.values()].every(f=>currentContext(f.context));
 }
-const requests=createFileRequests({api,capture:captureContext,isCurrent:currentContext,onChange:updateFileControls});
+const requests=createFileRequests({api,capture:captureContext,isCurrent:currentContext,onChange:updateFileControls,isVisible:()=>!document.hidden});
 const sftp=requests.run;
 $('fileCancel').onclick=async()=>{
  try{await requests.cancel();}
