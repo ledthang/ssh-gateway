@@ -26,23 +26,23 @@ def read_exact(read, size):
 
 
 class LocalBoundaries(unittest.TestCase):
-    def test_recv_timeout_returns_invalid_without_opening_device(self):
+    def test_recv_timeout_returns_invalid_without_touching_device(self):
         worker = Worker("/tmp/example-serial.sock", "/dev/null", "example", "115200", 1)
         peer = Mock()
         peer.recv.side_effect = [b"O", TimeoutError()]
-        worker.open_device = Mock()
+        worker.flush_device = Mock()
         worker.handle(None, peer)
         peer.sendall.assert_called_once_with(b"INVALID\n")
-        worker.open_device.assert_not_called()
+        worker.flush_device.assert_not_called()
 
-    def test_disconnect_during_hello_does_not_open_device(self):
+    def test_disconnect_during_hello_does_not_touch_device(self):
         worker = Worker("/tmp/example-serial.sock", "/dev/null", "example", "115200", 1)
         peer = Mock()
         peer.recv.side_effect = ConnectionResetError()
-        worker.open_device = Mock()
+        worker.flush_device = Mock()
         worker.handle(None, peer)
         peer.sendall.assert_not_called()
-        worker.open_device.assert_not_called()
+        worker.flush_device.assert_not_called()
 
     def test_private_directory_and_configuration(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -75,6 +75,25 @@ class LocalBoundaries(unittest.TestCase):
             os.close(slave)
             os.close(master)
 
+    def test_one_pinned_pty_is_not_reopened_after_disconnect(self):
+        master, slave = pty.openpty()
+        self.addCleanup(os.close, slave)
+        worker = Worker("/tmp/example-serial.sock", os.ttyname(slave), "example", "115200", 1)
+        self.addCleanup(worker.disable_device)
+        try:
+            worker.pin_device()
+            fd = worker.device_fd
+            self.assertIsNotNone(fd)
+            self.assertTrue(worker.flush_device(fd))
+            self.assertTrue(worker.flush_device(fd))
+            self.assertEqual(worker.device_fd, fd)
+        finally:
+            os.close(master)
+        self.assertFalse(worker.flush_device(fd))
+        self.assertIsNone(worker.device_fd)
+        with self.assertRaisesRegex(ValueError, "pinning already attempted"):
+            worker.pin_device()
+
 
 class WorkerTests(unittest.TestCase):
     def setUp(self):
@@ -93,6 +112,7 @@ class WorkerTests(unittest.TestCase):
 
     def start(self, device=None, idle=2):
         worker = Worker(self.endpoint, device or self.device, "example-port", "115200", idle)
+        worker.open_device = Mock(wraps=worker.open_device)
         failures = []
         def run():
             try:
@@ -113,7 +133,7 @@ class WorkerTests(unittest.TestCase):
             try:
                 with socket.socket(socket.AF_UNIX) as probe:
                     probe.connect(str(self.endpoint))
-                return
+                return worker
             except (FileNotFoundError, ConnectionRefusedError):
                 time.sleep(0.01)
         self.fail(f"worker did not start: {failures}")
@@ -133,7 +153,7 @@ class WorkerTests(unittest.TestCase):
         return read_exact(read, n)
 
     def test_exact_port_binary_stream_and_exclusive_controller(self):
-        self.start()
+        worker = self.start()
         self.assertEqual(stat.S_IMODE(self.endpoint.stat().st_mode), 0o660)
         with self.open(b"OPEN example-other\n") as wrong:
             self.assertEqual(wrong.recv(16), b"INVALID\n")
@@ -150,6 +170,16 @@ class WorkerTests(unittest.TestCase):
             self.assertEqual(read_exact(next_peer.recv, 6), b"READY\n")
             next_peer.sendall(b"new")
             self.assertEqual(self.read_tty(3), b"new")
+        worker.open_device.assert_called_once()
+
+    def test_idle_unplug_never_reopens_the_device(self):
+        worker = self.start()
+        with self.open() as peer:
+            self.assertEqual(read_exact(peer.recv, 6), b"READY\n")
+        self.close_master()
+        with self.open() as next_peer:
+            self.assertEqual(read_exact(next_peer.recv, 8), b"OFFLINE\n")
+        worker.open_device.assert_called_once()
 
     def test_output_does_not_keep_idle_session_alive(self):
         self.start(idle=0.4)

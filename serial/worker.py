@@ -68,6 +68,8 @@ class Worker:
             raise ValueError("invalid idle timeout")
         self.idle_seconds = idle_seconds
         self.stopping = False
+        self.device_fd = None
+        self.pinning_attempted = False
         try:
             self.enrolled_device = device_identity(self.device.lstat())
         except (OSError, ValueError):
@@ -96,21 +98,71 @@ class Worker:
                 listener.setblocking(False)
                 poller = select.poll()
                 poller.register(listener, select.POLLIN)
+                # Pin one open kernel TTY, not just the mapped major/minor.
+                # A later open could address a replacement using the same node.
+                self.pin_device()
+                pinned = self.device_fd
+                if pinned is not None:
+                    poller.register(pinned, 0)
                 while not self.stopping:
-                    if poller.poll(250):
+                    events = dict(poller.poll(250))
+                    if self.device_fd is not None and events.get(self.device_fd, 0) & CLOSED:
+                        poller.unregister(self.device_fd)
+                        self.disable_device()
+                        pinned = None
+                    if events.get(listener.fileno(), 0) & select.POLLIN:
                         try:
                             peer, _ = listener.accept()
                         except BlockingIOError:
                             continue
                         with peer:
                             self.handle(listener, peer)
+                        # handle() can close the pinned descriptor. Remove stale poll entries
+                        # before another accept can reuse its descriptor number.
+                        if pinned is not None and self.device_fd is None:
+                            poller.unregister(pinned)
+                            pinned = None
             finally:
+                self.disable_device()
                 try:
                     current = self.socket_path.lstat()
                     if (current.st_dev, current.st_ino) == (endpoint.st_dev, endpoint.st_ino):
                         self.socket_path.unlink()
                 except FileNotFoundError:
                     pass
+
+    def pin_device(self):
+        if self.pinning_attempted:
+            raise ValueError("TTY pinning already attempted")
+        self.pinning_attempted = True
+        try:
+            self.device_fd = self.open_device()
+        except (OSError, ValueError, termios.error):
+            # Serve explicit OFFLINE without retrying or replacing the adapter.
+            self.enrolled_device = None
+
+    def disable_device(self):
+        fd, self.device_fd = self.device_fd, None
+        self.enrolled_device = None
+        if fd is not None:
+            self.close_device(fd)
+
+    def flush_device(self, fd):
+        if fd is None or self.device_fd != fd:
+            return False
+        try:
+            if device_identity(self.device.lstat()) != self.enrolled_device:
+                raise ValueError("device mapping changed")
+            health = select.poll()
+            health.register(fd, 0)
+            if health.poll(0):
+                raise OSError("device disconnected")
+            # Do not give the next peer any queued bytes from the old peer or idle port.
+            termios.tcflush(fd, termios.TCIOFLUSH)
+            return True
+        except (OSError, ValueError, termios.error):
+            self.disable_device()
+            return False
 
     def open_device(self):
         if self.enrolled_device is None:
@@ -161,10 +213,8 @@ class Worker:
         if hello != self.hello or self.stopping:
             reply(peer, b"INVALID")
             return
-        try:
-            fd = self.open_device()
-        except (OSError, ValueError, termios.error):
-            self.enrolled_device = None
+        fd = self.device_fd
+        if not self.flush_device(fd):
             reply(peer, b"OFFLINE")
             return
         try:
@@ -172,7 +222,7 @@ class Worker:
                 peer.setblocking(False)
                 self.bridge(listener, peer, fd)
         finally:
-            self.close_device(fd)
+            self.flush_device(fd)
 
     def bridge(self, listener, peer, fd):
         waiting = {}
@@ -204,7 +254,7 @@ class Worker:
             events = dict(poller.poll(max(1, min(250, int(remaining * 1000)))))
             p_events, d_events = events.get(peer.fileno(), 0), events.get(fd, 0)
             if d_events & CLOSED:
-                self.enrolled_device = None
+                self.disable_device()
                 return
             if p_events & (CLOSED | PEER_EOF) or self.stopping or time.monotonic() >= deadline:
                 return
@@ -251,7 +301,7 @@ class Worker:
                 if d_events & select.POLLIN:
                     chunk = os.read(fd, BUFFER_SIZE - len(to_peer))
                     if not chunk:
-                        self.enrolled_device = None
+                        self.disable_device()
                         return
                     to_peer.extend(chunk)
                 if d_events & select.POLLOUT:
@@ -259,7 +309,7 @@ class Worker:
             except BlockingIOError:
                 pass
             except OSError:
-                self.enrolled_device = None
+                self.disable_device()
                 return
 
 
@@ -274,7 +324,7 @@ def main():
         signal.signal(signal.SIGTERM, worker.stop)
         signal.signal(signal.SIGINT, worker.stop)
         worker.run()
-    except (OSError, KeyError, ValueError):
+    except (OSError, KeyError, ValueError, termios.error):
         raise SystemExit("Serial worker startup failed: check identity, configuration and socket directory.") from None
 
 
