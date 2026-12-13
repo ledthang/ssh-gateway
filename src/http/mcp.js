@@ -3,7 +3,7 @@ const http=require('node:http');
 const accessRequestModule=require('../access/requests');
 const {readWithLimit,send,listenerOptions,gate,configureListener}=require('./response');
 const {storageError}=require('./control');
-function createMcp({one,many,err,str,num,hash,webAuth,activeAgent,allowed,activeLease,validJob,manualApproval,accessRequests,retention,request,cancelJob,buildVersion}){
+function createMcp({one,many,err,str,num,hash,webAuth,activeAgent,allowed,activeLease,validJob,manualApproval,accessRequests,retention,request,cancelJob,describeApproval,buildVersion}){
 const defs=[
  ['list_hosts','List identities granted to this agent',{type:'object',properties:{}}],
  ['get_access_status','Check access mode and current lease',{type:'object',properties:{identity_id:{type:'integer'}},required:['identity_id']}],
@@ -35,7 +35,7 @@ function tool(a,name,args){
   if(!j)err('Job not found',404);
   const redact=retention.failed()||!validJob(j,allowed(a.id,j.identity_id))||j.status==='revoked';
   const {id,status,stdout,stderr,exit_code}=j;
-  return {id,status,stdout:redact?null:stdout,stderr:redact?null:stderr,exit_code:redact?null:exit_code};
+  return {id,status,stdout:redact?null:stdout,stderr:redact?null:stderr,exit_code:redact?null:exit_code,...(name==='get_approval_status'?{approval:describeApproval(j)}:{})};
  }
  err('Tool not found',404);
 }

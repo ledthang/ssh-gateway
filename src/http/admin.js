@@ -166,7 +166,7 @@ function dispatch(method,route,d,actor,source){
   if(!j.request_binding||!validJob(j,t,false)||!reviewOwner(j.agent_id,j.identity_id,approver,j.created))err('Independent host owner required',403);
   if(status==='queued'&&hardDenied(j.agent_id,j.identity_id,j.command))err('Command denied by policy',403);
   if(status==='queued'&&j.access_mode==='standing'&&d.minutes!==undefined)err('Standing access approvals are one-shot');
-   const changed=exec("UPDATE jobs SET status=?,standing_approver=?,approval_user=? WHERE id=? AND status='pending' AND expires>?",status,j.access_mode==='standing'?approver:null,approver,id,Date.now());
+   const changed=exec("UPDATE jobs SET status=?,standing_approver=?,approval_user=?,approval_source='human_webui' WHERE id=? AND status='pending' AND expires>?",status,j.access_mode==='standing'?approver:null,approver,id,Date.now());
    if(changed.changes!==1)err('Pending request not found or expired',409);
    if(status==='queued'&&d.minutes!==undefined){
     if(t.username==='root')err('Root approvals are one-shot');
