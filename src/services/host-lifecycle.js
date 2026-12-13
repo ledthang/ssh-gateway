@@ -29,7 +29,7 @@ function createHostLifecycle({
   function invalidate(id,actor) {
     clearStanding(null, id);
     revoke(null, id);
-    revokeConsole(id);
+    revokeConsole(id,actor);
     getWebFeatures().revokeSessions(id,actor);
     exec('UPDATE jobs SET result_revoked=1 WHERE identity_id=?', id);
     exec('DELETE FROM web_permissions WHERE identity_id=?', id);

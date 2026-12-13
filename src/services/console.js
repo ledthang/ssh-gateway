@@ -110,8 +110,8 @@ function cancelConsole(id,actor){
  audit(actor,'console.cancel',id);
  return {job_id:id,status:j.status==='queued'?'cancelled':'cancelling'};
 }
-function revokeConsole(identityId=null){
- for(const job of many('SELECT id,identity_id FROM console_jobs WHERE result_revoked=0'))if(identityId===null||job.identity_id===identityId)revokeJob(job.id);
+function revokeConsole(identityId=null,initiator='system'){
+ for(const job of many('SELECT id,identity_id FROM console_jobs WHERE result_revoked=0'))if(identityId===null||job.identity_id===identityId)revokeJob(job.id,initiator);
 }
  function revokeLostConsoleAccess(userId,identityId,initiator='system'){
   const rows=identityId===null?many('SELECT id,identity_id FROM console_jobs WHERE owner_id=? AND result_revoked=0',userId):many('SELECT id,identity_id FROM console_jobs WHERE owner_id=? AND identity_id=? AND result_revoked=0',userId,identityId);

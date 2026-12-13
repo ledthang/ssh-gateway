@@ -469,3 +469,37 @@ test('transaction preserves original error after SQLite automatically rolls back
   assert.doesNotThrow(()=>s.transaction(()=>s.audit('fixture','fixture.recovered','example')));
  }finally{s.db.close();fs.rmSync(DIR,{recursive:true,force:true});}
 });
+
+test('explicit host suspension attributes console revocation to the administrator, not the result owner or system',async()=>{
+ const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),crypto=require('node:crypto');
+ const {createApplication}=require('../src/application'),{loadConfig}=require('../src/config');
+ const DIR=fs.mkdtempSync(path.join(os.tmpdir(),'audit-principal-fixture-'));let app;
+ try{
+  app=createApplication(loadConfig({DATA_DIR:DIR}));const {db,server,adminAPI}=app;
+  db.exec("UPDATE web_users SET must_change=0 WHERE id=1; INSERT INTO web_users(username,kind,role,must_change) VALUES('fixture-owner','human','operator',0)");
+  const digest=v=>crypto.createHash('sha256').update(v).digest('hex'),token=crypto.randomBytes(32).toString('base64url'),csrf=digest('ssh-gateway/csrf/v2:'+token);
+  db.prepare('INSERT INTO web_sessions VALUES(?,?,?,?)').run(digest(token),1,digest(csrf),Date.now()+60000);
+  const host=adminAPI('POST','/api/hosts',{name:'example-host',address:'example.com'},'user:2').id;
+  const identity=adminAPI('POST','/api/identities',{host_id:host,username:'operator',key_path:'/fixture/key'}).id;
+  const other=adminAPI('POST','/api/hosts',{name:'other-host',address:'other.example.com'},'user:1').id;
+  const otherIdentity=adminAPI('POST','/api/identities',{host_id:other,username:'operator',key_path:'/fixture/key'}).id;
+  const insert=db.prepare("INSERT INTO console_jobs(id,identity_id,status,created,owner_id,credential_source,credential_ref,stdout) VALUES(?,?,'completed',?,?,'key',?,'fixture-output')");
+  // Keep the unrelated result live even if the background monitor runs.
+  const actor=server.auth.authenticate({headers:{cookie:'sg_session='+token}});
+  const key=server.auth.api(actor,'/api/keys/create',{name:'fixture-console',scopes:['ssh:connect']});
+  adminAPI('POST','/api/toggle',{type:'host',id:other,enabled:true});
+  adminAPI('POST','/api/toggle',{type:'identity',id:otherIdentity,enabled:true});
+  server.auth.api(actor,'/api/users/grant',{identity_id:otherIdentity,subject_type:'user',subject_id:1,enabled:true});
+  insert.run('fixture-result',identity,Date.now(),2,'99');
+  insert.run('fixture-unrelated',otherIdentity,Date.now(),1,String(key.id));
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  const suspend=()=>fetch('http://127.0.0.1:'+server.address().port+'/api/toggle',{method:'POST',headers:{cookie:'sg_session='+token,'x-csrf-token':csrf,'content-type':'application/json'},body:JSON.stringify({type:'host',id:host,enabled:false})});
+  assert.equal((await suspend()).status,200);
+  const result=db.prepare('SELECT result_revoked,stdout FROM console_jobs WHERE id=?').get('fixture-result');
+  assert.equal(result.result_revoked,1);assert.equal(result.stdout,null);
+  assert.equal(db.prepare('SELECT result_revoked FROM console_jobs WHERE id=?').get('fixture-unrelated').result_revoked,0);
+  assert.equal((await suspend()).status,200);
+  const audit=db.prepare("SELECT actor,target FROM audit WHERE action='console.revoke'").all();
+  assert.equal(audit.length,1);assert.equal(audit[0].actor,'user:1');assert.equal(audit[0].target,'fixture-result');
+ }finally{if(app)await app.close();fs.rmSync(DIR,{recursive:true,force:true});}
+});

@@ -25,7 +25,7 @@ function createApplication(config=loadConfig()){
  const authorization=createAuthorization({...storage,...validation,webAuth,canConnect:id=>managed.canConnect(id)});
  const retention=createRetention({...config,...storage,...validation});
  const accessRequests=require('./access/requests').install({...storage,webAuth,admit:retention.admitWrite,allowed:(a,i)=>authorization.allowed(a,i)?.mode==='temporary'});
- const managed=managedSSH.install({db,DIR,one,many,exec,audit,webAuth,revokeIdentity:(id,initiator)=>{execution.clearStanding(null,id);execution.revoke(null,id);consoleService.revokeConsole(id);webFeatures.revokeSessions(id,initiator);}});
+ const managed=managedSSH.install({db,DIR,one,many,exec,audit,webAuth,revokeIdentity:(id,initiator)=>{execution.clearStanding(null,id);execution.revoke(null,id);consoleService.revokeConsole(id,initiator);webFeatures.revokeSessions(id,initiator);}});
  const enrollment=require('./services/enrollment').createEnrollment({...storage,...validation,webAuth,managed});
  const shared={enrollment,retention,...config,...storage,...validation,...authorization,webAuth,reviewer,accessRequests,managed,getDiscord:()=>discord,getWebFeatures:()=>webFeatures};
  execution=createExecution(shared);
