@@ -38,8 +38,8 @@ test('serial link parses fragmented READY and preserves coalesced binary output'
  const {link,socket,data,ends}=fixture(t);
  assert.equal(link.write(Buffer.from('too early')),false);
  const binary=Buffer.from([0,255,10,3]);
- socket.feed('RE');await turn();socket.feed(Buffer.concat([Buffer.from('ADY\n'),binary]));
- await link.ready;
+ socket.feed('RE');await turn();socket.feed(Buffer.concat([Buffer.from('ADY 57600\n'),binary]));
+ assert.equal(await link.ready,57600);
  assert.deepEqual(socket.writes,[OPEN]);
  assert.deepEqual(data,[],'No output before the caller opts in');
  assert.equal(link.resumeOutput(),true);await turn();
@@ -52,7 +52,7 @@ test('serial link parses fragmented READY and preserves coalesced binary output'
 
 test('only allowed worker statuses are exposed, no worker text leaves the handshake',async t=>{
  for(const [status,code] of [['BUSY\n','busy'],['OFFLINE\n','adapter-offline'],['INVALID\n','protocol-error'],
-  ['NOT THE PROTOCOL\n','protocol-error'],['AAAAAAAAA','protocol-error']]){
+  ['NOT THE PROTOCOL\n','protocol-error'],['X'.repeat(13),'protocol-error'],['READY 12345\n','protocol-error'],['READY 9600\r\n','protocol-error']]){
   const {link,socket,data}=fixture(t);
   const expected=assert.rejects(link.ready,{code});
   socket.feed(status);
@@ -81,7 +81,7 @@ test('authorization is checked before READY, on every transfer, and while idle',
 
  for(const direction of ['input','output','idle']){
   const {link,socket,data,ends,deny}=fixture(t);
-  socket.feed('READY\n');await link.ready;
+  socket.feed('READY\n');assert.equal(await link.ready,null);
   link.resumeOutput();deny();
   if(direction==='input')assert.equal(link.write(Buffer.from('blocked')),false);
   else if(direction==='output'){socket.feed('blocked');await turn();}

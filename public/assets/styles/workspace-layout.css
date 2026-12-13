@@ -87,3 +87,5 @@
  #workspace.serial-selected #activeSessionInfo{flex:0 1 auto;max-width:none;min-width:0;white-space:normal;overflow:visible}
  #serialAction{min-height:44px}
 }
+
+.serial-line-profile{display:block;font-weight:400}

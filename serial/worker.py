@@ -64,6 +64,7 @@ class Worker:
             raise ValueError("paths must be absolute")
         self.hello = f"OPEN {port}\n".encode("ascii")
         self.baud = BAUDS[baud]
+        self.ready_line = f"READY {baud}".encode("ascii")
         if not 0 < idle_seconds <= 3600:
             raise ValueError("invalid idle timeout")
         self.idle_seconds = idle_seconds
@@ -159,6 +160,12 @@ class Worker:
                 raise OSError("device disconnected")
             # Do not give the next peer any queued bytes from the old peer or idle port.
             termios.tcflush(fd, termios.TCIOFLUSH)
+            attrs = termios.tcgetattr(fd)
+            framing = termios.CSIZE | termios.PARENB | termios.CSTOPB | getattr(termios, "CRTSCTS", 0)
+            if (attrs[4] != self.baud or attrs[5] != self.baud
+                    or (attrs[2] & framing) != termios.CS8
+                    or attrs[0] & (termios.IXON | termios.IXOFF | termios.IXANY)):
+                raise ValueError("TTY profile changed or not accepted")
             return True
         except (OSError, ValueError, termios.error):
             self.disable_device()
@@ -218,7 +225,7 @@ class Worker:
             reply(peer, b"OFFLINE")
             return
         try:
-            if reply(peer, b"READY"):
+            if reply(peer, self.ready_line):
                 peer.setblocking(False)
                 self.bridge(listener, peer, fd)
         finally:

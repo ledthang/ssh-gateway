@@ -90,7 +90,7 @@ test('serial WebSocket uses one browser credential and raw binary only, closes o
    let firstWrite=true;
    const socket=new Duplex({read(){},write(data,_encoding,callback){
     writes.push(Buffer.from(data));callback();
-    const response=firstWrite?Buffer.from('READY\n'):Buffer.from(data);firstWrite=false;socket.push(response);
+    const response=firstWrite?Buffer.from('READY 9600\n'):Buffer.from(data);firstWrite=false;socket.push(response);
    }});
    queueMicrotask(()=>socket.emit('connect'));
    return socket;
@@ -119,7 +119,7 @@ test('serial WebSocket uses one browser credential and raw binary only, closes o
  await rejects(connect(operator,token,'https://'+host,'/ws/serial?secret=example'));
  const ws=connect(operator,token);
  const [ready,binary]=await once(ws,'message');
- assert.equal(ready.toString(),'READY');assert.equal(binary,false);
+ assert.equal(ready.toString(),'READY 9600');assert.equal(binary,false);
  assert.equal(ws.protocol,'ssh-gateway-serial');
  await rejects(connect(operator,token));
  const competitor=connect(operator,ticket());

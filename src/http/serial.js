@@ -108,12 +108,12 @@ function createSerialWeb({serialEnabled,serialPort,serialAccess,webAuth,audit,re
      onClose:reason=>finish(session,reason)
     });
     session.link=link;
-    link.ready.then(()=>{
+    link.ready.then(baud=>{
      if(current!==session)return;
      if(!permit(actor,binding)||ws.readyState!==WebSocket.OPEN)return finish(session,'revoked');
      if(!record(actor,'serial.open'))return finish(session,'storage');
      session.ready=true;
-     ws.send('READY',error=>{if(error)finish(session,'disconnected',false);});
+     ws.send(baud===null?'READY':'READY '+baud,error=>{if(error)finish(session,'disconnected',false);});
      link.resumeOutput();
     }).catch(error=>finish(session,error.code));
    }catch{finish(session,'worker-offline');}

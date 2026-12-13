@@ -164,7 +164,13 @@ function makeTabLabel(id,label){
 }
 function renderTabs(){
  $('tabs').replaceChildren();for(const [id,tab] of state.tabs)$('tabs').append(makeTabLabel(id,tab.label));
- $('emptyTerminal').hidden=state.tabs.size>0;$('sessionCount').textContent=state.tabs.size+' session'+(state.tabs.size===1?'':'s');const active=state.tabs.get(state.current);$('activeSessionInfo').textContent=active?active.label+' · '+active.status:'Disconnected';updateSelection();for(const row of $('hostList').querySelectorAll('.host-row')){row.querySelector('.identity-dot').classList.toggle('enabled',[...state.tabs.values()].some(t=>t.identity===Number(row.dataset.identity)&&t.status==='Connected'));}
+ $('emptyTerminal').hidden=state.tabs.size>0;$('sessionCount').textContent=state.tabs.size+' session'+(state.tabs.size===1?'':'s');const active=state.tabs.get(state.current),info=$('activeSessionInfo');info.textContent=active?active.label+' · '+active.status:'Disconnected';
+ if(active?.serial&&active.status==='Connected'){
+  const profile=node('small',active.serialBaud?active.serialBaud+' baud · 8N1 · No flow control':'Line settings unknown');
+  profile.className='serial-line-profile';
+  info.append(profile);
+ }
+ updateSelection();for(const row of $('hostList').querySelectorAll('.host-row')){row.querySelector('.identity-dot').classList.toggle('enabled',[...state.tabs.values()].some(t=>t.identity===Number(row.dataset.identity)&&t.status==='Connected'));}
 }
 function activate(id){
  if(!state.tabs.has(id))return;

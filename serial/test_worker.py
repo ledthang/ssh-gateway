@@ -6,6 +6,7 @@ import select
 import socket
 import stat
 import tempfile
+import termios
 import threading
 import time
 import unittest
@@ -74,6 +75,23 @@ class LocalBoundaries(unittest.TestCase):
         finally:
             os.close(slave)
             os.close(master)
+
+    def test_profile_mismatch_latches_offline(self):
+        master, slave = pty.openpty()
+        self.addCleanup(os.close, master)
+        self.addCleanup(os.close, slave)
+        worker = Worker("/tmp/example-serial.sock", os.ttyname(slave), "example", "115200", 1)
+        self.addCleanup(worker.disable_device)
+        worker.pin_device()
+        fd = worker.device_fd
+        self.assertIsNotNone(fd)
+        self.assertTrue(worker.flush_device(fd))
+        # Simulate a changed kernel profile, not a second open of the device.
+        attrs = termios.tcgetattr(slave)
+        attrs[4] = attrs[5] = termios.B9600
+        termios.tcsetattr(slave, termios.TCSANOW, attrs)
+        self.assertFalse(worker.flush_device(fd))
+        self.assertIsNone(worker.device_fd)
 
     def test_one_pinned_pty_is_not_reopened_after_disconnect(self):
         master, slave = pty.openpty()
@@ -158,7 +176,7 @@ class WorkerTests(unittest.TestCase):
         with self.open(b"OPEN example-other\n") as wrong:
             self.assertEqual(wrong.recv(16), b"INVALID\n")
         with self.open() as first:
-            self.assertEqual(read_exact(first.recv, 6), b"READY\n")
+            self.assertEqual(read_exact(first.recv, 13), b"READY 115200\n")
             with self.open() as competitor:
                 self.assertEqual(read_exact(competitor.recv, 5), b"BUSY\n")
             payload = b"\x00\xff\x03\r\n"
@@ -167,7 +185,7 @@ class WorkerTests(unittest.TestCase):
             os.write(self.master, payload)
             self.assertEqual(read_exact(first.recv, len(payload)), payload)
         with self.open() as next_peer:
-            self.assertEqual(read_exact(next_peer.recv, 6), b"READY\n")
+            self.assertEqual(read_exact(next_peer.recv, 13), b"READY 115200\n")
             next_peer.sendall(b"new")
             self.assertEqual(self.read_tty(3), b"new")
         worker.open_device.assert_called_once()
@@ -175,7 +193,7 @@ class WorkerTests(unittest.TestCase):
     def test_idle_unplug_never_reopens_the_device(self):
         worker = self.start()
         with self.open() as peer:
-            self.assertEqual(read_exact(peer.recv, 6), b"READY\n")
+            self.assertEqual(read_exact(peer.recv, 13), b"READY 115200\n")
         self.close_master()
         with self.open() as next_peer:
             self.assertEqual(read_exact(next_peer.recv, 8), b"OFFLINE\n")
@@ -184,7 +202,7 @@ class WorkerTests(unittest.TestCase):
     def test_output_does_not_keep_idle_session_alive(self):
         self.start(idle=0.4)
         with self.open() as peer:
-            self.assertEqual(read_exact(peer.recv, 6), b"READY\n")
+            self.assertEqual(read_exact(peer.recv, 13), b"READY 115200\n")
             end = time.monotonic() + 1.5
             while time.monotonic() < end:
                 try:
@@ -201,7 +219,7 @@ class WorkerTests(unittest.TestCase):
     def test_unplug_closes_peer_and_latches_offline(self):
         self.start()
         with self.open() as peer:
-            self.assertEqual(read_exact(peer.recv, 6), b"READY\n")
+            self.assertEqual(read_exact(peer.recv, 13), b"READY 115200\n")
             self.close_master()
             self.assertEqual(peer.recv(1), b"")
         with self.open() as next_peer:
@@ -221,13 +239,13 @@ class WorkerTests(unittest.TestCase):
             incomplete.sendall(b"P")
             self.assertEqual(read_exact(incomplete.recv, 8), b"INVALID\n")
         with self.open() as peer:
-            self.assertEqual(read_exact(peer.recv, 6), b"READY\n")
+            self.assertEqual(read_exact(peer.recv, 13), b"READY 115200\n")
 
     def test_backpressure_preserves_large_stream(self):
         self.start()
         payload = bytes(range(256)) * (3 * BUFFER_SIZE // 256)
         with self.open() as peer:
-            self.assertEqual(read_exact(peer.recv, 6), b"READY\n")
+            self.assertEqual(read_exact(peer.recv, 13), b"READY 115200\n")
             receipts = []
             def delayed_read():
                 time.sleep(0.10)

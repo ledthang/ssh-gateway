@@ -36,7 +36,7 @@ test('Node link talks to the Python worker over a private Unix socket with a PTY
   parts.push(chunk);
   if(parts.reduce((n,part)=>n+part.length,0)>=payload.length)echoed.resolve(Buffer.concat(parts));
  },onClose:ended.resolve});
- await first.ready;
+ assert.equal(await first.ready,115200);
  first.resumeOutput();
  await assert.rejects(start().ready,{code:'busy'});
  assert.equal(first.write(payload),true);
