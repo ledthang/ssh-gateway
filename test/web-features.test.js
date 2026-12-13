@@ -141,6 +141,43 @@ process.env.TEST_ADMIN_API_KEY=server.auth.api(adminAccount,'/api/keys/create',{
    setTimeout(()=>resolve(false),3000);
   });
   assert.equal(refused,true,'one-time terminal ticket cannot be reused');
+  // Revocation must disconnect only the affected credential, including its unused tickets.
+  const revocable=server.auth.api(adminAccount,'/api/keys/create',{name:'fixture-revocable',scopes:['ssh:connect'],expires_days:1});
+  const revocableHeaders={Authorization:'Bearer '+revocable.token,'Content-Type':'application/json'};
+  const sessionHeaders={Cookie:login.headers.get('set-cookie').split(';')[0],'X-CSRF-Token':logged.csrf,'Content-Type':'application/json'};
+  const openTerminal=async headers=>{
+   const {ticket}=await post('/api/terminal/ticket',{identity_id:i},headers);
+   const socket=new WebSocket(base.replace('http','ws')+'/ws/terminal',['ssh-gateway','sgt.'+ticket],{origin,handshakeTimeout:7000});
+   try{await new Promise((resolve,reject)=>{
+    const timeout=setTimeout(()=>reject(Error('Fixture terminal did not become ready')),12000);
+    socket.once('error',e=>{clearTimeout(timeout);reject(e);});
+    socket.on('message',buf=>{const packet=JSON.parse(buf.toString());if(packet.type==='ready'){clearTimeout(timeout);resolve();}else if(packet.type==='error'){clearTimeout(timeout);reject(Error(packet.message));}});
+   });return socket;}catch(e){socket.terminate();throw e;}
+  };
+  const waitClosed=socket=>new Promise((resolve,reject)=>{
+   const timeout=setTimeout(()=>reject(Error('Fixture terminal revocation timeout')),3000);
+   socket.once('close',()=>{clearTimeout(timeout);resolve();});
+  });
+  const stale=await post('/api/terminal/ticket',{identity_id:i},revocableHeaders);
+  const victim=await openTerminal(revocableHeaders);
+  const survivor=await openTerminal(sessionHeaders);
+  try{
+   const victimClosed=waitClosed(victim);
+   await post('/api/keys/revoke',{id:revocable.id},sessionHeaders);
+   await victimClosed;
+   assert.equal(survivor.readyState,WebSocket.OPEN);
+   assert.equal(server.webFeatures.sessions.size,1);
+   const staleSocket=new WebSocket(base.replace('http','ws')+'/ws/terminal',['ssh-gateway','sgt.'+stale.ticket],{origin,handshakeTimeout:3000});
+   await new Promise((resolve,reject)=>{
+    staleSocket.once('error',resolve);
+    staleSocket.once('open',()=>{staleSocket.terminate();reject(Error('Revoked ticket was accepted'));});
+   });
+   // Natural session expiry must close an idle PTY without client input.
+   const sessionClosed=waitClosed(survivor);
+   db.prepare('UPDATE web_sessions SET expires=? WHERE user_id=?').run(Date.now()-1,adminAccount.id);
+   await sessionClosed;
+   assert.equal(server.webFeatures.sessions.size,0);
+  }finally{victim.terminate();survivor.terminate();}
   const noAuth=await fetch(base+'/api/sftp/list',{method:'POST',
     headers:{'Content-Type':'application/json'},body:JSON.stringify({identity_id:i,path:'.'})});
   assert.equal(noAuth.status,401);

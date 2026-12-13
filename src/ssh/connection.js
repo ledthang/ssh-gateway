@@ -31,6 +31,9 @@ function promiseSSH(identity, getTarget, knownHosts, DIR,signal) {
     const abort=()=>{fail(Object.assign(Error('SSH access revoked'),{status:403}));try{conn.destroy();}catch{}};
     signal?.addEventListener('abort',abort,{once:true});
     conn.once('error', fail);
+    // A peer may close without emitting an error before authentication completes.
+    // Settle the handshake so the caller releases its session/operation slot.
+    conn.once('close',()=>fail(new Error('SSH connection closed before ready')));
     conn.once('ready', () => {
       if (settled) return conn.end();
       settled = true;signal?.removeEventListener('abort',abort);

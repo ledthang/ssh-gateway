@@ -228,3 +228,22 @@ test('closing one PTY immediately aborts only the SFTP operation bound to it',as
  await assert.rejects(first,{status:403});assert.ok(ended.includes('a'));assert.ok(!ended.includes('b'));
  callbacks[1]();assert.deepEqual(await second,{ok:true});callbacks[0]();
 });
+
+test('independent SFTP revocation and expiry isolate credentials and suppress late results',async()=>{
+ const callbacks=new Map(),closed=new Set(),audited=[],inactive=new Set();
+ let next=0;
+ const handler=createSftp({DIR:'/fixture',knownHosts:'/fixture',getTarget:()=>({id:1}),exec:()=>{},sessions:new Map(),authorized:()=>true,
+  webAuth:{stillActive:a=>!inactive.has(a.key_id),scope:()=>true,canIdentity:()=>true},required:id=>id,safeAudit:(...args)=>audited.push(args),
+  connect:async()=>{const id=++next;return {t:{host_id:1},conn:{end(){closed.add(id);},sftp(cb){cb(null,{stat(_p,done){callbacks.set(id,done);},end(){}});}}};}});
+ const start=id=>handler('/api/sftp/stat',{identity_id:1,path:'/fixture'},{id:1,source:'key',key_id:id});
+ const revoked=start(7),expired=start(8),survivor=start(9);
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(callbacks.size,3);
+ const revokedCheck=assert.rejects(revoked,{status:403}),expiredCheck=assert.rejects(expired,{status:403});
+ inactive.add(7);handler.revoke(slot=>slot.actor.key_id===7);
+ await revokedCheck;assert.ok(closed.has(1));assert.ok(!closed.has(3));
+ inactive.add(8);await expiredCheck;assert.ok(closed.has(2));assert.ok(!closed.has(3));
+ const attrs={size:1,mode:0,mtime:0};
+ callbacks.get(1)(null,attrs);callbacks.get(2)(null,attrs);callbacks.get(3)(null,attrs);
+ assert.equal((await survivor).size,1);assert.equal(audited.length,1);assert.match(audited[0][0],/key:9:/);
+});
