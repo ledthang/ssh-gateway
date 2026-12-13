@@ -103,8 +103,8 @@ const server=configureListener(http.createServer(listenerOptions,async(req,res)=
    if(req.method!=='POST')return send(res,405,{error:'POST required'});
    return send(res,200,await managed.handle(pathname,data,actor));
   }
-  if(req.method==='POST'&&['/api/hosts/update','/api/hosts/archive','/api/hosts/group-rename','/api/identities/update','/api/identities/archive'].includes(pathname)){
-   if(actor.source!=='session'||actor.kind!=='human'||actor.role!=='admin')return send(res,403,{error:'Human administrator session required'});
+  if(req.method==='POST'&&['/api/hosts','/api/hosts/update','/api/hosts/archive','/api/hosts/group-rename','/api/identities/update','/api/identities/archive'].includes(pathname)){
+   if(actor.source!=='session'||actor.kind!=='human'||actor.role!=='admin'||!webAuth.stillActive(actor))return send(res,403,{error:'Human administrator session required'});
    return send(res,200,adminAPI(req.method,pathname,data,'user:'+actor.id));
   }
   const feature=await getWebFeatures().handle(req,res,pathname,data,actor,scope);
