@@ -21,13 +21,14 @@ function ownerInbox({many,webAuth,allowed,validJob},actor){
  const now=Date.now();
  const fields='r.id,r.agent_id,r.identity_id,r.created,r.expires,h.name AS host,i.username AS account,u.username AS requester';
  const order=' ORDER BY r.created,r.id LIMIT 200';
- const jobs=many(`SELECT ${fields},r.access_mode,r.lease_id,r.result_revoked FROM jobs r`+eligible+' AND r.result_revoked=0'+order,actor.id,now);
+ const jobs=many(`SELECT ${fields},r.access_mode,r.lease_id,r.result_revoked,r.command,r.request_binding,h.address,h.port,k.name AS key_name FROM jobs r`+eligible+' AND r.result_revoked=0'+order,actor.id,now);
  const requests=many(`SELECT ${fields},r.minutes,r.purpose FROM access_requests r`+eligible+order,actor.id,now);
  function summary(r){
   return {id:r.id,host:r.host,account:r.account,requester:r.requester,created:r.created,expires:r.expires};
  }
  return {
-  commands:jobs.filter(r=>validJob(r,allowed(r.agent_id,r.identity_id),false)).map(summary),
+  commands:jobs.filter(r=>r.request_binding&&validJob(r,allowed(r.agent_id,r.identity_id),false))
+   .map(r=>({...summary(r),command:r.command,address:r.address,port:r.port,key:r.key_name,mode:r.access_mode})),
   access_requests:requests.filter(r=>allowed(r.agent_id,r.identity_id)?.mode==='temporary')
    .map(r=>({...summary(r),minutes:r.minutes,purpose:r.purpose}))
  };

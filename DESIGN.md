@@ -41,10 +41,10 @@ Only account-owned scoped sgk_ credentials authenticate to MCP. Legacy standalon
 
 ## Access requests
 
-Open Access requests from the workspace account menu. A live host owner can mark an independent request reviewed or dismiss it. Show the requester, SSH account, host, purpose, duration and expiry. Neither action issues a lease. Keep this inbox out of global administration.
+Open Owner inbox from the workspace account menu. A live host owner can mark an independent request reviewed or dismiss it. Show the requester, SSH account, host, purpose, duration and expiry. Neither action issues a lease. Keep this inbox out of global administration.
 
 ## Command approval
-The settings page manages the optional provider and displays the actual enforced approval policy and fallback behavior without overriding deterministic SSH authorization or root/standing restrictions. Provider settings are managed in WebUI with explicit enable/disable, destination policy, encrypted credentials and revision checks. Legacy environment configuration is retired. The bundled versioned classifier policy is visible by revision and fixed maximum risk; job rows show bounded risk/reason metadata. User approval is WebUI-first, with optional Discord delivery, mapped administrators and exact opt-in command disclosure; arbitrary commands remain WebUI-only.
+The settings page manages the optional provider and displays the actual enforced approval policy and fallback behavior without overriding deterministic SSH authorization or root/standing restrictions. Provider settings are managed in WebUI with explicit enable/disable, destination policy, encrypted credentials and revision checks. Legacy environment configuration is retired. The bundled versioned classifier policy is visible by revision and fixed maximum risk; job rows show bounded risk/reason metadata. Owners review the exact command and destination in the workspace inbox and confirm one-shot approvals. Discord delivery and decisions are suspended.
 
 ## Verification
 Use synthetic fixtures and review actual Chromium desktop/narrow screenshots, keyboard focus, error and empty states, multi-tab terminal/SFTP, and user/group/key workflows. Keep authorization fail-closed. CI and scanner findings are evidence, not proof of visual quality or production readiness.

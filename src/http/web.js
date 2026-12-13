@@ -84,6 +84,11 @@ const server=configureListener(http.createServer(listenerOptions,async(req,res)=
    if(!webAuth.scope(actor,'web:read')||!webAuth.stillActive(actor))return send(res,403,{error:'Permission denied'});
    return send(res,200,workspaceState(actor));
   }
+  if(pathname==='/api/approvals'){
+   if(req.method!=='POST')return send(res,405,{error:'POST required'});
+   if(!webAuth.liveHuman(actor))return send(res,403,{error:'Human owner session required'});
+   return send(res,200,adminAPI('POST',pathname,data,'user:'+actor.id));
+  }
   if(pathname==='/api/access-requests'){
    if(!webAuth.liveHuman(actor))return send(res,403,{error:'Live human session required'});
    if(req.method==='POST')return send(res,200,accessRequests.resolve(actor,data));
@@ -157,15 +162,11 @@ const server=configureListener(http.createServer(listenerOptions,async(req,res)=
     pathname.startsWith('/api/agents')||pathname.startsWith('/api/leases')||pathname.startsWith('/api/grants')||pathname.startsWith('/api/approvals')||pathname.startsWith('/api/command-policy/')||pathname==='/api/jobs/cancel'?'agents:manage':
     'hosts:manage';
   if(!webAuth.scope(actor,scope))return send(res,403,{error:'Permission denied'});
-  if(req.method==='POST'&&(pathname==='/api/approvals'||['/api/command-policy/deny','/api/command-policy/mode'].includes(pathname)||pathname==='/api/grants'&&data.mode==='standing')){
+  if(req.method==='POST'&&(['/api/command-policy/deny','/api/command-policy/mode'].includes(pathname)||pathname==='/api/grants'&&data.mode==='standing')){
    // Approvals must come from a current human browser session, never an API key.
    const approver=actor.source==='session'?webAuth.authenticate(req):null;
    if(approver?.source!=='session'||approver.kind!=='human'||approver.role!=='admin'||!webAuth.scope(approver,'agents:manage')||!webAuth.csrf(approver,req))
     return send(res,403,{error:'Human administrator session required'});
-   if(pathname==='/api/approvals'&&data.approve===true){
-    const owner=one('SELECT k.user_id FROM jobs j JOIN web_keys k ON k.agent_id=j.agent_id WHERE j.id=?',data.job_id);
-    if(owner?.user_id===approver.id)return send(res,403,{error:'A distinct human administrator must approve the command'});
-   }
    return send(res,200,adminAPI(req.method,pathname,data,'user:'+approver.id));
   }
   if(pathname.startsWith('/api/console/'))return send(res,200,consoleAPI(req.method,pathname,data,actor));

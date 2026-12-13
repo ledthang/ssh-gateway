@@ -15,7 +15,7 @@ before deploying against privileged systems.
 - Managed SSH credentials with encryption at rest, host-key pinning and rotation.
 - Human and service accounts, groups, scoped API keys, administrator TOTP MFA.
 - Optional MCP command access with leases, deterministic authorization, manual
-  approval, a bounded AI classifier and Discord approval.
+  approval, a bounded AI classifier and a host owner inbox.
 - Auditable host/account lifecycle, offline backup and audit export.
 
 ## Quick start
@@ -56,7 +56,7 @@ Publishing a build does not certify its suitability for production.
 | [Getting started](docs/getting-started.md) | Install, MFA, SSH onboarding and workspace |
 | [Configuration](docs/configuration.md) | Deployment settings, storage and encryption |
 | [Access and MCP](docs/access.md) | Users, groups, API keys, leases and tool protocol |
-| [Command approval](docs/approval.md) | Manual, AI and Discord approval |
+| [Command approval](docs/approval.md) | Host owner and AI approval |
 | [Operations](docs/operations.md) | Backup, restore, recovery, archival and audit |
 | [Architecture](docs/architecture.md) | Module boundaries and execution lifecycle |
 | [Development](docs/development.md) | Local tests, contributions and release workflow |

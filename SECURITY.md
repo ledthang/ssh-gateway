@@ -43,7 +43,7 @@ Run `npm ci --ignore-scripts` and `npm run lint` from the repository root. CI ap
 
 GET `/api/owner/inbox` returns pending metadata to live human owner sessions. It excludes the credential recipient and the human who issued the key. Issuance through a management key and older credentials have no verified human issuer and are omitted. Key issuance records do not establish every person who may possess a copied service credential.
 
-The inbox projection is read-only. GET and POST `/api/access-requests` list and acknowledge eligible temporary access requests. Resolution rechecks the live owner, issuer, recipient, expiry and effective access inside the write transaction. Neither review nor dismissal issues a lease or grants access. It returns up to 200 candidates per queue before live access checks and omits command text, output and credential IDs. It cannot authorize a decision. The existing command approval administrator and Discord paths have not switched to owner routing. Do not rely on this preview for owner-only enforcement.
+The inbox projection is read-only. GET and POST `/api/access-requests` list and acknowledge eligible temporary access requests. Resolution rechecks the live owner, issuer, recipient, expiry and effective access inside the write transaction. Neither review nor dismissal issues a lease or grants access. It returns up to 200 candidates per queue before live access checks and includes the exact command for eligible owners while omitting output and credential IDs. POST `/api/approvals` requires a live independent owner session with CSRF protection. Decisions recheck the pending request and current authority in a transaction. Dispatch verifies the original request binding, approver, effective access and lease. Reusable decisions are also destination-bound.
 
 ## MCP command policy
 
@@ -51,7 +51,7 @@ A valid agent credential and enabled identity assignment are prerequisites. Temp
 built-in exact read-only rules, the optional reviewer and human approvals.
 Commands containing ASCII control characters are rejected. Complex commands never
 qualify for automatic approval by the built-in classifier or reviewer; they need
-explicit human approval. A distinct human administrator may opt to reuse eligible temporary approval for the exact command on that lease, up to its expiry.
+explicit human approval. An independent host owner may opt to reuse eligible temporary approval for the exact command on that lease, up to its expiry.
 
 A human administrator with a browser session and CSRF token can set or remove an
 exact deny with `POST /api/command-policy/deny` and the JSON fields `agent_id`,
@@ -62,7 +62,7 @@ records the administrator and scope, not the command. Adding a deny invalidates
 matching pending jobs, queued jobs and remembered approvals, and terminates any
 matching local SSH process. Removing it does not revive previous approvals.
 
-The same administrator can set a more restrictive, per-job human approval mode
+An administrator can set a more restrictive, per-job human approval mode
 with `POST /api/command-policy/mode` and JSON fields `agent_id`, `identity_id`
 and `mode` (`manual` or `standard`). Manual mode disables built-in auto-allow,
 reviewer auto-approval and approval reuse. Standard retains the bounded default
@@ -84,7 +84,7 @@ Only authenticated human administrators can configure the provider; saved creden
 
 ## Discord user approval
 
-Discord is an optional trusted external approval channel. The outbound bot uses fixed Discord HTTPS/WSS endpoints, no inbound webhook, and verifies guild, channel, message, bot identity, mapped live human administrator, exact request binding, and one-shot status before dispatch. The configured channel must deny @everyone View Channel, but this does not prove all other roles are trusted; restrict membership and treat explicit disclosure entries as externally shared data. Arbitrary commands are not sent. Disabling, changing configuration or removing a token invalidates old buttons. Previously delivered content cannot be recalled reliably; WebUI remains authoritative. Protect bot credentials, Discord accounts, and the data volume. Real guild validation and independent security review remain required.
+The Discord bridge supplies no command data and rejects decisions. Existing messages may remain visible. Outbound configuration and connection tests are separate from approval authority.
 
 ## Residual risks and release gate
 

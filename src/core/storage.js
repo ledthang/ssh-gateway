@@ -30,7 +30,7 @@ for(const [table,column] of [['jobs','lease_id'],['command_grants','lease_id']])
  const cols=db.prepare('PRAGMA table_info('+table+')').all();
  if(!cols.some(c=>c.name===column))db.exec('ALTER TABLE '+table+' ADD COLUMN lease_id TEXT');
 }
-for(const [table,column,type] of [['jobs','approval_user','INTEGER'],['jobs','approval_until','INTEGER'],['command_grants','approval_user','INTEGER']]){
+for(const [table,column,type] of [['jobs','request_binding','TEXT'],['command_grants','destination_binding','TEXT'],['jobs','approval_user','INTEGER'],['jobs','approval_until','INTEGER'],['command_grants','approval_user','INTEGER']]){
  if(!db.prepare('PRAGMA table_info('+table+')').all().some(x=>x.name===column))db.exec('ALTER TABLE '+table+' ADD COLUMN '+column+' '+type);
 }
 // One transaction prevents a partial migration from turning legacy grants off.

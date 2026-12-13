@@ -3,7 +3,7 @@ const path=require('node:path');
 const {spawn}=require('node:child_process');
 const approval=require('../approval/policy');
 const {prepareCommand}=require('../ssh/connection');
-function createExecution({one,many,exec,audit,transaction,uuid,hash,err,str,num,DIR,webAuth,reviewer,accessRequests,retention,getDiscord,target,activeAgent,allowed,humanAdmin,standingReviewer,validJob,activeLease,leaseValid}){
+function createExecution({one,many,exec,audit,transaction,uuid,hash,err,str,num,DIR,webAuth,reviewer,accessRequests,retention,target,activeAgent,allowed,reviewOwner,destinationBinding,requestBinding,validJob,activeLease,leaseValid}){
 const running=new Map(),tasks=new Set();
 let stopping=false;
 function track(task){tasks.add(task);task.then(()=>tasks.delete(task),()=>tasks.delete(task));return task;}
@@ -144,17 +144,19 @@ function request(a,i,cmd){
  if(!t||t.mode==='temporary'&&!lease)err('Permission or active lease required',403);
  if(hardDenied(a,i,cmd))err('Command denied by policy',403);
  const manual=t.mode==='standing'||manualApproval(a,i);
- const cached=!manual&&t.username!=='root'&&one('SELECT g.expires,g.approval_user FROM command_grants g JOIN leases l ON l.id=g.lease_id WHERE g.agent_id=? AND g.identity_id=? AND g.lease_id=? AND g.command_hash=? AND g.expires>? AND l.revoked=0 AND l.expires>? AND l.agent_id=? AND l.identity_id=? LIMIT 1',a,i,lease.id,hash(cmd),Date.now(),Date.now(),a,i);
+ const cached=!manual&&t.username!=='root'&&one('SELECT g.expires,g.approval_user,g.destination_binding FROM command_grants g JOIN leases l ON l.id=g.lease_id WHERE g.agent_id=? AND g.identity_id=? AND g.lease_id=? AND g.command_hash=? AND g.expires>? AND l.revoked=0 AND l.expires>? AND l.agent_id=? AND l.identity_id=? LIMIT 1',a,i,lease.id,hash(cmd),Date.now(),Date.now(),a,i);
  const recent=one("SELECT COUNT(*) AS n FROM audit WHERE actor=? AND action='command.request' AND ts>?",'agent:'+a,Date.now()-60000).n;
  if(recent>=60)err('Agent rate limit exceeded',429);
  const outstanding=one("SELECT COUNT(*) AS n FROM jobs WHERE agent_id=? AND status IN ('pending','queued','running','cancelling')",a).n;
  if(outstanding>=50)err('Too many outstanding requests for this agent',429);
  if(one("SELECT COUNT(*) n FROM jobs WHERE status IN ('pending','queued','running','cancelling')").n>=500)err('Gateway outstanding command limit reached',429);
  if(one("SELECT COUNT(*) n FROM audit WHERE action='command.request' AND ts>?",Date.now()-60000).n>=300)err('Gateway command rate limit reached',429);
- const reusable=cached&&standingReviewer(a,cached.approval_user)?cached:null;
+ const reusable=cached&&cached.destination_binding===destinationBinding(a,t)&&reviewOwner(a,i,cached.approval_user,Date.now())?cached:null;
  const id=uuid(),status=(!manual&&(reusable||classify(cmd,t.username)==='allow'))?'queued':'pending';
  transaction(()=>{
   exec('INSERT INTO jobs(id,agent_id,identity_id,command,status,created,expires,lease_id,access_mode,approval_user,approval_until) VALUES(?,?,?,?,?,?,?,?,?,?,?)',id,a,i,cmd,status,Date.now(),Date.now()+900000,lease?.id??null,t.mode,reusable?.approval_user??null,reusable?.expires??null);
+  const createdJob=one('SELECT * FROM jobs WHERE id=?',id);
+  exec('UPDATE jobs SET request_binding=? WHERE id=?',requestBinding(createdJob,t),id);
   audit('agent:'+a,'command.request',id);
  });
  if(status==='queued')void execute(id);else if(!manual&&aiCandidate(cmd,t.username))void aiReview(id);
@@ -169,8 +171,8 @@ async function executeJob(id){
  if(hardDenied(j.agent_id,j.identity_id,j.command)){exec("UPDATE jobs SET status='denied' WHERE id=?",id);return;}
  if(j.expires<=Date.now()){exec("UPDATE jobs SET status='expired' WHERE id=?",id);return;}
  const external=one('SELECT * FROM discord_decisions WHERE job_id=?',id);
- if(external&&(!getDiscord().authorizedDecision(external)||!standingReviewer(j.agent_id,external.user_id)||external.binding!==reviewBinding(j,t))){
-  transaction(()=>{exec("UPDATE jobs SET status='pending',standing_approver=NULL WHERE id=?",id);exec('DELETE FROM discord_decisions WHERE job_id=?',id);audit('system','approval.discord.stale',id);});return;
+ if(external){
+  transaction(()=>{exec("UPDATE jobs SET status='pending',standing_approver=NULL,approval_user=NULL WHERE id=?",id);exec('DELETE FROM discord_decisions WHERE job_id=?',id);audit('system','approval.discord.stale',id);});return;
  }
  const review=one('SELECT * FROM command_reviews WHERE job_id=? AND auto_approved=1',id);
  if(review){const config=reviewer.settings();if(!config.enabled||review.settings_revision!==config.revision||review.policy_revision!==approval.revision||review.binding!==reviewBinding(j,t)||manualApproval(j.agent_id,j.identity_id)||!aiCandidate(j.command,t.username)){
