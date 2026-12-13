@@ -1,4 +1,5 @@
 'use strict';
+const {rollbackAndThrow}=require('../core/storage');
 const {createCipheriv,createDecipheriv,randomBytes}=require('node:crypto');
 const {readReviewDecision}=require('./response');
 const approval=require('./policy');
@@ -111,7 +112,7 @@ function install(db,env=process.env,fetcher=providerRequest,dir=env.DATA_DIR){
   }
   if(!row.get()&&legacyEnv)db.exec("INSERT INTO ai_review_settings(id,revision,mode,migration_pending) VALUES(1,1,'disabled',1)");
   db.exec('COMMIT');
- }catch(error){db.exec('ROLLBACK');throw error;}
+ }catch(error){rollbackAndThrow(db,error);}
  const write=db.prepare(`INSERT INTO ai_review_settings(id,revision,mode,endpoint,model,timeout_ms,secret_box,destination_ip,migration_pending)
  VALUES(1,1,?,?,?,?,?,?,0) ON CONFLICT(id) DO UPDATE SET revision=revision+1,mode=excluded.mode,
  endpoint=excluded.endpoint,model=excluded.model,timeout_ms=excluded.timeout_ms,secret_box=excluded.secret_box,
