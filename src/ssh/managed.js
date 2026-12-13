@@ -23,6 +23,7 @@ function install({db,DIR,one,many,exec,audit,webAuth,revokeIdentity,runCommand=r
  fs.chmodSync(root,0o700);
  vault.initialize(DIR);
  db.exec("CREATE TABLE IF NOT EXISTS managed_ssh(identity_id INTEGER PRIMARY KEY REFERENCES identities(id),active_key TEXT NOT NULL,pending_key TEXT,status TEXT NOT NULL DEFAULT 'draft',verified INTEGER NOT NULL DEFAULT 0)");
+ require('../services/enrollment').ensureEnrollmentSchema(db);
  const locks=new Map();
  function folder(id){if(!keyIdOK(id))fail('Invalid key reference',500);return path.join(root,id);}
  const privatePath=id=>path.join(folder(id),'id_ed25519');
@@ -35,6 +36,34 @@ function install({db,DIR,one,many,exec,audit,webAuth,revokeIdentity,runCommand=r
   }catch{fs.rmSync(dir,{recursive:true,force:true});fail('SSH key generation failed',500);}
  }
  function removePrivate(id){if(id)fs.rmSync(privatePath(id),{force:true});}
+ function policy(host){return one('SELECT * FROM enrollment_policy WHERE host_id=?',host);}
+ function pinned(id){
+  const parts=fs.readFileSync(knownPath(id),'utf8').trim().split(/\s+/);
+  if(parts.length!==3)fail('Invalid pinned key',409);
+  return {destination:parts[0],type:parts[1],fingerprint:fingerprint(parts[2])};
+ }
+ function hasPinnedKey(value,exclude=0){
+  return many('SELECT m.active_key FROM managed_ssh m JOIN identities i ON i.id=m.identity_id WHERE i.archived=0 AND i.host_id<>?',exclude).some(r=>fs.existsSync(knownPath(r.active_key))&&pinned(r.active_key).fingerprint===value);
+ }
+ function checkPolicy(t,key){
+  const rule=policy(t.host_id);
+  if(!rule)return;
+  if(t.suspended||rule.address!==t.address||rule.port!==t.port||rule.username!==t.username)fail('Destination not approved',403);
+  if(key){
+   const trust=pinned(key);
+   if(trust.type!=='ssh-ed25519'||trust.destination!==lookup(t)||trust.fingerprint!==rule.fingerprint)fail('Pinned key differs from enrollment policy',403);
+  }
+ }
+ function canConnect(id){
+  const item=one('SELECT i.host_id,i.key_path FROM identities i WHERE i.id=? AND i.archived=0',id);
+  if(!item)return false;
+  if(!policy(item.host_id))return true;
+  try{
+   const t=state(id);
+   checkPolicy(t,t.active_key);
+   return t.status==='active'&&item.key_path===privatePath(t.active_key);
+  }catch{return false;}
+ }
  function state(id){
   const t=one('SELECT i.id,i.host_id,i.username,i.enabled,h.enabled host_enabled,h.suspended,h.address,h.port,m.active_key,m.pending_key,m.status,m.verified FROM managed_ssh m JOIN identities i ON i.id=m.identity_id JOIN hosts h ON h.id=i.host_id WHERE i.id=? AND i.archived=0 AND h.archived=0',id);
   if(!t)fail('Managed account not found',404);return t;
@@ -70,6 +99,7 @@ function install({db,DIR,one,many,exec,audit,webAuth,revokeIdentity,runCommand=r
   if([resolved,real].some(v=>v===root||v.startsWith(root+path.sep)||v==='/dev/shm'||v.startsWith('/dev/shm/')))fail('Managed keys cannot be registered as mounted keys');
  }
  async function scan(t){
+  checkPolicy(t);
   if(!/^[A-Za-z0-9][A-Za-z0-9.-]*$/.test(t.address)||!Number.isInteger(t.port)||t.port<1||t.port>65535)fail('Invalid host');
   let out;
   try{out=(await runCommand('/usr/bin/ssh-keyscan',['-T','5','-p',String(t.port),'-t','ed25519,ecdsa,rsa',t.address],{timeout:12000,maxBuffer:65536})).stdout;}
@@ -84,9 +114,14 @@ function install({db,DIR,one,many,exec,audit,webAuth,revokeIdentity,runCommand=r
    rows.push({type,blob,fingerprint:fingerprint(blob)});
   }
   if(!rows.length)fail('No supported host keys returned',422);
+  const rule=policy(t.host_id);
+  if(rule&&!rows.some(row=>row.type==='ssh-ed25519'&&row.fingerprint===rule.fingerprint))fail('Server does not match the approved Ed25519 fingerprint',422);
+  if(rule&&rows.some(row=>hasPinnedKey(row.fingerprint,t.host_id)))fail('Server key already registered',409);
+  for(const row of rows)if(one('SELECT 1 FROM enrollment_policy WHERE fingerprint=? AND (host_id IS NULL OR host_id<>?)',row.fingerprint,t.host_id))fail('Destination reserved for another enrollment',409);
   return rows;
  }
  async function test(t,id){
+  checkPolicy(t,id);
   if(!fs.existsSync(knownPath(id)))fail('Verify the host fingerprint first',409);
   if(!fs.existsSync(privatePath(id)))fail('Managed private key is unavailable',409);
   let runtime,trust;
@@ -108,8 +143,9 @@ function install({db,DIR,one,many,exec,audit,webAuth,revokeIdentity,runCommand=r
   if(!webAuth.liveHuman(actor))fail('Active host owner browser session required',403);
   const action=route.slice('/api/managed-ssh/'.length);
   if(action==='generate'){
-   const host=one('SELECT id FROM hosts WHERE id=? AND archived=0',Number(data.host_id));
+   const host=one('SELECT id,address,port,suspended FROM hosts WHERE id=? AND archived=0',Number(data.host_id));
    if(!host||!webAuth.ownsHost(actor,host.id))fail('Active host owner browser session required',403);
+   checkPolicy({...host,host_id:host.id,username:data.username});
    if(typeof data.username!=='string'||!/^[a-z_][a-z0-9_-]{0,31}$/.test(data.username))fail('Choose a host and a valid SSH username');
    if(one('SELECT id FROM identities WHERE host_id=? AND username=?',host.id,data.username))fail('SSH account already exists; open its setup or rotation action',409);
    const key=generate();let id;
@@ -125,6 +161,7 @@ function install({db,DIR,one,many,exec,audit,webAuth,revokeIdentity,runCommand=r
    let t=state(id),key=t.pending_key||t.active_key;
    if(action==='details')return keyDetails(t);
    if(action==='rotate'){
+    checkPolicy(t,t.active_key);
     if(t.status!=='active'||t.pending_key)fail('Account must be active with no pending rotation',409);
     key=generate();
     try{fs.copyFileSync(knownPath(t.active_key),knownPath(key),fs.constants.COPYFILE_EXCL);fs.chmodSync(knownPath(key),0o600);transaction(()=>{exec('UPDATE managed_ssh SET pending_key=?,verified=0 WHERE identity_id=?',key,id);audit('user:'+actor.id,'ssh.key.rotate.begin',id);});}
@@ -159,6 +196,8 @@ function install({db,DIR,one,many,exec,audit,webAuth,revokeIdentity,runCommand=r
    }
    if(action==='pin'){
     if(fs.existsSync(knownPath(key)))fail('Host key is already pinned. Rotation cannot change host trust.',409);
+    const rule=policy(t.host_id);
+    if(rule&&rule.fingerprint!==data.fingerprint)fail('Fingerprint differs from approved destination',403);
     if(typeof data.fingerprint!=='string'||!/^SHA256:[A-Za-z0-9+/]{43}$/.test(data.fingerprint))fail('Enter a verified SHA256 fingerprint');
     const rows=await scan(t);ensureActor(actor,t.host_id);assertUnchanged(t);
     const match=rows.find(r=>r.fingerprint===data.fingerprint);
@@ -187,6 +226,6 @@ function install({db,DIR,one,many,exec,audit,webAuth,revokeIdentity,runCommand=r
    fail('Unknown managed SSH action',404);
   }finally{locks.delete(id);}
  }
- return {handle,assertEnable,beforeToggle,metadata,ensureLegacyPath};
+ return {handle,assertEnable,beforeToggle,metadata,ensureLegacyPath,canConnect,hasPinnedKey};
 }
 module.exports={install,knownHostsFor};

@@ -87,6 +87,15 @@ function dispatch(method,route,d,actor,source){
   const id=num(d.id),on=d.enabled===true?1:0;
   if(d.type==='agent')err('Manage the owning API key instead',404);
    if(d.type==='identity'){managed.beforeToggle(id,!!on);if(on)managed.assertEnable(id);}
+   if(d.type==='host'&&on&&one('SELECT 1 FROM enrollment_policy WHERE host_id=?',id)&&
+      !one("SELECT 1 FROM managed_ssh m JOIN identities i ON i.id=m.identity_id WHERE i.host_id=? AND i.archived=0 AND m.status='active'",id)){
+    if(one('SELECT 1 FROM hosts WHERE id=? AND suspended=1 AND archived=0',id)){
+     exec('UPDATE hosts SET suspended=0 WHERE id=?',id);
+     audit(actor,'host.resume.draft',id);
+     return {ok:true};
+    }
+    err('Verify and activate a managed SSH account first',409);
+   }
    if(d.type==='host')for(const item of many('SELECT id FROM identities WHERE host_id=?',id))managed.beforeToggle(item.id,!!on);
   if(!one('SELECT id FROM '+table+' WHERE id=? AND archived=0',id))err('Not found',404);
   if(d.type==='host')exec('UPDATE hosts SET enabled=?,suspended=? WHERE id=?',on,on?0:1,id);

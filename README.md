@@ -41,6 +41,14 @@ initial setup. Use a trusted TLS reverse proxy, secure cookies, network
 restrictions, protected encryption keys and consistent offline backups before
 remote operation. See [configuration](docs/configuration.md).
 
+## Add server for a user
+
+1. As a human administrator, open Administration → Users → the user's Overview. Choose Grant Add server. Enter a trusted IPv4 address, SSH port, non-root username and the server's Ed25519 SHA256 fingerprint verified through a separate trusted channel. One pending permission is allowed per user.
+2. The user refreshes Connections, selects Add server and names the draft. The grant is consumed when the draft is created. Revoke Add server removes an unused grant. Existing hosts keep their owners.
+3. In Host Settings, generate the managed key, install its public key on the approved remote account, verify and pin the approved fingerprint, test the connection and activate the account. Grant access explicitly under Sharing, including for the owner if needed.
+
+Use host suspension to stop access after enrollment. Contact the administrator if a destination or fingerprint changes. The grant cannot retarget an existing host.
+
 ## Container images
 
 Images for Linux AMD64 and ARM64 are published to

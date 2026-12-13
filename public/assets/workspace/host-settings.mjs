@@ -46,8 +46,9 @@ function credentialPanel(current,key=null){
   await current.refresh();
  }
  if(!key){
-  action('Generate SSH key',async()=>{
-   const username=await UI.input('Add SSH account','Enter the remote SSH username for '+data.host.name+'.');
+  if(data.enrollment)credentials.append(node('p','Approved SSH account: '+data.enrollment.username));
+  if(!data.enrollment||!data.identities.length)action('Generate SSH key',async()=>{
+   const username=data.enrollment?.username||await UI.input('Add SSH account','Enter the remote SSH username for '+data.host.name+'.');
    if(username)await call('generate',{host_id:current.host,username});
   });
   for(const i of data.identities)action('Manage key for '+i.username,()=>call('details',{id:i.id}));

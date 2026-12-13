@@ -5,7 +5,7 @@ const {LOGIN_UI,ADMIN_UI,APP_UI,publicAssets}=require('./assets');
 const {actorName}=require('../core/principal');
 const {reservedControl,isGrowth,storageError}=require('./control');
 const {ownerInbox}=require('../approval/owner-inbox');
-function createWeb({one,many,webAuth,allowed,validJob,audit,managed,accessRequests,adminAPI,getWebFeatures,handleSettings,buildVersion,consoleAPI,retention}){
+function createWeb({enrollment,one,many,webAuth,allowed,validJob,audit,managed,accessRequests,adminAPI,getWebFeatures,handleSettings,buildVersion,consoleAPI,retention}){
 // Workspace inventory must never be derived from the administrative state:
  // avoid loading unrelated execution history, audit data or credential metadata.
  function workspaceState(actor){
@@ -15,7 +15,7 @@ function createWeb({one,many,webAuth,allowed,validJob,audit,managed,accessReques
   const activeHosts=new Set(hosts.map(h=>h.id));
   const identities=many('SELECT id,host_id,username,enabled FROM identities WHERE archived=0').filter(i=>activeHosts.has(i.host_id)).map(i=>({...i,can_manage:owned.has(i.host_id),capabilities:webAuth.identityCapabilities(actor,i.id)})).filter(i=>i.can_manage||i.capabilities.length);
   const visible=new Set(identities.map(i=>i.host_id));
-  return {hosts:hosts.filter(h=>owned.has(h.id)||visible.has(h.id)).map(({owner_id,...h})=>({...h,can_manage:owned.has(h.id)})),identities,
+  return {enrollment:enrollment.pending(actor),hosts:hosts.filter(h=>owned.has(h.id)||visible.has(h.id)).map(({owner_id,...h})=>({...h,can_manage:owned.has(h.id)})),identities,
    agents:[],grants:[],leases:[],jobs:[],audit:[],managed_ssh:[]};
  }
  const admit=gate(32,4,8);
@@ -84,6 +84,11 @@ const server=configureListener(http.createServer(listenerOptions,async(req,res)=
    if(!webAuth.scope(actor,'web:read')||!webAuth.stillActive(actor))return send(res,403,{error:'Permission denied'});
    return send(res,200,workspaceState(actor));
   }
+  if(pathname==='/api/enrollment/grant'||pathname==='/api/enrollment/claim'){
+   if(req.method!=='POST')return send(res,405,{error:'POST required'});
+   if(pathname==='/api/enrollment/claim'||data.enabled!==false)retention.admitWrite();
+   return send(res,200,pathname==='/api/enrollment/claim'?enrollment.claim(actor,data):enrollment.configure(actor,data));
+  }
   if(pathname==='/api/approvals'){
    if(req.method!=='POST')return send(res,405,{error:'POST required'});
    if(!webAuth.liveHuman(actor))return send(res,403,{error:'Human owner session required'});
@@ -106,7 +111,9 @@ const server=configureListener(http.createServer(listenerOptions,async(req,res)=
   }
   if(pathname==='/api/hosts/settings'){
    if(req.method!=='GET')return send(res,405,{error:'GET required'});
-   return send(res,200,webAuth.hostSettings(actor,Number(url.searchParams.get('host_id'))));
+   const settings=webAuth.hostSettings(actor,Number(url.searchParams.get('host_id')));
+   settings.enrollment=one('SELECT username,fingerprint FROM enrollment_policy WHERE host_id=?',settings.host.id);
+   return send(res,200,settings);
   }
   if(pathname==='/api/hosts/share'||pathname==='/api/users/grant'){
    if(req.method!=='POST')return send(res,405,{error:'POST required'});
@@ -139,6 +146,10 @@ const server=configureListener(http.createServer(listenerOptions,async(req,res)=
   }
   if(pathname.startsWith('/api/users')||pathname.startsWith('/api/groups')||pathname.startsWith('/api/keys')){
    const result=req.method==='GET'?webAuth.read(actor,pathname+url.search):await webAuth.apiHTTP(actor,pathname,data,()=>audit(actorName(actor),'web.identity.'+pathname.slice(5),data.id??data.user_id??data.username??''));
+   if(req.method==='GET'&&req.url==='/api/users'&&actor.role==='admin'&&webAuth.liveHuman(actor)){
+    const grants=new Map(many('SELECT id,recipient,address,port,username FROM enrollment_policy WHERE host_id IS NULL').map(g=>[g.recipient,g]));
+    for(const u of result)u.enrollment=grants.get(u.id)??null;
+   }
    // Disabling an account or changing its privileges disconnects live SSH sessions.
    if(req.method==='POST'&&pathname==='/api/keys/revoke')getWebFeatures().revokeCredential({source:'key',key_id:data.id},actorName(actor));
    if(req.method==='POST'&&['/api/users/update','/api/users/reset'].includes(pathname))getWebFeatures().revokeUserSessions(data.id,actorName(actor));
@@ -172,6 +183,7 @@ const server=configureListener(http.createServer(listenerOptions,async(req,res)=
   if(pathname.startsWith('/api/console/'))return send(res,200,consoleAPI(req.method,pathname,data,actor));
   if(req.method==='POST'&&pathname==='/api/hosts'){
    if(actor.source!=='session'||actor.kind!=='human'||actor.role!=='admin'||!webAuth.stillActive(actor))return send(res,403,{error:'Human administrator session required'});
+   if(one('SELECT 1 FROM enrollment_policy WHERE address=? AND port=?',data.address,Number(data.port||22)))return send(res,409,{error:'Destination reserved'});
    return send(res,200,adminAPI(req.method,pathname,data,'user:'+actor.id));
   }
   const feature=await getWebFeatures().handle(req,res,pathname,data,actor,scope);

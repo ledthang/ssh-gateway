@@ -87,6 +87,24 @@ function renderAccess(){
  property('Type',accountType(u.kind,u.role));
  const status=button(u.enabled?'Disable':'Enable',async()=>{if(await UI.confirm((u.enabled?'Disable ':'Enable ')+u.username+'?',u.enabled?'Sessions and API keys will be revoked.':'Revoked keys stay revoked.'))await action('/api/users/update',{id:u.id,enabled:!u.enabled});});status.disabled=u.id===adminState.currentAdminUserId;
  property('Status',u.enabled?'Active':'Disabled',status);
+ if(u.kind==='human'&&u.role==='operator'){
+  const grant=u.enrollment;
+  property('Add server',grant?grant.username+'@'+grant.address+' port '+grant.port:'Not granted',button(grant?'Revoke Add server':'Grant Add server',async()=>{
+   try{
+    if(grant){
+     if(!await UI.confirm('Revoke Add server?','Only the unused permission is removed. Existing hosts keep their owner.'))return;
+     await api('/api/enrollment/grant',{user_id:u.id,enabled:false,id:grant.id});
+    }else{
+     const fields=await UI.fields('Grant Add server','Authorize one server for '+u.username+'. Verify the Ed25519 fingerprint independently before saving.',[
+      {name:'address',label:'IPv4 address'},{name:'port',label:'SSH port',type:'number',value:22},
+      {name:'username',label:'SSH username'},{name:'fingerprint',label:'Ed25519 fingerprint (SHA256)'}]);
+     if(!fields)return;
+     await api('/api/enrollment/grant',{user_id:u.id,enabled:true,...fields});
+    }
+    await refreshIdentities();
+   }catch(e){notify(e.message,true);}
+  }));
+ }
  if(u.kind==='human'){
  const reset=button('Reset password',async()=>{if(await UI.confirm('Reset password for '+u.username+'?','Existing sessions and API keys will be revoked.'))await action('/api/users/reset',{id:u.id});});property('Password',u.must_change?'Change required':'Configured',reset);
  }

@@ -39,6 +39,12 @@ A passing CI run and a clean manual review do not certify production security.
 
 Run `npm ci --ignore-scripts` and `npm run lint` from the repository root. CI applies the same rules to standalone JavaScript in the service, browser helpers, CLI, and tests. ESLint checks selected JavaScript hazards, including dynamic evaluation and undefined references in backend and native browser modules. HTML pages contain no inline executable scripts; the Web listener enforces a self-only script CSP. Static checks do not replace a security assessment.
 
+## Delegated enrollment
+
+A human administrator can authorize one exact IPv4 address, port, non-root account and independently verified Ed25519 fingerprint for a human user. The recipient can only supply a display name. The grant is consumed in the ownership transaction. In this first version a consumed reservation stays bound to the host, including after transfer or archival. Pending grants persist until claimed or revoked.
+
+The delegated path accepts no DNS aliases, mounted key paths or caller-selected destinations. The server checks managed pins and reserved endpoints for conflicts and checks the approved destination before SSH setup and operational use. Host identity depends on independently verified fingerprints. Different keys on unrelated listeners cannot reliably identify the same physical machine. Administrators must check existing mounted-key registrations and alternate endpoints before granting access. Apply network egress limits independently. Direct administrative enrollment retains its existing trust model.
+
 ## Owner inbox
 
 GET `/api/owner/inbox` returns pending metadata to live human owner sessions. It excludes the credential recipient and the human who issued the key. Issuance through a management key and older credentials have no verified human issuer and are omitted. A copied bearer token authenticates as the same key. The gateway cannot identify an unrecorded holder or prove that a reviewer never obtained a copy. Keep service keys under separate custody from the host owner. If custody is uncertain, revoke the key before further review. This invalidates all copies, queued work, leases and remembered approvals for that agent. Review the service account's existing shares before issuing a replacement because account permissions are shared across its keys. A replacement does not inherit the prior agent's lease or remembered decisions. Check remote effects separately if execution already started.
