@@ -23,12 +23,12 @@ function live(job){
  }else return false;
  return webAuth.stillActive(actor)&&webAuth.scope(actor,'ssh:connect')&&webAuth.canIdentity(actor,job.identity_id);
 }
-function revokeJob(id){
+function revokeJob(id,initiator='system'){
  const job=one(metadata+' WHERE id=?',id);
  if(!job||job.result_revoked)return;
  const child=consoleRunning.get(id);if(child)try{process.kill(-child.pid,'SIGKILL');}catch{}
  exec("UPDATE console_jobs SET result_revoked=1,stdout=NULL,stderr=NULL,credential_ref=NULL,status=CASE WHEN status IN ('queued','running','cancelling') THEN 'revoked' ELSE status END WHERE id=?",id);
- audit('system','console.revoke',id);
+ audit(initiator,'console.revoke',id);
 }
 function owned(id,actor){
  const job=one(metadata+' WHERE id=?',id);
@@ -112,12 +112,16 @@ function cancelConsole(id,actor){
 function revokeConsole(identityId=null){
  for(const job of many('SELECT id,identity_id FROM console_jobs WHERE result_revoked=0'))if(identityId===null||job.identity_id===identityId)revokeJob(job.id);
 }
+ function revokeLostConsoleAccess(userId,identityId,initiator='system'){
+  const rows=identityId===null?many('SELECT id,identity_id FROM console_jobs WHERE owner_id=? AND result_revoked=0',userId):many('SELECT id,identity_id FROM console_jobs WHERE owner_id=? AND identity_id=? AND result_revoked=0',userId,identityId);
+  for(const job of rows)if(!webAuth.hasIdentityPermission(userId,job.identity_id))revokeJob(job.id,initiator);
+ }
  async function shutdownConsole(){
   stopping=true;clearInterval(monitor);
   for(const child of consoleRunning.values())try{process.kill(-child.pid,'SIGKILL');}catch{}
   await Promise.allSettled([...tasks]);
   exec("UPDATE console_jobs SET status='interrupted',completed=? WHERE status IN ('queued','running','cancelling')",Date.now());
  }
- return {consoleAPI,revokeConsole,shutdownConsole};
+ return {consoleAPI,revokeConsole,revokeLostConsoleAccess,shutdownConsole};
 }
 module.exports={createConsole};
