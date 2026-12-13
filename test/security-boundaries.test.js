@@ -97,7 +97,7 @@ test('host disable cancels in-flight managed SSH pinning and activation even if 
   const password='Synthetic_fixture_password_1234';db.prepare("UPDATE web_users SET password=?,must_change=0 WHERE username='admin'").run(hashPassword(password));
   let cookie;await auth.login({headers:{}},{setHeader(_k,value){cookie=value.split(';')[0];}},{username:'admin',password});
   const actor=auth.authenticate({headers:{cookie}});
-  const host=adminAPI('POST','/api/hosts',{name:'example-host',address:'example.com'}).id;
+  const host=adminAPI('POST','/api/hosts',{name:'example-host',address:'example.com'},'user:'+actor.id).id;
   const generated=await service.handle('/api/managed-ssh/generate',{host_id:host,username:'operator'},actor);
   publicKey=generated.public_key.split(' ').slice(0,2).join(' ');
   const fingerprint='SHA256:'+crypto.createHash('sha256').update(Buffer.from(publicKey.split(' ')[1],'base64')).digest('base64').replace(/=+$/,'');
@@ -108,6 +108,8 @@ test('host disable cancels in-flight managed SSH pinning and activation even if 
   reply();await assert.rejects(pin,{status:409});
   block=false;await service.handle('/api/managed-ssh/pin',{id:generated.id,fingerprint},actor);
   await service.handle('/api/managed-ssh/test',{id:generated.id},actor);
+  await assert.rejects(service.handle('/api/managed-ssh/activate',{id:generated.id,enable_host:true},actor),{status:403});
+  adminAPI('POST','/api/toggle',{type:'host',id:host,enabled:true});
   block=true;const activate=service.handle('/api/managed-ssh/activate',{id:generated.id,enable_host:true},actor);
   assert.deepEqual(adminAPI('POST','/api/toggle',{type:'host',id:host,enabled:false}),{ok:true});
   reply();await assert.rejects(activate,{status:409});
