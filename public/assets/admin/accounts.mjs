@@ -64,6 +64,43 @@ function renderUserMcpAccess(root,user){
  selector.value=String(selected.key_id);selector.onchange=()=>userDetail(user.id,'permissions',Number(selector.value));field.append(selector);
  const note=text('p','Keys inherit SSH access above. Execution policy can only restrict that access; temporary mode requires a lease.');note.className='description';holder.append(field,note);root.append(holder);renderKeyAccess(root,selected);
 }
+async function renderSerialGrant(overview,user){
+ const row=document.createElement('div');row.className='account-property';row.hidden=true;
+ overview.append(row);
+ const current=()=>row.isConnected&&adminState.adminView==='users'&&adminState.detailTab==='overview'&&adminState.selectedUserId===user.id;
+ async function refreshGrant(){
+  try{
+   const {port,grants}=await api('/api/serial/grants');
+   if(!current())return;
+   if(!port){row.hidden=true;row.replaceChildren();return;}
+   const granted=grants.some(grant=>grant.user_id===user.id);
+   const label=text('span','Serial console'),value=text('strong',port.label+(granted?' · Granted':' · Not granted'));
+   const c=button(granted?'Revoke':'Grant',async()=>{
+    c.disabled=true;
+    try{
+     if(!await UI.confirm(granted?'Revoke serial access?':'Grant serial access?',
+      granted?'End any active serial session for '+user.username+' on '+port.label+'.':
+       'Allow '+user.username+' to control '+port.label+' from an MFA-authenticated browser session. This does not grant SSH access.'))return;
+     if(!current())return;
+     await api('/api/serial/grants',{port_id:port.id,user_id:user.id,enabled:!granted,expected_enrollment:port.enrollment});
+     if(current()){notify(granted?'Serial access revoked.':'Serial access granted.');await refreshGrant();}
+    }catch(error){
+     if(current()){notify(error.message,true);await refreshGrant();}
+    }finally{c.disabled=!granted&&!user.enabled;}
+   });
+   c.setAttribute('aria-label',(granted?'Revoke':'Grant')+' serial access');
+   c.disabled=!granted&&!user.enabled;
+   row.replaceChildren(label,value,c);row.hidden=false;
+  }catch(error){
+   if(!current())return;
+   row.replaceChildren();
+   if(error.status===404){row.hidden=true;return;}
+   row.append(text('span','Serial console'),text('strong',error.status===403?'Sign in with MFA to manage access.':'Unavailable. Use Refresh to retry.'));
+   row.hidden=false;
+  }
+ }
+ await refreshGrant();
+}
 function renderAccess(){
  const root=$('identityTables');root.replaceChildren();if(!['users','groups'].includes(adminState.adminView))return;
  if(!adminState.identitiesLoaded){root.append(text('p','Loading accounts and groups…'));return;}
@@ -110,6 +147,7 @@ function renderAccess(){
  }
  const change=button(u.role==='admin'?'Remove administrator':u.role==='viewer'?'Enable assigned access':'Make administrator',async()=>{const role=u.role==='admin'||u.role==='viewer'?'operator':'admin';if(await UI.confirm('Change privileges?',role==='admin'?'Grant administrator privileges and revoke existing keys and sessions.':'Change privileges and revoke existing keys and sessions. Review SSH grants before proceeding.'))await action('/api/users/update',{id:u.id,role});});change.disabled=u.id===adminState.currentAdminUserId;
  if(u.kind==='human'||u.role==='viewer')property('Privileges',u.role==='viewer'?'Restricted':u.role==='admin'?'Full administration':'Assigned permissions',change);
+ if(u.kind==='human'&&u.role!=='viewer')void renderSerialGrant(overview,u);
  section(root,'Groups','userMemberships');createTable('userMemberships',adminState.latestMembers.filter(m=>m.user_id===u.id).map(m=>({...m,name:adminState.latestGroups.find(g=>g.id===m.group_id)?.name||'Unknown group'})),['name'],(m,td)=>td.append(button('Remove',async()=>{if(await UI.confirm('Leave group?','Inherited SSH access and dependent execution may be revoked.'))await action('/api/groups/member',{user_id:u.id,group_id:m.group_id,enabled:false});})),null,'name',m=>groupDetail(m.group_id));
 }
 async function refreshIdentities(){

@@ -168,6 +168,7 @@ jobs:
       - run: node e2e/reconnect.cjs
       - run: node e2e/paste.cjs
       - run: node e2e/recovery.cjs
+      - run: node e2e/serial-admin.cjs
       - run: node e2e/reviewer.cjs
       - run: node e2e/mfa.cjs
       - name: Save synthetic UI screenshots

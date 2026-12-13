@@ -58,12 +58,13 @@ test('browser HTTP serial grants and tickets require live MFA, explicit authoriz
  assert.deepEqual(await req(admin,'state'),[200,{port:null}]);
  assert.equal((await req({...operator,headers:{authorization:'Bearer '+token}},'state'))[0],403);
  assert.equal((await req(withoutProof,'state'))[0],403);
- const grant={port_id:port.id,user_id:2,enabled:true};
+ const grant={port_id:port.id,user_id:2,enabled:true,expected_enrollment:port.enrollment};
  assert.equal((await req(operator,'grants',grant))[0],403);
  assert.equal((await req(admin,'grants',grant,{'x-csrf-token':'invalid'}))[0],403);
  assert.equal((await req(admin,'grants',grant,{origin:base}))[0],403);
  assert.equal((await req(admin,'grants',grant,{origin:'https://other.example.com'}))[0],403);
  assert.equal((await req(admin,'grants',{...grant,device:'/example/device'}))[0],400);
+ assert.equal((await req(admin,'grants',{...grant,expected_enrollment:'stale'}))[0],409);
  assert.equal((await req(admin,'grants',grant))[0],200);
  assert.deepEqual(await req(operator,'state'),[200,{port:{id:port.id,label:port.label}}]);
  const [,management]=await req(admin,'grants');
@@ -78,7 +79,7 @@ test('browser HTTP serial grants and tickets require live MFA, explicit authoriz
 
 test('serial WebSocket uses one browser credential and raw binary only, closes on revocation',async t=>{
  const {app,session}=setup(t),admin=session(1),operator=session(2),other=session(2);
- const grant={port_id:port.id,user_id:2,enabled:true};
+ const grant={port_id:port.id,user_id:2,enabled:true,expected_enrollment:port.enrollment};
  app.serialAccess.setGrant(admin.actor,grant);
  const writes=[];
  let workerCount=0;
