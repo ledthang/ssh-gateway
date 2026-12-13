@@ -4,7 +4,7 @@
 
 Use a single gateway instance per data directory. Run the non-root image with private volume, read-only root filesystem, dropped capabilities and a small tmpfs as in the sample. Restrict Web/MCP ingress and SSH/provider/Discord egress to intended destinations; use TLS for remote clients. Set `WEB_SECURE_COOKIE=true` for HTTPS. Both listeners expose GET /healthz; the image health check checks both. Health means process/listener availability, not that every SSH host or provider works.
 
-Monitor container restarts, disk usage, failed SSH/authentication and approval events. Audit records and command output live in SQLite and may contain sensitive operational information; export only to private systems. Audit retention/tamper evidence and distributed resource scheduling are not implemented. Avoid uncontrolled data growth and review disk use periodically.
+Monitor container restarts, disk usage, failed SSH/authentication and approval events. Audit records and command output live in SQLite and may contain sensitive operational information; export only to private systems. Offline audit export and retention are available; tamper evidence, automatic retention and distributed resource scheduling are not implemented. Avoid uncontrolled data growth and review disk use periodically.
 
 On SIGTERM/SIGINT, the process stops accepting new connections, stops dispatching queued commands, terminates tracked local command processes and closes workspace sessions, then closes SQLite after the listeners and services settle. A 30-second hard deadline bounds shutdown; compose allows 35 seconds. Incomplete command work is marked interrupted rather than replayed. Remote descendants may survive local process termination: always reconcile remote state before resubmitting.
 
@@ -12,7 +12,7 @@ On SIGTERM/SIGINT, the process stops accepting new connections, stops dispatchin
 
 Take a consistent **offline backup of the complete data volume**, not only the SQLite file. Stop the container, verify no instance uses the volume, then archive it with a trusted host backup tool preserving ownership and permissions. Include the SQLite WAL/SHM files if present, encrypted managed keys/pins and the generated approval key. Back up the SSH storage master key separately; for external mode preserve the exact key file across deployment/restore. Do not change the master key without a planned re-encryption migration. To move an existing local master key outside the volume, stop the service, copy the exact existing 32 bytes to protected external storage, configure SSH_STORAGE_KEY_FILE, test a restore/startup and then remove the local copy. The volume marker detects a wrong or missing key even if there are no managed SSH identities. Never use a newly generated key for an existing volume. Old plaintext backups/snapshots remain sensitive after migration; rotate remote keys if exposure is suspected. If using mounted SSH credentials or an external encryption key, back those up separately under equivalent protection. Encrypt backups and restrict restore access.
 
-Restore to an empty private volume with original owner (UID 10001 in the image) and restrictive permissions. Start the matching image in an isolated environment; verify login, host/account inventory, key pinning, credential decryption and disabled/active approval state before production traffic. Never start two instances against the same restored volume. A backup does not revoke remote keys that were authorized after the snapshot; reconcile remote authorized_keys and access assignments.
+Restore to an empty private volume with original owner (UID 10001 in the image) and restrictive permissions. Mount it at the original DATA_DIR path (normally /data), because SSH identities store absolute credential paths. Restoring a snapshot can also restore credentials, sessions, permissions and leases that were revoked later; reconcile them before making either listener reachable. Start the matching image in an isolated environment; verify login, host/account inventory, key pinning, credential decryption and disabled/active approval state before production traffic. Never start two instances against the same restored volume. A backup does not revoke remote keys that were authorized after the snapshot; reconcile remote authorized_keys and access assignments.
 
 ## Upgrade and rollback
 
@@ -51,3 +51,20 @@ Do not attach real logs, credentials, keys, hostnames, addresses or runtime data
 If an authenticator and all recovery codes are lost, a trusted local operator can run `node bin/reset-admin.js --reset-mfa` in the gateway container. This explicitly clears the built-in administrator's TOTP and recovery codes in addition to password/session/key reset. Without the flag, the authenticator remains enabled. Enroll again locally before restoring remote access. Keep a separate trusted operator recovery path. A normal WebUI password reset does not clear MFA.
 
 For production, apply reverse proxy request/rate limits and resource quotas as well as the gateway's limits. Authentication uses a bounded global request budget plus account failure throttling; a hostile client may still cause denial of service. Restrict reachability and use a private administrative network. Local recovery clears account login throttling and records an audit event.
+
+## Host and account lifecycle
+
+Edit host names and groups without touching credentials. An address/port can change only before any account exists and while disabled. For a different destination, enroll a new host; never retarget existing approvals or host-key pins. Rename a group to move its member hosts together. Mounted key replacement requires a disabled account and removes grants, leases, cached approvals and prior result access; verify the mounted key/pin before enabling and reassign permissions explicitly. Managed keys use rotation/revocation instead.
+
+Archive is irreversible, not physical deletion: disable each account and revoke managed keys first, remove remote authorized_keys entries, then archive the account or disabled host. Archived rows reserve IDs and names/usernames to retain job history. Use a new host record for a replacement destination. The archived records are hidden from normal inventory. Mounted private key files are operator-owned and never deleted by the gateway.
+
+## Audit retention and export
+
+Audit data may contain sensitive operational details. Choose a retention period according to local policy; there is no automatic deletion. Stop the gateway, take an offline backup, and run the local maintenance script with the same data volume and an operator-controlled private export directory. Example native commands (replace DATA_DIR with the actual volume path):
+
+```sh
+DATA_DIR=/data node bin/audit-retention.js --days 90
+DATA_DIR=/data node bin/audit-retention.js --days 90 --apply --export /data/audit-archive.jsonl
+```
+
+For Compose, use a one-off container with the same volume, e.g. `docker compose -f compose.example.yml run --rm --no-deps ssh-gateway node bin/audit-retention.js --days 90` while the service is stopped. Apply requires a new absolute export path and refuses overwrite; it writes a mode-0600 JSONL archive and syncs it before deleting matching rows in one transaction. Minimum retention is 30 days to preserve recent rate-limit evidence. A failed export leaves all records unchanged; a durable export can remain if database commit fails. Move the archive to protected external storage and verify it. The operation logs only counts, not record contents. This is retention, not tamper-evident logging; job outputs and database pages are not pruned by this script. Monitor storage and plan separate job-history retention.

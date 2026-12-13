@@ -47,3 +47,141 @@ test('bounded download closes handle before connection and rejects growing file'
  await assert.rejects(handler('/api/sftp/download',{identity_id:1,path:'/fixture'},actor),{status:413});
  assert.equal(pos,8*1024*1024+1);assert.equal(closed,true);assert.equal(ended,true);
 });
+
+test('read-only administrator key cannot read command history or credential status without additional scope',async()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'gateway-state-scope-'));let app;
+ try{
+  app=createApplication(loadConfig({DATA_DIR:dir}));const {db,server,adminAPI}=app;
+  db.prepare("UPDATE web_users SET must_change=0 WHERE username='admin'").run();
+  const admin={id:1,role:'admin',kind:'human',source:'session',enabled:1,must_change:0};
+  const key=server.auth.api(admin,'/api/keys/create',{name:'fixture-inventory',scopes:['web:read']});
+  const manager=server.auth.api(admin,'/api/keys/create',{name:'fixture-operations',scopes:['web:read','agents:manage']});
+  const host=adminAPI('POST','/api/hosts',{name:'example-host',address:'192.0.2.10'}).id;
+  const account=adminAPI('POST','/api/identities',{host_id:host,username:'operator',key_path:'/nonexistent/fixture-key'}).id;
+  db.prepare("INSERT INTO jobs(id,identity_id,command,status,created,expires) VALUES(?,?,?,'denied',?,?)").run('fixture-job',account,'fixture-private-command',Date.now(),Date.now()+60000);
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  const state=async token=>{const res=await fetch('http://127.0.0.1:'+server.address().port+'/api/state',{headers:{authorization:'Bearer '+token}});assert.equal(res.status,200);return res.json();};
+  const limited=await state(key.token);assert.equal(limited.hosts.length,1);
+  for(const field of ['agents','grants','leases','jobs','audit','managed_ssh'])assert.deepEqual(limited[field],[],field);
+  const full=await state(manager.token);assert.ok(full.jobs.some(j=>j.id==='fixture-job'));assert.ok(full.audit.length);
+ }finally{if(app)await app.close();fs.rmSync(dir,{recursive:true,force:true});}
+});
+test('browser SFTP fails closed for missing, connecting, foreign, mismatched, closed and revoked sessions',async()=>{
+ const actor={id:1,source:'session',sessionHash:'fixture-session'},sessions=new Map();
+ let active=true,scope=true,opens=0,independent=0;
+ const channel={opendir(_p,cb){cb(null,Buffer.from('handle'));},readdir(_h,cb){cb(null,false);},close(_h,cb){cb();},end(){}};
+ const session={actor:{...actor},identity:1,ws:{readyState:1},channel:null,conn:{sftp(cb){opens++;cb(null,channel);}}};
+ const handle=createSftp({DIR:'/fixture',knownHosts:'/fixture',getTarget:()=>({id:1}),exec:()=>{},sessions,authorized:()=>active,webAuth:{stillActive:()=>active,scope:()=>scope,canIdentity:()=>true},required:id=>id,safeAudit:()=>{},connect:async()=>{independent++;throw Error('browser must never open independent connection');}});
+ const list=(a=actor,id=1)=>handle('/api/sftp/list',{identity_id:id,session_id:'fixture',path:'.'},a);
+ await assert.rejects(list(),{status:403});sessions.set('fixture',session);await assert.rejects(list(),{status:403});
+ session.channel={};await assert.rejects(list({...actor,sessionHash:'foreign'}),{status:403});await assert.rejects(list(actor,2),{status:403});
+ assert.deepEqual(await list(),{path:'.',entries:[]});assert.equal(opens,1);
+ session.ws.readyState=3;await assert.rejects(list(),{status:403});session.ws.readyState=1;
+ scope=false;await assert.rejects(list(),{status:403});scope=true;active=false;await assert.rejects(list(),{status:403});
+ sessions.delete('fixture');active=true;await assert.rejects(list(),{status:403});assert.equal(opens,1);assert.equal(independent,0);
+});
+
+test('host disable cancels in-flight managed SSH pinning and activation even if already disabled',async()=>{
+ const crypto=require('node:crypto'),{hashPassword}=require('../src/auth/identity');
+ const module=require('../src/ssh/managed'),original=module.install;
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'gateway-managed-race-'));let app,service,reply,block=false,publicKey;
+ module.install=options=>{
+  service=original({...options,runCommand:async(binary)=>{
+   if(block)await new Promise(resolve=>{reply=resolve;});
+   return {stdout:binary.endsWith('ssh-keyscan')?'example.com '+publicKey+'\n':''};
+  }});return service;
+ };
+ try{
+  app=createApplication(loadConfig({DATA_DIR:dir}));module.install=original;
+  const {db,server,adminAPI}=app,auth=server.auth;
+  const password='Synthetic_fixture_password_1234';db.prepare("UPDATE web_users SET password=?,must_change=0 WHERE username='admin'").run(hashPassword(password));
+  let cookie;auth.login({headers:{}},{setHeader(_k,value){cookie=value.split(';')[0];}},{username:'admin',password});
+  const actor=auth.authenticate({headers:{cookie}});
+  const host=adminAPI('POST','/api/hosts',{name:'example-host',address:'example.com'}).id;
+  const generated=await service.handle('/api/managed-ssh/generate',{host_id:host,username:'operator'},actor);
+  publicKey=generated.public_key.split(' ').slice(0,2).join(' ');
+  const fingerprint='SHA256:'+crypto.createHash('sha256').update(Buffer.from(publicKey.split(' ')[1],'base64')).digest('base64').replace(/=+$/,'');
+  block=true;
+  const pin=service.handle('/api/managed-ssh/pin',{id:generated.id,fingerprint},actor);
+  assert.throws(()=>adminAPI('POST','/api/toggle',{type:'host',id:host,enabled:true}),/in progress/);
+  assert.deepEqual(adminAPI('POST','/api/toggle',{type:'host',id:host,enabled:false}),{ok:true});
+  reply();await assert.rejects(pin,{status:409});
+  block=false;await service.handle('/api/managed-ssh/pin',{id:generated.id,fingerprint},actor);
+  await service.handle('/api/managed-ssh/test',{id:generated.id},actor);
+  block=true;const activate=service.handle('/api/managed-ssh/activate',{id:generated.id,enable_host:true},actor);
+  assert.deepEqual(adminAPI('POST','/api/toggle',{type:'host',id:host,enabled:false}),{ok:true});
+  reply();await assert.rejects(activate,{status:409});
+  assert.equal(db.prepare('SELECT enabled FROM hosts WHERE id=?').get(host).enabled,0);
+  assert.equal(db.prepare('SELECT enabled FROM identities WHERE id=?').get(generated.id).enabled,0);
+  assert.equal(db.prepare('SELECT status FROM managed_ssh WHERE identity_id=?').get(generated.id).status,'draft');
+ }finally{module.install=original;if(app)await app.close();fs.rmSync(dir,{recursive:true,force:true});}
+});
+
+test('host archive preserves history and prevents reactivation; mounted replacement drops grants',async()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'gateway-host-lifecycle-'));let app;
+ try{
+  app=createApplication(loadConfig({DATA_DIR:dir}));const {db,adminAPI,server}=app;
+  db.prepare("UPDATE web_users SET must_change=0 WHERE username='admin'").run();
+  const a={id:1,role:'admin',kind:'human',enabled:1,must_change:0,source:'session'};
+  const h=adminAPI('POST','/api/hosts',{name:'fixture-host',address:'example.com',folder:'old'}).id;
+  const i=adminAPI('POST','/api/identities',{host_id:h,username:'operator',key_path:'/fixture/key'}).id;
+  const owner=server.auth.api(a,'/api/users',{username:'fixture-service',kind:'service',role:'operator'}).user;
+  server.auth.api(a,'/api/users/grant',{identity_id:i,subject_type:'user',subject_id:owner.id,enabled:true});
+  assert.throws(()=>adminAPI('POST','/api/hosts/update',{id:h,name:'fixture-host',address:'other.example.com',port:22,folder:'old'}),{status:409});
+  adminAPI('POST','/api/hosts/update',{id:h,name:'fixture-renamed',address:'example.com',port:22,folder:'old'});
+  assert.equal(adminAPI('POST','/api/hosts/group-rename',{from:'old',to:'new'}).changed,1);
+  adminAPI('POST','/api/identities/update',{id:i,key_path:'/fixture/new-key'});
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM web_permissions WHERE identity_id=?').get(i).n,0);
+  db.prepare("INSERT INTO jobs(id,identity_id,command,status,created,expires) VALUES(?,?,?,'completed',?,?)").run('fixture-history',i,'uptime',Date.now(),Date.now()+60000);
+  assert.throws(()=>adminAPI('POST','/api/hosts/archive',{id:h}),{status:400});
+  adminAPI('POST','/api/hosts/archive',{id:h,confirm:true});
+  assert.equal(db.prepare('SELECT archived FROM identities WHERE id=?').get(i).archived,1);
+  assert.equal(db.prepare('SELECT identity_id FROM jobs WHERE id=?').get('fixture-history').identity_id,i);
+  assert.equal(db.prepare('SELECT result_revoked FROM jobs WHERE id=?').get('fixture-history').result_revoked,1);
+  assert.throws(()=>adminAPI('POST','/api/toggle',{type:'host',id:h,enabled:true}),{status:404});
+  assert.throws(()=>adminAPI('POST','/api/toggle',{type:'identity',id:i,enabled:true}),{status:404});
+  assert.throws(()=>db.prepare('UPDATE identities SET enabled=1 WHERE id=?').run(i),/Archived resource/);
+  assert.equal(adminAPI('GET','/api/state',{}).hosts.length,0);
+  assert.equal(adminAPI('GET','/api/state',{}).identities.length,0);
+ }finally{if(app)await app.close();fs.rmSync(dir,{recursive:true,force:true});}
+});
+
+test('temporary WebUI approval rejects the owner of the requesting API key',async()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'gateway-self-approval-'));let app;
+ try{
+  app=createApplication(loadConfig({DATA_DIR:dir}));const {db,server,adminAPI}=app;
+  const password='Synthetic_fixture_password_1234',hashPassword=require('../src/auth/identity').hashPassword;
+  db.prepare("UPDATE web_users SET must_change=0,password=? WHERE username='admin'").run(hashPassword(password));
+  const a={id:1,role:'admin',kind:'human',enabled:1,must_change:0,source:'session'};
+  const key=server.auth.api(a,'/api/keys/create',{name:'fixture-owner',scopes:['mcp:call']});
+  const h=adminAPI('POST','/api/hosts',{name:'fixture-host',address:'example.com'}).id;
+  const i=adminAPI('POST','/api/identities',{host_id:h,username:'operator',key_path:'/fixture/key'}).id;
+  adminAPI('POST','/api/toggle',{type:'host',id:h,enabled:true});adminAPI('POST','/api/toggle',{type:'identity',id:i,enabled:true});
+  server.auth.api(a,'/api/users/grant',{identity_id:i,subject_type:'user',subject_id:1,enabled:true});
+  adminAPI('POST','/api/leases',{agent_id:key.agent_id,identity_id:i,minutes:5});
+  const job=app.request(key.agent_id,i,'example-review-command');
+  let cookie;const login=server.auth.login({headers:{}},{setHeader(_k,v){cookie=v.split(';')[0];}},{username:'admin',password});
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  const response=await fetch('http://127.0.0.1:'+server.address().port+'/api/approvals',{method:'POST',headers:{cookie,'x-csrf-token':login.csrf,'content-type':'application/json'},body:JSON.stringify({job_id:job.job_id,approve:true})});
+  assert.equal(response.status,403);assert.equal(db.prepare('SELECT status FROM jobs WHERE id=?').get(job.job_id).status,'pending');
+ }finally{if(app)await app.close();fs.rmSync(dir,{recursive:true,force:true});}
+});
+
+test('global outstanding job cap prevents aggregate pressure across keys',async()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'gateway-aggregate-cap-'));let app;
+ try{
+  app=createApplication(loadConfig({DATA_DIR:dir}));const {db,server,adminAPI}=app;
+  db.prepare("UPDATE web_users SET must_change=0 WHERE username='admin'").run();
+  const admin={id:1,role:'admin',kind:'human',enabled:1,must_change:0,source:'session'};
+  const owner=server.auth.api(admin,'/api/users',{username:'fixture-service',kind:'service',role:'operator'}).user;
+  const key=server.auth.api(admin,'/api/keys/create',{name:'fixture-key',user_id:owner.id,scopes:['mcp:call']});
+  const host=adminAPI('POST','/api/hosts',{name:'fixture-host',address:'example.com'}).id;
+  const identity=adminAPI('POST','/api/identities',{host_id:host,username:'operator',key_path:'/fixture/key'}).id;
+  adminAPI('POST','/api/toggle',{type:'host',id:host,enabled:true});adminAPI('POST','/api/toggle',{type:'identity',id:identity,enabled:true});
+  server.auth.api(admin,'/api/users/grant',{identity_id:identity,subject_type:'user',subject_id:owner.id,enabled:true});
+  adminAPI('POST','/api/leases',{agent_id:key.agent_id,identity_id:identity,minutes:5});
+  const insert=db.prepare("INSERT INTO jobs(id,agent_id,identity_id,command,status,created,expires) VALUES(?,?,?,'fixture','pending',?,?)");
+  for(let n=0;n<500;n++)insert.run('fixture-'+n,1000+n,identity,Date.now(),Date.now()+60000);
+  assert.throws(()=>app.request(key.agent_id,identity,'uptime'),{status:429,message:'Gateway outstanding command limit reached'});
+ }finally{if(app)await app.close();fs.rmSync(dir,{recursive:true,force:true});}
+});

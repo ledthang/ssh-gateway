@@ -145,8 +145,10 @@ function request(a,i,cmd){
  const cached=!manual&&t.username!=='root'&&one('SELECT g.expires FROM command_grants g JOIN leases l ON l.id=g.lease_id WHERE g.agent_id=? AND g.identity_id=? AND g.lease_id=? AND g.command_hash=? AND g.expires>? AND l.revoked=0 AND l.expires>? AND l.agent_id=? AND l.identity_id=? LIMIT 1',a,i,lease.id,hash(cmd),Date.now(),Date.now(),a,i);
  const recent=one("SELECT COUNT(*) AS n FROM audit WHERE actor=? AND action='command.request' AND ts>?",'agent:'+a,Date.now()-60000).n;
  if(recent>=60)err('Agent rate limit exceeded',429);
- const outstanding=one("SELECT COUNT(*) AS n FROM jobs WHERE agent_id=? AND status IN ('pending','queued','running')",a).n;
+ const outstanding=one("SELECT COUNT(*) AS n FROM jobs WHERE agent_id=? AND status IN ('pending','queued','running','cancelling')",a).n;
  if(outstanding>=50)err('Too many outstanding requests for this agent',429);
+ if(one("SELECT COUNT(*) n FROM jobs WHERE status IN ('pending','queued','running','cancelling')").n>=500)err('Gateway outstanding command limit reached',429);
+ if(one("SELECT COUNT(*) n FROM audit WHERE action='command.request' AND ts>?",Date.now()-60000).n>=300)err('Gateway command rate limit reached',429);
  const id=uuid(),status=(!manual&&(cached||classify(cmd,t.username)==='allow'))?'queued':'pending';
  transaction(()=>{
   exec('INSERT INTO jobs(id,agent_id,identity_id,command,status,created,expires,lease_id,access_mode) VALUES(?,?,?,?,?,?,?,?,?)',id,a,i,cmd,status,Date.now(),Date.now()+900000,lease?.id??null,t.mode);

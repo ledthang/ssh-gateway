@@ -18,7 +18,7 @@ This gateway is intended for controlled self-hosted use. A modular structure and
 - [ ] Perform backup/restore and upgrade/rollback exercise against isolated private data.
 - [ ] Verify real SSH fleet compatibility, browser session lifecycle and SFTP behavior (#29, #30, #37).
 - [ ] If enabled, calibrate real AI provider with labeled representative commands (#35), smoke-test actual Discord channel/bot (#36).
-- [ ] Define audit retention/export, monitor disk/resource limits, enforce network segmentation and TLS.
+- [ ] Exercise offline audit export/retention, define deployment retention policy and job-history retention, monitor disk/resource limits, enforce network segmentation and TLS.
 - [ ] Record exact tested image digest, revision and outstanding accepted risk; approve deployment explicitly.
 
-Known limitations: single-process queue and SQLite storage; no distributed scheduling; TOTP is not phishing-resistant; no passkeys/SSO; unattended key unlock means a compromised running gateway can decrypt managed keys; remote detached processes may survive local cancellation; MCP command policy is not a shell sandbox; audit has no tamper evidence/retention; optional providers may be unavailable. See SECURITY.md for threat model. The current CI is regression evidence, not a certification.
+Known limitations: single-process queue and SQLite storage; no distributed scheduling; TOTP is not phishing-resistant; no passkeys/SSO; unattended key unlock means a compromised running gateway can decrypt managed keys; remote detached processes may survive local cancellation; MCP command policy is not a shell sandbox; audit has offline export/prune but no tamper evidence or automatic retention; optional providers may be unavailable. See SECURITY.md for threat model. The current CI is regression evidence, not a certification.

@@ -20,6 +20,11 @@ db.exec('CREATE TABLE IF NOT EXISTS command_grants(agent_id INTEGER,identity_id 
 db.exec('CREATE TABLE IF NOT EXISTS command_denials(agent_id INTEGER REFERENCES agents(id),identity_id INTEGER REFERENCES identities(id),command_hash TEXT NOT NULL,PRIMARY KEY(agent_id,identity_id,command_hash));');
 db.exec('CREATE TABLE IF NOT EXISTS manual_command_approval(agent_id INTEGER REFERENCES agents(id),identity_id INTEGER REFERENCES identities(id),PRIMARY KEY(agent_id,identity_id));');
 db.exec('CREATE INDEX IF NOT EXISTS audit_actor_action_ts ON audit(actor,action,ts);');
+// Preserve historical destination IDs. Archived resources are irreversible tombstones.
+for(const table of ['hosts','identities']){
+ if(!db.prepare('PRAGMA table_info('+table+')').all().some(c=>c.name==='archived'))db.exec('ALTER TABLE '+table+' ADD COLUMN archived INTEGER NOT NULL DEFAULT 0');
+ db.exec("CREATE TRIGGER IF NOT EXISTS "+table+"_archive_guard BEFORE UPDATE ON "+table+" WHEN OLD.archived=1 AND (NEW.archived<>1 OR NEW.enabled<>0) BEGIN SELECT RAISE(ABORT,'Archived resource'); END");
+}
 // Legacy records intentionally retain NULL lease_id and cannot obtain or reuse approvals.
 for(const [table,column] of [['jobs','lease_id'],['command_grants','lease_id']]){
  const cols=db.prepare('PRAGMA table_info('+table+')').all();
@@ -40,7 +45,7 @@ try{
   db.exec('ALTER TABLE jobs ADD COLUMN result_revoked INTEGER NOT NULL DEFAULT 0');
  db.exec('COMMIT');
 }catch(e){db.exec('ROLLBACK');throw e;}
-db.exec('CREATE INDEX IF NOT EXISTS jobs_lease_id ON jobs(lease_id);');
+db.exec('CREATE INDEX IF NOT EXISTS jobs_lease_id ON jobs(lease_id); CREATE INDEX IF NOT EXISTS jobs_status_agent ON jobs(status,agent_id); CREATE INDEX IF NOT EXISTS audit_action_ts ON audit(action,ts); CREATE INDEX IF NOT EXISTS audit_ts ON audit(ts);');
 db.exec('CREATE TABLE IF NOT EXISTS command_reviews(job_id TEXT PRIMARY KEY REFERENCES jobs(id),policy_revision TEXT NOT NULL,settings_revision INTEGER NOT NULL,binding TEXT NOT NULL,classification TEXT NOT NULL,risk_score INTEGER,reason TEXT NOT NULL,auto_approved INTEGER NOT NULL DEFAULT 0)');
 db.exec('CREATE TABLE IF NOT EXISTS discord_decisions(job_id TEXT PRIMARY KEY REFERENCES jobs(id),revision INTEGER NOT NULL,user_id INTEGER NOT NULL,discord_id TEXT NOT NULL,channel_id TEXT NOT NULL,binding TEXT NOT NULL)');
 db.exec("CREATE TABLE IF NOT EXISTS console_jobs(id TEXT PRIMARY KEY,identity_id INTEGER,command TEXT,status TEXT,created INTEGER,stdout TEXT,stderr TEXT,exit_code INTEGER,completed INTEGER)");

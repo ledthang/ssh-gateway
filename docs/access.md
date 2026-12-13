@@ -46,8 +46,13 @@ curl -fsS http://127.0.0.1:3001/mcp \
 
 `request_access` requires an existing temporary grant, identity_id, minutes (1–240), and purpose (monitoring, diagnostics, maintenance, other). Identical pending requests are deduplicated; expire after 15 minutes; five pending and ten submissions/hour per key. Reviewing or dismissing an access request does not create a lease: grant it separately in Access.
 
-Approval decisions are in Jobs & approvals. API keys cannot approve commands. Human WebUI and optional mapped Discord actions are described in [approval](approval.md). Results may be redacted after revocation.
+Approval decisions are in Jobs & approvals. API keys cannot approve commands; the approving human must be distinct from the requesting key's linked account. Human WebUI and optional mapped Discord actions are described in [approval](approval.md). Results may be redacted after revocation.
 
 Job states include pending, queued, running, cancelling, completed, failed, denied, expired, timed_out, revoked, cancelled and interrupted. A cancelled or interrupted local process does not prove remote side effects were prevented. Reconcile before retrying.
 
 Use a human administrator session to create/promote/reset administrator accounts or create their keys. A scoped management key may provision ordinary/service accounts but cannot create a new administrator. For an agent that must use the command-approval workflow, grant only `mcp:call` rather than direct SSH/SFTP scopes. The latter are separate access paths governed by the remote account's permissions, not MCP command review.
+
+The inventory endpoint `/api/state` gives administrator API keys with `web:read` the host/account inventory, but additionally requires `agents:manage` for jobs, leases, key-linked execution policy and audit data, and `hosts:manage` for managed SSH metadata. Browser administrator sessions retain the full administrative view.
+
+
+Command admission is limited to 50 outstanding jobs and 60 requests/minute per agent, plus 500 outstanding jobs and 300 requests/minute across the gateway. These are engineering guardrails, not throughput guarantees.

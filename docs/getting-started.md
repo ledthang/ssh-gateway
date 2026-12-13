@@ -11,7 +11,7 @@ docker compose -f compose.example.yml logs ssh-gateway
 
 For a published image, replace `build: .` with `image: ghcr.io/ledthang/ssh-gateway:sha-<tested-revision>` (substitute a real published tag). Keep both host port bindings on loopback; omit the MCP mapping if unused. Protect log output: the initial password is printed once. Do not attach logs to public issues.
 
-Open the WebUI on port 3000. Sign in as `admin`, immediately change the temporary password, and use the account menu to enter Administration. No runtime environment variables for users, hosts or command approval are needed.
+Open the WebUI on port 3000. Sign in as `admin`, immediately change the temporary password, and complete [authenticator enrollment](#authenticator-enrollment) before entering Administration when MFA is enforced. No runtime environment variables for users, hosts or command approval are needed.
 
 ## Managed SSH account
 
@@ -29,6 +29,8 @@ For mounted credentials, mount the private key and pinned known_hosts read-only 
 Click an enabled account to connect or focus its existing tab. A multi-account host expands to show its accounts. Close the tab to close its SSH transport; disconnected tabs offer intentional reconnect. The idle timeout is 15 minutes; no persistent terminal reconnect or recording is implemented.
 
 Open Files from the active connected terminal footer. File browse, stat, upload/download (8 MiB limit), mkdir, rename and delete operate through that exact authenticated terminal session. Switching or closing the terminal resets the pane. Operations inherit the remote SSH user's filesystem permissions; there is no independent path sandbox.
+
+The Files toolbar supports path breadcrumbs, name filtering, sort by name/size/modified time, and selection checkboxes. Select up to 20 entries for sequential nonrecursive deletion after an explicit confirmation. A failure stops the batch and reports the completed count; operations already sent cannot be rolled back. Open, rename and download remain single-selection. An indeterminate progress indicator shows an actual in-flight SFTP request; this buffered protocol does not expose byte-level progress.
 
 Linux telemetry samples CPU, RAM, network, uptime, users and disk from the active visible session using a separate bounded exec channel. Unsupported or stale metrics are unavailable, not zero. Telemetry does not extend idle timeout.
 

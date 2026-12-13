@@ -41,13 +41,11 @@ Run `npm ci --ignore-scripts` and `npm run lint` from the repository root. CI ap
 
 ## MCP command policy
 
-A valid agent credential, enabled identity grant and live lease are prerequisites;
-none are created by command approval. A hard denial takes precedence over the
+A valid agent credential and enabled identity assignment are prerequisites. Temporary access also requires a live lease; explicitly granted standing access is non-root and one-shot human-approved. Command approval never creates access. A hard denial takes precedence over the
 built-in exact read-only rules, the optional reviewer and human approvals.
 Commands containing ASCII control characters are rejected. Complex commands never
 qualify for automatic approval by the built-in classifier or reviewer; they need
-explicit human approval. A human may opt to reuse approval for the exact command
-on that lease, up to its expiry.
+explicit human approval. A distinct human administrator may opt to reuse eligible temporary approval for the exact command on that lease, up to its expiry.
 
 A human administrator with a browser session and CSRF token can set or remove an
 exact deny with `POST /api/command-policy/deny` and the JSON fields `agent_id`,
@@ -84,7 +82,7 @@ Discord is an optional trusted external approval channel. The outbound bot uses 
 
 ## Residual risks and release gate
 
-This is a single-process, single-volume gateway, not a hardened bastion or a distributed scheduler. Passkey/SSO support (optional future work), administrator MFA enrollment and recovery rehearsal, independent external key protection and restore rehearsal, persistent audit retention/tamper evidence, resource exhaustion review and independent authorization assessment are still required before privileged production use. See [operations](docs/operations.md) and [release readiness](docs/release-readiness.md). Never expose bare Web or MCP ports to untrusted networks. Browser/SFTP access runs with the remote SSH account's actual permissions, not the MCP command policy. Stopping local SSH cannot guarantee termination of detached remote processes.
+This is a single-process, single-volume gateway, not a hardened bastion or a distributed scheduler. Passkey/SSO support (optional future work), administrator MFA enrollment and recovery rehearsal, independent external key protection and restore rehearsal, deployment audit retention policy/tamper evidence, resource exhaustion review and independent authorization assessment are still required before privileged production use. See [operations](docs/operations.md) and [release readiness](docs/release-readiness.md). Never expose bare Web or MCP ports to untrusted networks. Browser/SFTP access runs with the remote SSH account's actual permissions, not the MCP command policy. Stopping local SSH cannot guarantee termination of detached remote processes.
 
 ## Administrator MFA
 
@@ -93,3 +91,9 @@ TOTP uses RFC 6238 (SHA-1, 30-second steps, six digits), bounded drift and an at
 Independent API SFTP connections are capped at four, with a 30-second operation deadline and live permission checks after handshake and around remote operations; browser operations retain their exact terminal binding. Downloads are bounded while streaming, and directory listings are capped by entries and approximate size. Revocation can stop future local operations and suppress results but cannot undo a remote write already performed. MFA enrollment revokes the owner's pre-existing API credentials and sessions. Credential and assignment mutations are transactional; process termination on rollback may still occur conservatively.
 
 Administrative API keys cannot create, promote, reset or mint credentials for administrator accounts; those operations require human administrator sessions. Management keys may still provision ordinary/service accounts within their granted role, so protect them as privileged credentials. Use MCP-only scopes for agents that must be subject to command approvals: granting SSH/SFTP scopes permits separate direct SSH access. Listeners cap connections and concurrent requests, apply header/request timeouts and bounded JSON bodies, and limit queued WebSocket output. These are resource guardrails, not complete denial-of-service protection; use reverse proxy rate limits and network isolation.
+
+Browser file dialogs, file picker and async results are bound to the pane generation, exact session and directory; a switch away and back cannot revive an earlier operation. This does not undo remote writes already sent. Inventory reads with an administrative API key redact job/audit data unless the key has `agents:manage` and managed key metadata unless it has `hosts:manage`. Enabling a host/identity is rejected while its managed SSH setup is in progress. Disabling remains available and invalidates in-flight setup, even when the account is already disabled. Async verification rechecks the account/destination snapshot before committing.
+
+Host destination changes with existing accounts are rejected. Archival is irreversible, disables resources, removes effective assignments and revokes dependent execution and sessions while retaining identifiers and history. Managed private keys must be revoked first; mounted files remain operator-owned. Human WebUI approvals reject self-approval of linked API-key requests even in temporary mode.
+
+Command admission now limits outstanding work globally (500 jobs including cancelling) and across all agents (300 new requests/minute), in addition to per-agent limits. The local operator can export and prune audit rows older than a chosen minimum 30-day period; exclusive, synced export precedes transactional deletion. This is not tamper-evident logging and does not bound long-term job-history storage.

@@ -14,6 +14,11 @@ The sidebar contains the grouped host/account explorer. Clicking an enabled SSH 
 
 The terminal tab strip and active-session footer frame the operation area. Files opens as a resizable split only on a live connected terminal, uses its exact SSH transport, and closes/resets on session change or disconnect. Narrow screens stack panes. Scoped non-browser API clients retain a separate SFTP policy. Never infer a live session from the selected host.
 
+
+File picker, selection dialogs and transfer results are scoped to the current pane generation as well as session and directory. Editing the directory clears old rows; reopening the same session does not revive an old picker or dialog. A completed remote operation cannot be undone by switching tabs.
+
+Files keeps compact controls: path breadcrumbs, filter, sort, checkboxes and a bounded multi-selection delete action. In-flight request status is indeterminate (not fabricated byte progress). No recursive deletion; batch stops on failure or changed pane context.
+
 The footer samples the active connected Linux host using a separate bounded SSH exec channel, not the interactive PTY. CPU and network rates require two samples; unavailable metrics are not zero. Poll visible active sessions only, without extending idle timeout. Stop on disconnect or revocation.
 
 ## Administration

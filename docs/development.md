@@ -33,3 +33,7 @@ Package and lockfile version must match. On a reviewed release PR update both to
 ## Documentation ownership
 
 README: entry point and links. docs/getting-started.md, configuration.md, access.md, approval.md and operations.md: operator workflows. architecture.md and this guide: development. SECURITY.md: threats, safeguards, gaps/reporting. DESIGN.md: current UX contract. COMMAND_APPROVAL.md: actual versioned runtime prompt. release-readiness.md: release gate and residual risks. Update the canonical owner, link rather than duplicate, track unresolved work in issues.
+
+## Licensing and redistribution
+
+Project contributions are submitted under the MIT license (see [LICENSE](../LICENSE)). Preserve original third-party notices, including vendored development skills and runtime package license files. Review [third-party notices](../THIRD_PARTY_NOTICES.md) when changing dependencies or distribution contents. Keep the package and lockfile root license metadata aligned; the container includes the project license and notices.

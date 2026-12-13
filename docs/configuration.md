@@ -11,6 +11,8 @@ Routine configuration is WebUI-first. Environment variables are limited to deplo
 | MCP_PORT | 3001 | MCP listener port, distinct from Web |
 | WEB_SECURE_COOKIE | false | Set true when behind HTTPS |
 | SSH_KNOWN_HOSTS | DATA_DIR/known_hosts | Optional mounted SSH identity host-key file |
+| REQUIRE_ADMIN_MFA | false | Administrator authenticator enforcement; true in the container |
+| SSH_STORAGE_KEY_FILE | generated file | Optional separately mounted 32-byte binary master key |
 | AI_REVIEW_SETTINGS_KEY | generated file | Optional existing external 32-byte Base64 encryption key |
 | SSH_GATEWAY_BUILD_REVISION | unset | Build metadata; populated from build arg, not operator policy |
 

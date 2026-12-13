@@ -201,7 +201,7 @@ function install(db,log=console.log,revokeRunning=()=>{},onAccessRemoved=()=>{},
   }
   if(route==='/api/users/grant'){
    mustAdmin(a);const identity=requireId(b.identity_id),sid=requireId(b.subject_id),type=b.subject_type;
-   if(!['user','group'].includes(type)||!get('SELECT id FROM identities WHERE id=?',identity))fail('Invalid grant');
+   if(!['user','group'].includes(type)||!get('SELECT id FROM identities WHERE id=? AND archived=0',identity))fail('Invalid grant');
    if(!get('SELECT id FROM '+(type==='user'?'web_users':'web_groups')+' WHERE id=?',sid))fail('Unknown target',404);
    if(b.enabled)run('INSERT OR IGNORE INTO web_permissions(identity_id,subject_type,subject_id) VALUES(?,?,?)',identity,type,sid);
    else{run('DELETE FROM web_permissions WHERE identity_id=? AND subject_type=? AND subject_id=?',identity,type,sid);if(type==='user')onAccessRemoved(sid,identity);else for(const member of all('SELECT user_id FROM web_members WHERE group_id=?',sid))onAccessRemoved(member.user_id,identity);}

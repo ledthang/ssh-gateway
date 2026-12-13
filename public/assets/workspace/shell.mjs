@@ -3,7 +3,7 @@ import {state,hostFor} from './state.mjs';
 import {connectIdentity} from './explorer.mjs';
 import {renderMetrics} from './telemetry.mjs';
 import {activate} from './terminal.mjs';
-import {setFileSelection,browse} from './files.mjs';
+import {browse,resetFilePane,updateFileControls} from './files.mjs';
 import {refreshMyKeys} from './account.mjs';
 
 function showView(view){
@@ -20,7 +20,7 @@ function connectedTab(){
  return tab?.status==='Connected'&&tab.sessionId&&tab.ws.readyState===WebSocket.OPEN?tab:null;
 }
 function closeFiles(){
- state.filesOpen=false;state.fileSession=null;state.browseSequence++;setFileSelection(null);
+ state.filesOpen=false;state.fileSession=null;state.browseSequence++;resetFilePane();$('uploadFile').value='';
  $('remoteDir').value='.';$('files').replaceChildren(node('p','Connect to a host to browse files.'));
  document.querySelector('[data-pane=files]').hidden=true;$('splitHandle').hidden=true;$('workSplit').classList.remove('split-open');
  $('toggleFiles').setAttribute('aria-pressed','false');
@@ -29,7 +29,7 @@ function updateSelection(){
  const tab=connectedTab(),available=!!tab&&state.view==='terminal';
  if(!available||state.fileSession&&state.fileSession!==tab.sessionId){if(state.filesOpen||state.fileSession)closeFiles();}
  $('toggleFiles').disabled=!available;
- for(const id of ['sftpReload','sftpParent','sftpGo','upload','mkdir','remoteDir','uploadFile'])$(id).disabled=!available||!state.filesOpen;
+ updateFileControls();
  $('fileConnection').textContent=tab?.label||'No connected session';
  const active=state.tabs.get(state.current),i=state.identities.find(i=>i.id===active?.identity),h=i&&hostFor(i.host_id);
  $('sessionEndpoint').textContent=available&&h?h.address+':'+h.port:'';
