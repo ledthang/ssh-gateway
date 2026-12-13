@@ -101,7 +101,7 @@ function install({db,dir,env=process.env,adminId,inspect,decide,ownerScoped=fals
    if(!Array.isArray(data.approvers)||!data.approvers.length||data.approvers.length>20)bad('Map 1–20 Discord approvers');
    const approvers=data.approvers.map(x=>{
     if(!snow(x?.discord_id)||typeof x.username!=='string')bad('Invalid approver mapping');
-    const id=adminId(x.username);if(!id)bad('Approver must be an active human gateway administrator');
+    const id=adminId(x.username);if(!id)bad(ownerScoped?'Approver must be an active human gateway account with completed setup':'Approver must be an active human gateway administrator');
     return {discord_id:x.discord_id,username:x.username,user_id:id};
    });
    if(new Set(approvers.map(x=>x.discord_id)).size!==approvers.length||new Set(approvers.map(x=>x.user_id)).size!==approvers.length)bad('Duplicate approver mapping');
