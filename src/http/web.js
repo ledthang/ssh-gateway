@@ -66,6 +66,11 @@ const server=configureListener(http.createServer(listenerOptions,async(req,res)=
   if(webAuth.mfaRequired(actor.id))return send(res,403,{error:'Administrator authenticator enrollment required'});
   if(req.method==='POST'&&isGrowth(pathname,data))retention.admitWrite();
   if(pathname.startsWith('/api/settings/'))return await handleSettings(req,res,pathname,data,actor);
+  if(pathname==='/api/hosts/transfer'){
+   if(req.method!=='POST')return send(res,405,{error:'POST required'});
+   if(!webAuth.liveHuman(actor)||actor.role!=='admin')return send(res,403,{error:'Human administrator session required'});
+   return send(res,200,adminAPI(req.method,pathname,data,actorName(actor)));
+  }
   if(pathname==='/api/hosts/settings'){
    if(req.method!=='GET')return send(res,405,{error:'GET required'});
    return send(res,200,webAuth.hostSettings(actor,Number(url.searchParams.get('host_id'))));
