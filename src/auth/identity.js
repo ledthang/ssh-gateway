@@ -56,7 +56,16 @@ function install(db,log=console.log,revokeRunning=()=>{},onAccessRemoved=()=>{},
   "CREATE TABLE IF NOT EXISTS web_attempts(username TEXT PRIMARY KEY,count INTEGER NOT NULL,since INTEGER NOT NULL)"
  ].join(';')+';');
  // Older development data receives no new capability automatically.
- if(!db.prepare('PRAGMA table_info(web_permissions)').all().some(c=>c.name==='capabilities'))db.exec('ALTER TABLE web_permissions ADD COLUMN capabilities INTEGER NOT NULL DEFAULT 0 CHECK(capabilities BETWEEN 0 AND 15)');
+ if(!db.prepare('PRAGMA table_info(web_permissions)').all().some(c=>c.name==='capabilities')){
+  // All old assignments lose authority. Invalidate execution evidence in the
+  // same transaction so later regrant cannot resurrect a lease or approval.
+  db.exec('BEGIN IMMEDIATE');
+  try{
+   db.exec("ALTER TABLE web_permissions ADD COLUMN capabilities INTEGER NOT NULL DEFAULT 0 CHECK(capabilities BETWEEN 0 AND 15); UPDATE leases SET revoked=1; DELETE FROM command_grants; UPDATE grants SET enabled=0,mode='denied' WHERE mode='standing'; UPDATE jobs SET result_revoked=1,status=CASE WHEN status IN ('pending','queued') THEN 'denied' ELSE status END;");
+   if(get("SELECT 1 FROM sqlite_master WHERE type='table' AND name='access_requests'"))db.exec("UPDATE access_requests SET status='revoked' WHERE status='pending'");
+   db.exec('COMMIT');
+  }catch(error){db.exec('ROLLBACK');throw error;}
+ }
  if(!db.prepare('PRAGMA table_info(web_keys)').all().some(c=>c.name==='agent_id'))
   db.exec('ALTER TABLE web_keys ADD COLUMN agent_id INTEGER');
  // Old read-only accounts are disabled; an administrator may explicitly
