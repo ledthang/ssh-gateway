@@ -55,3 +55,11 @@ HTML pages contain markup; native modules import shared DOM/auth/dialog primitiv
 ## Extending safely
 
 Add service logic to the owning domain, transport mapping to HTTP, and a unit/behavior test at the same boundary. Keep SQL mutations transactional when they affect permissions or audit. Never introduce a second independent authorization path. Add new browser assets explicitly to the manifest and syntax/lint checks. Maintain the canonical documentation and [security gate](release-readiness.md).
+
+## Local serial transport foundation
+
+The Linux serial worker is separate from Node, with no network listener, shell subprocesses or package dependencies. It opens only one configured TTY (the fixed device target in its production entry point), and the connecting process selects only its enrolled port ID. It refuses root and does not log console bytes. The private socket directory is owned by the worker's UID and primary GID and is not group-writable; only the intended gateway group may connect. The socket is the trust boundary for this worker, not proof of browser identity. There is **no WebUI, MCP, Compose, or remote serial integration** in this foundation.
+
+Over the Unix socket the gateway sends exactly `OPEN <port-id>\n`. Allowlisted status lines are `READY`, `BUSY`, `OFFLINE`, and `INVALID`. Only `READY` switches to raw bidirectional bytes. One attached controller at a time; connection, device, timeout or process failure ends its session. Each transfer direction has a 16 KiB user-space queue plus OS buffers. Device output alone does not extend idle expiry. New sessions do not replay input. The worker latches a detected device fault offline until operator restart. The initial serial profile is 8N1 without flow control, with a bounded set of configured baud rates.
+
+The future browser integration must check per-port human authorization and close its worker connection on revocation. The future deployment must grant only one device mapping and must not silently re-enroll a replacement; checking a device node's identity does not prove a physical USB adapter stayed attached while no session was open. Confirm unplug/replug behavior, independent management access and any DTR/RTS effects on the real adapter before enabling recovery use. This stage is exercised by Linux pseudo-terminal fixtures only.

@@ -17,6 +17,8 @@ jobs:
           node-version: '26'
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm test
+      - name: Verify local serial worker with Linux pseudo-terminals
+        run: python3 -B -m unittest serial.test_worker
       - run: npm run check
       - run: npm run lint
       - name: Audit production dependencies
