@@ -11,7 +11,10 @@
 .work-split [data-pane=files]{border-left:1px solid var(--border)}
 .session-footer{display:flex;align-items:center;gap:9px;min-height:34px;padding:4px 8px;border-top:1px solid var(--border);background:var(--panel);font-size:12px;flex:none;min-width:0}
 .session-footer>span{overflow-wrap:anywhere}.session-footer #activeSessionInfo{font-weight:550}.session-footer button{display:flex;gap:6px;align-items:center;flex:none;padding:4px 8px;min-height:26px}.session-footer button[aria-pressed=true]{background:var(--selected);color:var(--accent)}
+.terminal-keys{display:flex;gap:6px;flex-wrap:wrap;flex:none;padding:4px 8px;border-top:1px solid var(--border);background:var(--panel)}
+.terminal-keys button{font-size:12px;min-height:28px}
 @media(max-width:760px){
+ .terminal-keys button{min-height:44px;min-width:44px}
  .workspace-page .app{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(420px,1fr)}
  .workspace-page .app.explorer-hidden,.workspace-page .app.account-view{grid-template-rows:minmax(420px,1fr)}
  .workspace-page .app>aside{max-height:260px}

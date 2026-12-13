@@ -14,6 +14,40 @@ function pasteTargetLive(target){
  return state.view==='terminal'&&state.current===id&&state.tabs.get(id)===tab&&tab.ws===ws&&
   tab.status==='Connected'&&ws.readyState===WebSocket.OPEN&&tabTargetAvailable(tab);
 }
+const terminalKeys=$('terminalKeys');
+let keysTarget=null;
+function updateTerminalKeys(){
+ const id=state.current,tab=state.tabs.get(id);
+ const target=tab?.sessionId?{id,tab,ws:tab.ws}:null;
+ if(!target||!pasteTargetLive(target)){
+  terminalKeys.hidden=true;terminalKeys.replaceChildren();keysTarget=null;return;
+ }
+ if(keysTarget?.tab===tab&&keysTarget.ws===target.ws)return;
+ keysTarget=target;
+ const button=(label,title,action)=>{
+  const element=node('button',label);
+  element.type='button';element.title=title;element.setAttribute('aria-label',title);
+  element.onclick=()=>{if(keysTarget===target&&pasteTargetLive(target)&&!pasteDialog.open)action();};
+  return element;
+ };
+ const key=(label,data)=>button(label,'Send '+label,()=>{
+  if(target.ws.bufferedAmount>MAX_PASTE_BYTES){notice('Terminal input is busy. Try again.',true);return;}
+  tab.terminal.input(data,true);
+ });
+ const copy=button('Copy selection','Copy terminal selection',async()=>{
+  const selection=tab.terminal.getSelection();
+  if(!selection){notice('Select terminal text to copy.');return;}
+  try{
+   await navigator.clipboard.writeText(selection);
+   if(keysTarget===target)notice('Terminal selection copied.');
+  }catch{
+   if(keysTarget===target)notice('Clipboard unavailable. Use your device’s copy shortcut on selected text.',true);
+  }
+ });
+ // Replace controls when the transport changes so a stale gesture cannot act on another shell.
+ terminalKeys.replaceChildren(key('Esc','\x1b'),key('Tab','\t'),key('Ctrl+C','\x03'),copy);
+ terminalKeys.hidden=false;
+}
 function clearPaste(){
  pendingPaste=null;
  $('terminalPasteTarget').textContent='';
@@ -260,4 +294,4 @@ function closeTab(id){
 
 const terminalResize=new ResizeObserver(()=>{if(state.view!=='terminal')return;const tab=state.tabs.get(state.current);if(tab){tab.fit.fit();resizeTab(tab);}});terminalResize.observe($('terminalArea'));
 
-export {activate,createTab,closeTab,renderTabs,updateConnectionDetails,updateTerminalPaste,tabTargetAvailable,reconnectActive};
+export {activate,createTab,closeTab,renderTabs,updateConnectionDetails,updateTerminalPaste,updateTerminalKeys,tabTargetAvailable,reconnectActive};
