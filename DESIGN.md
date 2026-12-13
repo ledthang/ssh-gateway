@@ -12,6 +12,8 @@ A dense, terminal-first remote-access client for operators. MCP is an optional a
 ## Workspace
 The sidebar contains the grouped host/account explorer. Clicking an enabled SSH account connects or focuses its existing connected/connecting tab. A multi-account host expands its accounts. No independent Terminal, Files, Manage or Operations navigation. Failed/disconnected tabs expose explicit reconnect. It reuses the tab and local scrollback, identifies the new shell, and opens no Files pane automatically. Administration is accessible only to administrators via the account menu.
 
+Multiline or long paste opens a target-scoped, plain-text review dialog with Cancel focused. No paste is replayed on tab switch or reconnect; short single-line text behaves like normal paste.
+
 The terminal tab strip and active-session footer frame the operation area. Files opens as a resizable split only on a live connected terminal, uses its exact SSH transport, and closes/resets on session change or disconnect. Narrow screens stack panes. Scoped non-browser API clients retain a separate SFTP policy. Never infer a live session from the selected host.
 
 

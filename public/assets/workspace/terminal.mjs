@@ -5,8 +5,52 @@ import {load,selectIdentity} from './explorer.mjs';
 import {renderMetrics,requestMetrics} from './telemetry.mjs';
 import {openRecovery,recoveryDetails} from './recovery.mjs';
 import {connectionFailure,nativeSshCommand} from './terminal-diagnostics.mjs';
+import {inspectPaste,inputChunks,MAX_PASTE_BYTES} from './terminal-paste.mjs';
 
-const diagnostics=$('connectionDiagnostics');
+const diagnostics=$('connectionDiagnostics'),pasteDialog=$('terminalPaste');
+let pendingPaste=null;
+function pasteTargetLive(target){
+ const {id,tab,ws}=target;
+ return state.view==='terminal'&&state.current===id&&state.tabs.get(id)===tab&&tab.ws===ws&&
+  tab.status==='Connected'&&ws.readyState===WebSocket.OPEN&&tabTargetAvailable(tab);
+}
+function clearPaste(){
+ pendingPaste=null;
+ $('terminalPasteTarget').textContent='';
+ $('terminalPasteText').value='';
+}
+function updateTerminalPaste(){
+ if(pasteDialog.open&&(!pendingPaste||!pasteTargetLive(pendingPaste))){clearPaste();pasteDialog.close();}
+}
+pasteDialog.addEventListener('close',()=>{if(!pasteDialog.open)clearPaste();});
+function sendPaste(target,text){
+ if(!pasteTargetLive(target))return;
+ if(target.ws.bufferedAmount>MAX_PASTE_BYTES){notice('Terminal input is busy. Try the paste again.',true);return;}
+ // xterm adds one bracketed-paste pair when the remote shell requests it.
+ // Split its final input stream into frames, not into independent pastes.
+ target.tab.terminal.paste(text);
+}
+$('terminalPasteForm').onsubmit=event=>{
+ event.preventDefault();
+ const target=pendingPaste;
+ if(event.submitter?.value==='paste'&&target&&pasteTargetLive(target))sendPaste(target,target.text);
+ clearPaste();pasteDialog.close();
+};
+function handlePaste(event,id,tab){
+ event.preventDefault();event.stopImmediatePropagation();
+ const target={id,tab,ws:tab.ws};
+ if(pasteDialog.open||!pasteTargetLive(target))return;
+ const text=event.clipboardData?.getData('text/plain');
+ const info=inspectPaste(text);
+ if(info.empty)return;
+ if(info.error){notice(info.error,true);return;}
+ if(!info.confirm){sendPaste(target,text);return;}
+ pendingPaste={...target,text};
+ $('terminalPasteTarget').textContent=tab.label+' ('+info.lines+(info.lines===1?' line, ':' lines, ')+info.bytes+' bytes)';
+ $('terminalPasteText').value=text;
+ pasteDialog.showModal();
+}
+
 let detailsTab=null,detailsGeneration=0;
 function detailsContext(){
  const tab=state.tabs.get(state.current);
@@ -179,7 +223,15 @@ function createTab(){
   };
   for(const type of ['keydown','keypress','keyup','beforeinput','input','paste','compositionstart','compositionupdate','compositionend'])
    area.addEventListener(type,guardInteraction,true);
-  terminal.onData(data=>{if(connected())tab.ws.send(JSON.stringify({type:'input',data}));});
+  area.addEventListener('paste',event=>handlePaste(event,id,tab),true);
+  terminal.onData(data=>{
+   if(!connected())return;
+   const ws=tab.ws;
+   for(const chunk of inputChunks(data)){
+    if(tab.ws!==ws||!connected())break;
+    ws.send(JSON.stringify({type:'input',data:chunk}));
+   }
+  });
   terminal.onResize(()=>resizeTab(tab));
   state.tabs.set(id,tab);activate(id);void connectTab(id,tab);
  }catch(error){notice(error.message,true);}
@@ -208,4 +260,4 @@ function closeTab(id){
 
 const terminalResize=new ResizeObserver(()=>{if(state.view!=='terminal')return;const tab=state.tabs.get(state.current);if(tab){tab.fit.fit();resizeTab(tab);}});terminalResize.observe($('terminalArea'));
 
-export {activate,createTab,closeTab,renderTabs,updateConnectionDetails,tabTargetAvailable,reconnectActive};
+export {activate,createTab,closeTab,renderTabs,updateConnectionDetails,updateTerminalPaste,tabTargetAvailable,reconnectActive};

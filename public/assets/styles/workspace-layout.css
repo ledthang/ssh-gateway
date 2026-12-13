@@ -66,3 +66,8 @@
 #textPreviewSource:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 
 #fileCancel{min-height:26px;padding:3px 6px;font-size:12px}
+
+#terminalPaste{width:min(680px,calc(100vw - 28px))}
+#terminalPasteTarget{overflow-wrap:anywhere}
+#terminalPasteText{max-height:45dvh}
+#terminalPasteText:focus-visible{outline:2px solid var(--accent);outline-offset:2px}

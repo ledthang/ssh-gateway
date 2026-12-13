@@ -20,6 +20,8 @@ A failed SSH terminal attempt reports a fixed message for a known stage: gateway
 
 A failed or disconnected tab remains open with its local scrollback. Selecting the account focuses that existing tab. **Reconnect** rechecks the authorized account and destination and opens a **new shell** in the same tab; it does not resume the old process or replay keystrokes. Files stays closed until explicitly opened on the new connection. Closing the tab or refreshing the page discards its local scrollback.
 
+Multiline or long paste shows the clipboard text and destination before sending. A line break can make the remote shell run a command. **Paste text** sends only the reviewed clipboard text, without appending Enter. The gateway accepts at most 64 KiB of plain text and does not read the system clipboard in the background. Changing or disconnecting the target clears a pending review.
+
 ## Host recovery
 
 Use **Recovery settings** in Host Settings to write up to 500 characters of plain-text instructions and enable the approved KVM or hypervisor landing pages for that host. Do not put passwords, tokens or private keys in notes. Only the current owner can edit. To share the card, explicitly enable sharing with people who have Terminal access to an enabled account on that host; SFTP-only access, administrator status by itself, and API keys do not qualify. A host transfer clears these settings.
