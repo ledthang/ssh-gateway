@@ -1,5 +1,6 @@
 'use strict';
 const crypto=require('node:crypto');
+const {actorName}=require('../core/principal');
 const N=Date.now,random=()=>crypto.randomBytes(32).toString('base64url'),digest=s=>crypto.createHash('sha256').update(s).digest('hex');
 const csrfFor=token=>digest('ssh-gateway/csrf/v2:'+token);
 const SCOPES=['web:read','ssh:connect','sftp:read','sftp:write','hosts:manage','users:manage','agents:manage','mcp:call'];
@@ -100,7 +101,7 @@ function install(db,log=console.log,revokeRunning=()=>{},onAccessRemoved=()=>{},
   return permission==='web:read';
  };
  const hasIdentityPermission=(uid,id)=>!!get("SELECT 1 FROM web_permissions p WHERE p.identity_id=? AND ((p.subject_type='user' AND p.subject_id=?) OR (p.subject_type='group' AND EXISTS(SELECT 1 FROM web_members m WHERE m.group_id=p.subject_id AND m.user_id=?))) LIMIT 1",id,uid,uid);
- const canIdentity=(actor,id)=>!!actor&&scope(actor,'ssh:connect')&&(actor.role==='admin'||hasIdentityPermission(actor.id,id));
+ const canIdentity=(actor,id)=>!!actor&&scope(actor,'ssh:connect')&&hasIdentityPermission(actor.id,id);
  const csrf=(actor,req)=>actor?.source!=='session'||typeof req.headers['x-csrf-token']==='string'&&digest(req.headers['x-csrf-token'])===actor.csrf;
  const sameOrigin=req=>{if(!req.headers.origin)return true;try{return new URL(req.headers.origin).host===req.headers.host}catch{return false}};
  const secure=process.env.WEB_SECURE_COOKIE==='true';
@@ -237,7 +238,7 @@ function install(db,log=console.log,revokeRunning=()=>{},onAccessRemoved=()=>{},
    mustAdmin(a);const uid=requireId(b.user_id),gid=requireId(b.group_id);
    if(!user(uid)||!get('SELECT id FROM web_groups WHERE id=?',gid))fail('Unknown user or group',404);
    if(b.enabled)run('INSERT OR IGNORE INTO web_members(user_id,group_id) VALUES(?,?)',uid,gid);
-   else{run('DELETE FROM web_members WHERE user_id=? AND group_id=?',uid,gid);onAccessRemoved(uid,null);}
+   else{run('DELETE FROM web_members WHERE user_id=? AND group_id=?',uid,gid);onAccessRemoved(uid,null,actorName(a));}
    return {ok:true};
   }
   if(route==='/api/users/grant'){
@@ -245,7 +246,7 @@ function install(db,log=console.log,revokeRunning=()=>{},onAccessRemoved=()=>{},
    if(!['user','group'].includes(type)||!get('SELECT id FROM identities WHERE id=? AND archived=0',identity))fail('Invalid grant');
    if(!get('SELECT id FROM '+(type==='user'?'web_users':'web_groups')+' WHERE id=?',sid))fail('Unknown target',404);
    if(b.enabled)run('INSERT OR IGNORE INTO web_permissions(identity_id,subject_type,subject_id) VALUES(?,?,?)',identity,type,sid);
-   else{run('DELETE FROM web_permissions WHERE identity_id=? AND subject_type=? AND subject_id=?',identity,type,sid);if(type==='user')onAccessRemoved(sid,identity);else for(const member of all('SELECT user_id FROM web_members WHERE group_id=?',sid))onAccessRemoved(member.user_id,identity);}
+   else{run('DELETE FROM web_permissions WHERE identity_id=? AND subject_type=? AND subject_id=?',identity,type,sid);if(type==='user')onAccessRemoved(sid,identity,actorName(a));else for(const member of all('SELECT user_id FROM web_members WHERE group_id=?',sid))onAccessRemoved(member.user_id,identity,actorName(a));}
    return {ok:true};
   }
   if(route==='/api/keys/create'){
