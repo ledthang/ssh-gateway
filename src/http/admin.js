@@ -10,7 +10,7 @@ function adminAPI(method,route,d,actor='admin',source=null){
 }
 function dispatch(method,route,d,actor,source){
  if(method==='GET'&&route==='/api/state')return {
-  hosts:many('SELECT * FROM hosts WHERE archived=0'),identities:many('SELECT id,host_id,username,enabled FROM identities WHERE archived=0'),
+  hosts:many('SELECT h.*,o.owner_id,u.username AS owner_name FROM hosts h LEFT JOIN host_ownership o ON o.host_id=h.id LEFT JOIN web_users u ON u.id=o.owner_id WHERE h.archived=0'),identities:many('SELECT id,host_id,username,enabled FROM identities WHERE archived=0'),
   agents:many('SELECT a.id,a.name,a.enabled,k.id key_id,k.user_id,k.name key_name,k.expires key_expires,k.revoked key_revoked,u.username owner_name FROM agents a JOIN web_keys k ON k.agent_id=a.id JOIN web_users u ON u.id=k.user_id'),grants:executionPolicies(),
   leases:many('SELECT * FROM leases WHERE revoked=0 AND expires>?',Date.now()),
   jobs:many('SELECT j.id,j.agent_id,j.identity_id,j.command,j.status,j.created,j.expires,j.exit_code,j.access_mode,r.classification,r.risk_score,r.reason review_reason,r.policy_revision FROM jobs j LEFT JOIN command_reviews r ON r.job_id=j.id ORDER BY j.created DESC LIMIT 100'),

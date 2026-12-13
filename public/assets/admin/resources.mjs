@@ -23,6 +23,33 @@ async function action(route,data){
   return value;
  }catch(e){notify(e.message,true);return null;}
 }
+function ownership(root,h){
+ const panel=section(root,'Ownership','hostOwnership');
+ panel.append(text('p','Owner: '+(h.owner_name??(h.owner_id?'Unavailable':'Unassigned'))));
+ const choose=document.createElement('select');choose.setAttribute('aria-label','New host owner');
+ const transfer=button('Transfer ownership',async()=>{
+  const owner_id=Number(choose.value),name=choose.selectedOptions[0]?.text;
+  if(!owner_id||!panel.isConnected)return;
+  transfer.disabled=true;choose.disabled=true;
+  try{
+   if(!await UI.confirm('Transfer '+h.name+' to '+name+'?','This removes all shares and invalidates sessions, leases, approvals and pending execution. The new owner must share access again.'))return;
+   if(!panel.isConnected)return;
+   await api('/api/hosts/transfer',{host_id:h.id,expected_owner_id:h.owner_id,owner_id,confirm:true});
+   await refresh();await refreshIdentities();
+  }catch(e){notify(e.message,true);}
+  finally{choose.disabled=false;transfer.disabled=!choose.value;}
+ });
+ transfer.disabled=true;choose.disabled=true;
+ choose.add(new Option('Choose new owner',''));
+ choose.onchange=()=>{transfer.disabled=!choose.value;};
+ panel.append(choose,transfer);
+ api('/api/users').then(users=>{
+  if(!panel.isConnected)return;
+  for(const u of users)if(u.kind==='human'&&u.enabled&&!u.must_change&&u.id!==h.owner_id)choose.add(new Option(u.username,String(u.id)));
+  choose.disabled=choose.options.length===1;
+  if(choose.disabled)panel.append(text('p','No other active human accounts.'));
+ }).catch(e=>{if(panel.isConnected)notify(e.message,true);});
+}
 function render(state){
  adminState.latestState=state;refreshChoices();
  const pressure=$('storagePressure'),storage=state.storage;
@@ -41,7 +68,7 @@ function render(state){
  filter.replaceChildren(new Option('All groups',''),new Option('Ungrouped','__ungrouped__'),...folders.map(f=>new Option(f,f)));filter.value=[...filter.options].some(o=>o.value===prior)?prior:'';
  $('hostFolders').replaceChildren(...folders.map(f=>new Option(f,f)));
  if(adminState.adminView==='hosts'){
-  if(adminState.selectedHostId){const h=state.hosts.find(h=>h.id===adminState.selectedHostId);if(h){section(root,'SSH accounts','hostAccounts',[button(h.enabled?'Disable host':'Enable host',()=>action('/api/toggle',{type:'host',id:h.id,enabled:!h.enabled}))]);createTable('hostAccounts',state.identities.filter(i=>i.host_id===h.id).map(i=>{const m=state.managed_ssh?.find(m=>m.identity_id===i.id);return {...i,account_state:m?.status==='draft'?'Setup required':m?.status==='revoked'?'Revoked':m?.rotating?'Rotating':i.enabled?'Enabled':'Disabled'};}),['username','account_state'],(item,td)=>{
+  if(adminState.selectedHostId){const h=state.hosts.find(h=>h.id===adminState.selectedHostId);if(h){ownership(root,h);section(root,'SSH accounts','hostAccounts',[button(h.enabled?'Disable host':'Enable host',()=>action('/api/toggle',{type:'host',id:h.id,enabled:!h.enabled}))]);createTable('hostAccounts',state.identities.filter(i=>i.host_id===h.id).map(i=>{const m=state.managed_ssh?.find(m=>m.identity_id===i.id);return {...i,account_state:m?.status==='draft'?'Setup required':m?.status==='revoked'?'Revoked':m?.rotating?'Rotating':i.enabled?'Enabled':'Disabled'};}),['username','account_state'],(item,td)=>{
     const m=state.managed_ssh?.find(m=>m.identity_id===item.id);
     if(!m||m.status==='active')td.append(button(item.enabled?'Disable':'Enable',()=>action('/api/toggle',{type:'identity',id:item.id,enabled:!item.enabled})));
     if(!item.enabled){if(!m)td.append(button('Replace mounted key',async()=>{const key=await UI.input('Replace mounted SSH key','Enter the absolute private key path. Existing SSH grants and leases are removed.');if(key&&await UI.confirm('Replace credential?','Reassign access explicitly after replacement.'))await action('/api/identities/update',{id:item.id,key_path:key});}));if(!m||m.status==='revoked')td.append(button('Archive account',async()=>{if(await UI.confirm('Archive '+item.username+'?','Remove access permanently and retain job history. Remove remote key authorization separately.'))await action('/api/identities/archive',{id:item.id,confirm:true});}));}

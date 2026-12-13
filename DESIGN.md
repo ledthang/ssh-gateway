@@ -24,6 +24,8 @@ The footer samples the active connected Linux host using a separate bounded SSH 
 Host Settings exposes managed SSH keys only to the owner. Key setup requires independent host fingerprint verification and a connection test before activation. Show retired public keys for remote removal. Keep the selected SSH account and recipient after sharing changes while both remain available.
 
 ## Administration
+
+User and group SSH assignments are read-only in Administration. Owners change sharing in Host Settings. Host administration displays the current owner and requires explicit confirmation before transfer to another human account.
 Shared header/account menu and a stable sidebar:
 - Manage: Hosts; Users (including Groups).
 - Operations: Jobs & approvals; Audit log; Command console.

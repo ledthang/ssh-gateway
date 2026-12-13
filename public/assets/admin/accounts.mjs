@@ -10,10 +10,10 @@ import {action,refresh} from './resources.mjs';
 function accountName(id){const i=adminState.latestState.identities.find(i=>i.id===id);return i?identityLabel(i):'Unknown account';}
 function renderPermissions(root,type,id){
  const target=section(root,'SSH access','permissionRows');
- if(type==='user'&&adminState.latestUsers.find(u=>u.id===id)?.role==='admin'){const note=text('p','Administrators have full interactive SSH access. MCP keys still require explicit assignments below.');note.className='description';target.before(note);}
+ target.before(text('p','Host owners manage sharing in Workspace under Host Settings. Administrators also need explicit SSH access.'));
  const items=adminState.latestGrants.filter(g=>g.subject_type===type&&g.subject_id===id).map(g=>({...g,account:accountName(g.identity_id),source:'Direct',direct:true}));
  if(type==='user'){const memberships=adminState.latestMembers.filter(m=>m.user_id===id);items.push(...adminState.latestGrants.filter(g=>g.subject_type==='group'&&memberships.some(m=>m.group_id===g.subject_id)).map(g=>({...g,account:accountName(g.identity_id),source:adminState.latestGroups.find(x=>x.id===g.subject_id)?.name||'Group',direct:false})));}
- createTable('permissionRows',items,['account','source'],(g,td)=>{if(g.direct)td.append(button('Revoke',async()=>{if(await UI.confirm('Revoke SSH access?','This removes this direct assignment. Other group or direct assignments may still allow access. Execution state is revoked when effective access is lost.'))await action('/api/users/grant',{identity_id:g.identity_id,subject_type:g.subject_type,subject_id:g.subject_id,enabled:false});}));});
+ createTable('permissionRows',items,['account','source']);
 }
 function renderKeyAccess(root,agent){
  if(!agent)return;
@@ -105,11 +105,10 @@ async function refreshKeys(userId){
  adminState.selectedKeyOwner=userId;
  try{const keys=await api('/api/keys?user_id='+encodeURIComponent(userId));if(adminState.selectedKeyOwner!==userId||adminState.selectedUserId!==userId)return;adminState.keysLoadedFor=userId;adminState.userKeys=keys;renderAccess();}catch(e){if(adminState.selectedUserId===userId&&adminState.detailTab==='keys'){adminState.keysLoadedFor=null;const target=$('keysList');if(target)target.replaceChildren(text('p','Unable to load API keys. Use Refresh to retry.'));notify(e.message,true);}}
 }
-$('userForm').elements.namedItem('account_type').addEventListener('change',e=>{$('accountTypeHint').textContent=({user:'Signs in to the workspace and uses assigned SSH permissions.',service:'Uses scoped API keys; cannot sign in to the WebUI.',admin:'Full administration and SSH access.'})[e.target.value];});
+$('userForm').elements.namedItem('account_type').addEventListener('change',e=>{$('accountTypeHint').textContent=({user:'Signs in to the workspace and uses assigned SSH permissions.',service:'Uses scoped API keys; cannot sign in to the WebUI.',admin:'Manages the gateway. SSH access requires an explicit share.'})[e.target.value];});
 for(const [id,route,numbers] of [
  ['userForm','/api/users',[]],['groupForm','/api/groups',[]],
  ['membershipForm','/api/groups/member',['user_id','group_id']],
- ['userGrantForm','/api/users/grant',['subject_id','identity_id']]
 ]){
  $(id).addEventListener('submit',async e=>{
   e.preventDefault();

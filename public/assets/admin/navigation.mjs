@@ -45,13 +45,12 @@ function updatePage(){
   if(adminState.selectedUserId){
    title=u?.username||'User';desc=u?accountType(u.kind,u.role)+(u.enabled?' · Active':' · Disabled'):'';
    tabs=[makeTab('All users',false,()=>navigate('users')), ...['overview','permissions','keys'].map(t=>makeTab(t==='overview'?'Overview':t==='permissions'?'Access':'API keys',adminState.detailTab===t,()=>userDetail(adminState.selectedUserId,t)))];
-   if(u){if(adminState.detailTab==='permissions')add('Grant SSH access',()=>openEditor('userGrantForm',{subject_type:'user',subject_id:u.id}),true);
-    else if(adminState.detailTab==='keys')add('Create API key',()=>openEditor('apiKeyForm',{user_id:u.id}),true);
+   if(u&&adminState.detailTab!=='permissions'){if(adminState.detailTab==='keys')add('Create API key',()=>openEditor('apiKeyForm',{user_id:u.id}),true);
     else add('Add group',()=>openEditor('membershipForm',{user_id:u.id,enabled:'true'}));}
   }else if(adminState.selectedGroupId){
    title=g?.name||'Group';desc=g?.description||'User group';
    tabs=[makeTab('All groups',false,()=>navigate('groups')),makeTab('Members',adminState.detailTab!=='permissions',()=>groupDetail(adminState.selectedGroupId,'members')),makeTab('Permissions',adminState.detailTab==='permissions',()=>groupDetail(adminState.selectedGroupId,'permissions'))];
-   if(g){if(adminState.detailTab==='permissions')add('Grant SSH access',()=>openEditor('userGrantForm',{subject_type:'group',subject_id:g.id}),true);else add('Add member',()=>openEditor('membershipForm',{group_id:g.id,enabled:'true'}),true);}
+   if(g&&adminState.detailTab!=='permissions'){add('Add member',()=>openEditor('membershipForm',{group_id:g.id,enabled:'true'}),true);}
   }else if(adminState.adminView==='users'){title='Users';desc='';add('Create user',()=>openEditor('userForm'),true);}
   else if(adminState.adminView==='groups'){title='Groups';desc='';add('Create group',()=>openEditor('groupForm'),true);}
  }
