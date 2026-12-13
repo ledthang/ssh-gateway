@@ -7,8 +7,9 @@ const {snapshot}=require('./trust');
 function parseKnownHostKeys(file,host,port){
  let trust;try{trust=snapshot(file,host,port);return trust.keys;}catch{return [];}finally{trust?.cleanup();}
 }
-function promiseSSH(identity, getTarget, knownHosts, DIR) {
+function promiseSSH(identity, getTarget, knownHosts, DIR,signal) {
   return new Promise((resolve, reject) => {
+    if(signal?.aborted)return reject(Object.assign(Error('SSH access revoked'),{status:403}));
     const t = getTarget(identity);
     if (!t) return reject(Object.assign(new Error('SSH identity or host disabled'), { status: 403 }));
     if (!/^[A-Za-z0-9][A-Za-z0-9.-]*$/.test(t.address) ||
@@ -25,12 +26,14 @@ function promiseSSH(identity, getTarget, knownHosts, DIR) {
     const conn = new Client();
     let settled = false;
     const fail = error => {
-      if (!settled) { settled = true; conn.end(); reject(error); }
+      if (!settled) { settled = true;signal?.removeEventListener('abort',abort);conn.end();reject(error); }
     };
+    const abort=()=>{fail(Object.assign(Error('SSH access revoked'),{status:403}));try{conn.destroy();}catch{}};
+    signal?.addEventListener('abort',abort,{once:true});
     conn.once('error', fail);
     conn.once('ready', () => {
       if (settled) return conn.end();
-      settled = true;
+      settled = true;signal?.removeEventListener('abort',abort);
       conn.removeListener('error', fail);
       conn.on('error', () => conn.end());
       resolve({ conn, t });

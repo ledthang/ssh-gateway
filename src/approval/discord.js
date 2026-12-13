@@ -63,6 +63,8 @@ function install({db,dir,env=process.env,adminId,inspect,decide,transport=rest,c
  const key=()=>storageKey(env,dir);
  let socket=null,heartbeat=null,handshake=null,reconnectAt=0,ready=false,botId=null,busy=false,closed=false,generation=0,connectRevision=null,seq=null,ack=true,status='Disabled';
  const interactions=new Set();
+ let cleanupOffset=0;
+ function cleanupBatch(c){const rows=db.prepare('SELECT * FROM discord_deliveries WHERE message_id IS NOT NULL AND finished=0 ORDER BY revision,job_id').all().filter(row=>retirementNeeded(c,row));if(!rows.length)return [];const start=cleanupOffset%rows.length;cleanupOffset=(start+3)%rows.length;return rows.slice(start).concat(rows.slice(0,start)).slice(0,3);}
  const tickTimer=autoStart?setInterval(()=>void tick(),3000):null;tickTimer?.unref();
  function settings(){
   const row=get.get(),cfg=row?JSON.parse(row.config):empty;
@@ -70,8 +72,8 @@ function install({db,dir,env=process.env,adminId,inspect,decide,transport=rest,c
   return {...cfg,revision:row?.revision??0,enabled:!!row?.enabled&&!!token,configured:!!row?.enabled,has_token:!!row?.secret_box,token};
  }
  function retirementNeeded(c,row){
-  const j=inspect(row.job_id);
-  return !c.enabled||row.revision!==c.revision||j?.status!=='pending'||j.expires<=Date.now()||j.binding!==row.binding||!c.approvers.every(a=>adminId(a.username)===a.user_id);
+  if(!c.enabled||row.revision!==c.revision)return true;
+  try{const j=inspect(row.job_id);return j?.status!=='pending'||j.expires<=Date.now()||j.binding!==row.binding||!c.approvers.every(a=>adminId(a.username)===a.user_id);}catch{return true;}
  }
  function summary(){
   const {token,...cfg}=settings();
@@ -178,7 +180,7 @@ function install({db,dir,env=process.env,adminId,inspect,decide,transport=rest,c
    const c=settings();
    // Retire stale messages even if delivery is disabled or the channel changed.
    // A removed/replaced token may no longer own them; retain the warning rather than pretending deletion succeeded.
-   if(c.token)for(const row of db.prepare('SELECT * FROM discord_deliveries WHERE message_id IS NOT NULL AND finished=0 ORDER BY revision').all().filter(row=>retirementNeeded(c,row)).slice(0,3)){
+   if(c.token)for(const row of cleanupBatch(c)){
     try{await transport(c.token,'PATCH','/channels/'+row.channel_id+'/messages/'+row.message_id,{content:'SSH request closed. Review history in WebUI.',components:[],allowed_mentions:{parse:[]}});db.prepare('UPDATE discord_deliveries SET finished=1 WHERE job_id=?').run(row.job_id);}catch{/* Keep outstanding for retry and operator visibility. */}
     if(settings().revision!==c.revision)return;
    }

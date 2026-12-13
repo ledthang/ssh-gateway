@@ -185,3 +185,11 @@ test('global outstanding job cap prevents aggregate pressure across keys',async(
   assert.throws(()=>app.request(key.agent_id,identity,'uptime'),{status:429,message:'Gateway outstanding command limit reached'});
  }finally{if(app)await app.close();fs.rmSync(dir,{recursive:true,force:true});}
 });
+
+test('explicit SFTP revocation cancels a pending handshake even if authority is immediately restored',async()=>{
+ let finish,signal,opened=0,closed=0;
+ const handler=createSftp({DIR:'/fixture',knownHosts:'/fixture',getTarget:()=>({id:1}),exec:()=>{},sessions:new Map(),authorized:()=>true,webAuth:{stillActive:()=>true,scope:()=>true,canIdentity:()=>true},required:id=>id,safeAudit:()=>{},connect:(_i,_g,_k,_d,s)=>{signal=s;return new Promise(resolve=>{finish=resolve;});}});
+ const pending=handler('/api/sftp/mkdir',{identity_id:1,path:'/fixture'},{id:1,source:'key',key_id:7});
+ handler.revoke(entry=>entry.identity===1);assert.equal(signal.aborted,true);await assert.rejects(pending,{status:403});
+ finish({conn:{end(){closed++;},sftp(){opened++;}},t:{host_id:1}});await new Promise(resolve=>setImmediate(resolve));assert.equal(opened,0);assert.ok(closed>0);
+});

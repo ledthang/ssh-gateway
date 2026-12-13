@@ -93,3 +93,8 @@ test('expired notification is retired even when configuration stays unchanged',a
  const f=fixture(t);await f.start();f.job.expires=Date.now()-1;
  assert.equal(f.service.summary().cleanup_pending,1);await f.service.tick();assert.equal(f.service.summary().cleanup_pending,0);
 });
+
+test('retirement does not need retained command payload',async t=>{
+ const f=fixture(t);await f.start();f.job.status='completed';f.job.command=null;f.job.binding=null;
+ assert.equal(f.service.summary().cleanup_pending,1);await f.service.tick();assert.equal(f.service.summary().cleanup_pending,0);
+});

@@ -6,6 +6,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { WebSocketServer, WebSocket } = require('ws');
 const telemetry=require('./telemetry');
+const {actorName}=require('../core/principal');
 const {promiseSSH,parseKnownHostKeys}=require('./connection');
 const {createSftp,validateRemotePath}=require('./sftp');
 
@@ -37,6 +38,7 @@ function installWebFeatures(server, deps) {
   const tickets = new Map();
   let shuttingDown=false;
   const safeAudit=(...args)=>{if(!shuttingDown)audit(...args);};
+  const backgroundAudit=(...args)=>{try{safeAudit(...args);}catch{/* Revocation must still close the connection. */}};
   const wss = new WebSocketServer({
     noServer: true, maxPayload: 32768, perMessageDeflate: false,
     handleProtocols: protocols => protocols.has('ssh-gateway') ? 'ssh-gateway' : false
@@ -48,27 +50,23 @@ function installWebFeatures(server, deps) {
 
   function authorized(entry){
     const actor=entry?.actor;
-    return actor&&webAuth.stillActive(actor)&&webAuth.scope(actor,'ssh:connect')&&webAuth.canIdentity(actor,entry.identity);
+    try{return actor&&webAuth.stillActive(actor)&&webAuth.scope(actor,'ssh:connect')&&webAuth.canIdentity(actor,entry.identity)&&!!getTarget(entry.identity);}catch{return false;}
   }
-  function revokeUserSessions(userId=null){
-    for(const [sid,session] of sessions){
-      if(userId!==null&&session.actor.id!==userId)continue;
-      try{session.ws.close(4003,'User permissions changed');}catch{}
-      try{session.conn?.end();}catch{}
-      sessions.delete(sid);
-    }
-    for(const [id,t] of tickets)if(userId===null||t.actor.id===userId)tickets.delete(id);
+  function stopSession(id,session,reason){
+    sessions.delete(id);
+    session.controller?.abort();
+    try{session.conn?.end();}catch{}
+    try{session.ws.terminate();}catch{}
+    backgroundAudit(actorName(session.actor),'terminal.revoke',id+':'+reason);
   }
-  function revokeSessions(identityId = null) {
-    for(const [id,t] of tickets)if(identityId===null||t.identity===identityId)tickets.delete(id);
-    for (const [sessionId, session] of sessions) {
-      if (identityId !== null && session.identity !== identityId) continue;
-      try { session.ws.close(4003, 'Access revoked'); } catch {}
-      try { session.conn?.end(); } catch {}
-      sessions.delete(sessionId);
-      safeAudit('admin', 'terminal.revoke', sessionId);
-    }
+  function revokeMatching(matches,reason){
+    for(const [id,t] of tickets)if(matches(t))tickets.delete(id);
+    for(const [id,session] of sessions)if(matches(session))stopSession(id,session,reason);
+    handleSftp.revoke(matches);
   }
+  function revokeUserSessions(userId=null){revokeMatching(s=>userId===null||s.actor.id===userId,'user');}
+  function revokeSessions(identityId=null){revokeMatching(s=>identityId===null||s.identity===identityId,'identity');}
+  function revokeCredential(actor){revokeMatching(s=>s.actor.source===actor.source&&(actor.source==='key'?s.actor.key_id===actor.key_id:s.actor.sessionHash===actor.sessionHash),'credential');}
 
   server.on('upgrade', (req, socket, head) => {
     try {
@@ -86,22 +84,23 @@ function installWebFeatures(server, deps) {
           sessions.size >= MAX_SESSIONS) return socket.destroy();
       wss.handleUpgrade(req, socket, head, ws => {
         const sessionId = crypto.randomUUID();
-        const session = { ws, conn: null, identity: entry.identity, actor: entry.actor, lastActive: Date.now() };
+        const session = { ws, conn: null, identity: entry.identity, actor: entry.actor, lastActive: Date.now(),controller:new AbortController() };
         sessions.set(sessionId, session);
         const emit = msg => {
           if(ws.readyState!==WebSocket.OPEN)return;
+          if(sessions.get(sessionId)!==session||!authorized(session)){stopSession(sessionId,session,'authority');return;}
           if(ws.bufferedAmount>1024*1024){ws.terminate();try{session.conn?.end();}catch{}return;}
           ws.send(JSON.stringify(msg));
         };
         ws.on('close', () => {
           sessions.delete(sessionId);
           try { session.conn?.end(); } catch {}
-          safeAudit('admin', 'terminal.close', sessionId);
+          session.controller.abort();backgroundAudit(actorName(session.actor), 'terminal.close', sessionId);
         });
         ws.on('error', () => {
           try { session.conn?.end(); } catch {}
         });
-        promiseSSH(entry.identity, getTarget, knownHosts, DIR).then(({ conn, t }) => {
+        promiseSSH(entry.identity, getTarget, knownHosts, DIR,session.controller.signal).then(({ conn, t }) => {
           if (!sessions.has(sessionId) || !getTarget(entry.identity) || !authorized(entry)) return conn.end();
           session.conn = conn;
           const shellOptions = {
@@ -111,8 +110,8 @@ function installWebFeatures(server, deps) {
             if (error) { emit({ type: 'error', message: error.message }); return ws.close(1011); }
             if(sessions.get(sessionId)!==session||!authorized(session)){stream.close();conn.end();return;}
             session.channel = stream;
-            exec('UPDATE hosts SET last_connected=? WHERE id=?', Date.now(), t.host_id);
-            safeAudit('admin', 'terminal.open', sessionId);
+            try{exec('UPDATE hosts SET last_connected=? WHERE id=?', Date.now(), t.host_id);}catch{stopSession(sessionId,session,'storage');return;}
+            try{safeAudit(actorName(session.actor), 'terminal.open', sessionId);}catch{stopSession(sessionId,session,'audit');return;}
             emit({ type: 'ready', session_id: sessionId });
             stream.on('data', data => emit({ type: 'data', data: data.toString('utf8') }));
             stream.stderr.on('data', data => emit({ type: 'data', data: data.toString('utf8') }));
@@ -127,7 +126,7 @@ function installWebFeatures(server, deps) {
         ws.on('message', raw => {
           let value;
           try { value = JSON.parse(raw.toString()); } catch { return ws.close(1003); }
-          if(sessions.get(sessionId)!==session||!authorized(session)||!getTarget(session.identity)){ws.close(4003,'Access revoked');try{session.conn?.end();}catch{}return;}
+          if(sessions.get(sessionId)!==session||!authorized(session)){stopSession(sessionId,session,'authority');return;}
           if(value?.type==='telemetry'){
             const now=Date.now();
             if(!session.channel||session.telemetryBusy||now-(session.telemetryAt||0)<telemetry.INTERVAL_MS)return;
@@ -157,13 +156,9 @@ function installWebFeatures(server, deps) {
   const sessionMonitor=setInterval(() => {
     expiredTickets();
     for (const [id, session] of sessions) {
-      if (Date.now() - session.lastActive > IDLE_TIMEOUT_MS || !getTarget(session.identity) || !authorized(session)) {
-        try { session.ws.close(4000, 'Session expired or revoked'); } catch {}
-        try { session.conn?.end(); } catch {}
-        sessions.delete(id);
-      }
+      if (Date.now() - session.lastActive > IDLE_TIMEOUT_MS || !authorized(session)) stopSession(id,session,'expiry');
     }
-  }, 30000).unref();
+  }, 1000).unref();
 
   const required = (id,actor) => {
     const identity = validateIdentity(id);
@@ -192,7 +187,7 @@ function installWebFeatures(server, deps) {
         cols: Math.max(10, Math.min(500, requestNumber(body.cols || 100))),
         rows: Math.max(5, Math.min(250, requestNumber(body.rows || 30)))
       });
-      safeAudit('admin', 'terminal.ticket', identity);
+      safeAudit(actorName(actor), 'terminal.ticket', identity);
       return { ticket: token, expires_in: 30 };
     }
     if (pathname === '/api/hosts/organize') {
@@ -203,16 +198,16 @@ function installWebFeatures(server, deps) {
         throw Object.assign(new Error('Invalid folder name'), { status: 400 });
       const favorite = body.favorite === true ? 1 : 0;
       exec('UPDATE hosts SET folder=?,favorite=? WHERE id=?', folder, favorite, id);
-      safeAudit('admin', 'host.organize', id);
+      safeAudit(actorName(actor), 'host.organize', id);
       return { ok: true };
     }
     return handleSftp(pathname,body,actor);
   }
   async function shutdown() {
     shuttingDown=true;clearInterval(sessionMonitor);
-    tickets.clear();
+    tickets.clear();handleSftp.revoke(()=>true);
     for(const session of sessions.values()){
-      try{session.ws.terminate();}catch{}
+      session.controller.abort();try{session.ws.terminate();}catch{}
       try{session.conn?.end();}catch{}
     }
     sessions.clear();
@@ -221,6 +216,6 @@ function installWebFeatures(server, deps) {
       wss.close(()=>{clearTimeout(timeout);resolve();});
     });
   }
-  return { handle, revokeSessions, revokeUserSessions, sessions, getTarget, shutdown };
+  return { handle, revokeSessions, revokeUserSessions, revokeCredential, sessions, getTarget, shutdown };
 }
 module.exports = { installWebFeatures, validateRemotePath, parseKnownHostKeys };

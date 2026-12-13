@@ -12,17 +12,17 @@ function adminAPI(method,route,d,actor='admin',source=null){
   storage:retention.status(),audit:many('SELECT * FROM audit ORDER BY id DESC LIMIT 100'),managed_ssh:managed.metadata()};
  if(method!=='POST')err('Not found',404);
  const lifecycleResult=lifecycle(route,d,actor);if(lifecycleResult)return lifecycleResult;
- if(route==='/api/jobs/cancel')return cancelJob(str(d.job_id,80),'admin');
+ if(route==='/api/jobs/cancel')return cancelJob(str(d.job_id,80),actor);
  if(route==='/api/hosts'){
   const address=str(d.address,253);if(!/^[A-Za-z0-9][A-Za-z0-9.-]*$/.test(address))err('Invalid host address');
   const folder=String(d.folder||'').trim();if(folder.length>80||/[\0\r\n]/.test(folder))err('Invalid folder name');
-  const r=exec('INSERT INTO hosts(name,address,port,folder) VALUES(?,?,?,?)',str(d.name,64),address,num(d.port||22,1,65535),folder);audit('admin','host.create',r.lastInsertRowid);return {id:Number(r.lastInsertRowid)};
+  const r=exec('INSERT INTO hosts(name,address,port,folder) VALUES(?,?,?,?)',str(d.name,64),address,num(d.port||22,1,65535),folder);audit(actor,'host.create',r.lastInsertRowid);return {id:Number(r.lastInsertRowid)};
  }
  if(route==='/api/identities'){
   const user=str(d.username,32),key=str(d.key_path,2048);managed.ensureLegacyPath(key);
   if(!/^[a-z_][a-z0-9_-]{0,31}$/.test(user)||!path.isAbsolute(key))err('Invalid SSH identity');
   if(!one('SELECT id FROM hosts WHERE id=? AND archived=0',num(d.host_id)))err('Host not found',404);
-  const r=exec('INSERT INTO identities(host_id,username,key_path) VALUES(?,?,?)',num(d.host_id),user,key);audit('admin','identity.create',r.lastInsertRowid);return{id:Number(r.lastInsertRowid)};
+  const r=exec('INSERT INTO identities(host_id,username,key_path) VALUES(?,?,?)',num(d.host_id),user,key);audit(actor,'identity.create',r.lastInsertRowid);return{id:Number(r.lastInsertRowid)};
  }
  if(route==='/api/grants'){
   const a=num(d.agent_id),i=num(d.identity_id);
@@ -49,23 +49,23 @@ function adminAPI(method,route,d,actor='admin',source=null){
    if(d.type==='host')for(const item of many('SELECT id FROM identities WHERE host_id=?',id))managed.beforeToggle(item.id,!!on);
   if(!one('SELECT id FROM '+table+' WHERE id=? AND archived=0',id))err('Not found',404);
   exec('UPDATE '+table+' SET enabled=? WHERE id=?',on,id);
-  if(!on&&d.type==='host')for(const i of many('SELECT id FROM identities WHERE host_id=?',id)){clearStanding(null,i.id);revoke(null,i.id);revokeConsole(i.id);}
-  if(!on&&d.type==='identity'){clearStanding(null,id);revoke(null,id);revokeConsole(id);}
+  if(!on&&d.type==='host')for(const i of many('SELECT id FROM identities WHERE host_id=?',id)){clearStanding(null,i.id);revoke(null,i.id);revokeConsole(i.id);getWebFeatures().revokeSessions(i.id);}
+  if(!on&&d.type==='identity'){clearStanding(null,id);revoke(null,id);revokeConsole(id);getWebFeatures().revokeSessions(id);}
   if(!on&&d.type==='agent'){clearStanding(id,null);revoke(id,null);}
-  audit('admin','toggle.'+d.type,id);return{ok:true};
+  audit(actor,'toggle.'+d.type,id);return{ok:true};
  }
  if(route==='/api/leases'){
   const a=num(d.agent_id),i=num(d.identity_id),mins=num(d.minutes,1,240);
   if(allowed(a,i)?.mode!=='temporary')err('Temporary grant required',403);
   const id=uuid(),expires=Date.now()+mins*60000;
   exec('INSERT INTO leases(id,agent_id,identity_id,expires) VALUES(?,?,?,?)',id,a,i,expires);
-  audit('admin','lease.create',id);return{id,expires};
+  audit(actor,'lease.create',id);return{id,expires};
  }
  if(route==='/api/leases/revoke'){
   const id=str(d.id,80),l=one('SELECT * FROM leases WHERE id=?',id);if(!l)err('Lease missing',404);
   exec('UPDATE leases SET revoked=1 WHERE id=?',id);
   revokeLease(id);
-  audit('admin','lease.revoke',id);return{ok:true};
+  audit(actor,'lease.revoke',id);return{ok:true};
  }
  if(route==='/api/command-policy/mode'){
   const a=num(d.agent_id),i=num(d.identity_id);
