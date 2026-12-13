@@ -1,5 +1,7 @@
 import {$,node} from '../shared/dom.mjs';
-import {state,api,hostFor} from './state.mjs';
+import {state,api,hostFor,notice} from './state.mjs';
+import {openWorkspaceSerial} from './terminal.mjs';
+import {refreshSerialPort} from './serial.mjs';
 
 const dialog=$('hostRecovery');
 const links=$('hostRecoveryLinks'),status=$('hostRecoveryStatus'),notes=$('hostRecoveryNotes');
@@ -30,6 +32,37 @@ function externalOrigin(value){
  }catch{return null;}
 }
 
+function samePort(a,b){return !!a&&!!b&&a.id===b.id&&a.label===b.label;}
+function addSerial(attempt,port){
+ const button=node('button','Open Serial');
+ button.type='button';
+ const row=node('li');row.append(button);links.append(row);
+ const live=()=>dialog.open&&current===attempt&&canRead(attempt.hostId);
+ button.onclick=async()=>{
+  if(!live()||button.disabled)return;
+  button.disabled=true;
+  try{
+   // The card and grant can change while the dialog remains open.
+   const fresh=await recoveryDetails(attempt.hostId);
+   if(!live())return;
+   if(!samePort(fresh?.serial,port)){
+    row.remove();status.textContent='Serial access is no longer available here.';return;
+   }
+   const visible=await refreshSerialPort();
+   if(!live())return;
+   if(!samePort(visible,port)){
+    status.textContent='Serial access could not be verified. Try again.';return;
+   }
+   // Refresh may have removed the grant. A stale click must not open a
+   // different enrollment, request a ticket, or connect automatically.
+   dialog.close();
+   openWorkspaceSerial(port);
+   if(state.current!=='serial')notice('Serial tab could not be opened.',true);
+  }catch{if(live())status.textContent='Serial access could not be verified. Try again.';}
+  finally{button.disabled=false;}
+ };
+}
+
 async function openRecovery(hostId){
  if(dialog.open||!canRead(hostId))return;
  const attempt={hostId};current=attempt;reset();
@@ -48,9 +81,11 @@ async function openRecovery(hostId){
    link.addEventListener('click',event=>{if(current!==attempt||!canRead(hostId))event.preventDefault();});
    const row=node('li');row.append(link);links.append(row);
   }
+  if(result.serial)addSerial(attempt,result.serial);
   notes.textContent=result.notes;
   notes.hidden=!result.notes;
-  status.textContent=links.childElementCount?'Sign in separately. Availability is not checked.':result.notes?'Console links are unavailable.':'Recovery unavailable.';
+  status.textContent=links.querySelector('a')?'External consoles require separate sign-in. Availability is not checked.':
+   result.serial?'Connect from the Serial tab. Availability is not checked.':result.notes?'Console links are unavailable.':'Recovery unavailable.';
  }catch{if(dialog.open&&current===attempt)status.textContent='Recovery unavailable.';}
 }
 

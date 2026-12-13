@@ -94,6 +94,7 @@ function render(data){
    $(id+'Row').hidden=!recovery.available.includes(kind);
    $(id).checked=recovery[kind];
   }
+  $('recoverySerialNote').hidden=!recovery.available.includes('serial');
   $('recoveryNoConsoles').hidden=!!recovery.available.length;
   $('recoveryNotes').value=recovery.notes;
   $('recoveryShared').checked=recovery.shared;

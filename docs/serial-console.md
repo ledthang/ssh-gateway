@@ -23,6 +23,16 @@ docker compose --env-file .env.serial -f compose.example.yml -f compose.serial.y
 
 The worker uses only the Python standard library and ships without package installers or third-party Python libraries. It has no network, published ports, privilege, or capability additions. Only it receives the one device with read/write permission. The gateway mounts only the private socket directory, read-only. A human administrator who signed in with MFA must explicitly grant the port in Administration → Users. The recipient signs in with MFA and selects Serial console → Connect serial. The footer shows the line settings reported by the worker after connection, not a guarantee that the target uses those settings. If an older worker does not report its profile, the footer shows Line settings unknown. Update the gateway first, then deliberately re-enroll and recreate the worker if the physical mapping changed; for a software-only worker update, verify the existing mapping before recreating it. Neither administrator nor SSH permissions imply a serial grant.
 
+## Optional host Recovery action
+
+To add **Open Serial** to one host, add `serial_enrollment` to its entry in `RECOVERY_CONSOLES_JSON`. Use its exact host ID, SSH address/port, and the same UUIDv4 as the port in `SERIAL_PORT_JSON`. A serial-only recovery entry does not need a KVM or hypervisor URL. For example:
+
+```json
+[{"host_id":1,"address":"example-host.example.com","port":22,"serial_enrollment":"d2753586-a40a-4995-9cb9-b11297759c64"}]
+```
+
+The action is private to the host owner by default. The owner can share the card with users who have Terminal access to the host. In either case the action appears only with a separate live MFA serial grant. It opens the tab but never attaches to the TTY or checks connectivity. On a changed host endpoint or enrollment, update the mapping only after independently verifying the physical target.
+
 ## Unplug, worker failure, and rollback
 
 A running worker never reopens a disconnected device. Do not use a restart policy, unattended Compose reconciliation/upgrade, or a blind `restart` for this service. Stop only `serial-worker` using the same Compose arguments; verify that it has stopped and no other worker owns the socket. If a crash left `console.sock`, remove only that stale socket from the dedicated directory after confirming the old process is gone. Independently check the same adapter and target/device path and permissions again, then explicitly recreate only `serial-worker` with `up -d --no-deps --force-recreate serial-worker`. For a different adapter or target, first disable the worker, set a fresh enrollment UUID, recreate the gateway, and regrant access before starting the worker. Do not change a running mapping under an old enrollment.
