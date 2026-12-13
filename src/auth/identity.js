@@ -119,6 +119,19 @@ function install(db,log=console.log,revokeRunning=()=>{},onAccessRemoved=()=>{},
  };
  const canIdentity=(actor,id,permission='ssh:connect')=>!!actor&&scope(actor,permission)&&hasIdentityPermission(actor.id,id,permission);
  const visibleIdentity=(actor,id)=>Object.keys(ACCESS_BITS).some(permission=>canIdentity(actor,id,permission));
+ const liveHuman=actor=>!!actor&&actor.source==='session'&&actor.kind==='human'&&!actor.must_change&&!mfaRequired(actor.id)&&stillActive(actor);
+ const ownsHost=(actor,id)=>liveHuman(actor)&&Number.isSafeInteger(id)&&id>0&&!!get('SELECT 1 FROM host_ownership o JOIN hosts h ON h.id=o.host_id WHERE o.host_id=? AND o.owner_id=? AND h.archived=0',id,actor.id);
+ const ownsIdentity=(actor,id)=>liveHuman(actor)&&Number.isSafeInteger(id)&&id>0&&!!get('SELECT 1 FROM identities i JOIN hosts h ON h.id=i.host_id JOIN host_ownership o ON o.host_id=h.id WHERE i.id=? AND i.archived=0 AND h.archived=0 AND o.owner_id=?',id,actor.id);
+ const hostSettings=(actor,id)=>{
+  if(!ownsHost(actor,id))fail('Host owner session required',403);
+  return {
+   host:get('SELECT h.id,h.name,h.address,h.port,h.enabled,h.suspended,h.folder,o.owner_id,u.username owner_name FROM hosts h JOIN host_ownership o ON o.host_id=h.id JOIN web_users u ON u.id=o.owner_id WHERE h.id=?',id),
+   identities:all('SELECT i.id,i.host_id,i.username,i.enabled,m.status managed_status FROM identities i LEFT JOIN managed_ssh m ON m.identity_id=i.id WHERE i.host_id=? AND i.archived=0',id),
+   grants:all('SELECT p.identity_id,p.subject_type,p.subject_id,p.capabilities FROM web_permissions p JOIN identities i ON i.id=p.identity_id WHERE i.host_id=? AND i.archived=0',id),
+   users:all('SELECT id,username,kind FROM web_users WHERE enabled=1 ORDER BY username'),
+   groups:all('SELECT id,name FROM web_groups ORDER BY name')
+  };
+ };
  const csrf=(actor,req)=>actor?.source!=='session'||typeof req.headers['x-csrf-token']==='string'&&digest(req.headers['x-csrf-token'])===actor.csrf;
  const sameOrigin=req=>{if(!req.headers.origin)return true;try{return new URL(req.headers.origin).host===req.headers.host}catch{return false}};
  const secure=process.env.WEB_SECURE_COOKIE==='true';
@@ -258,8 +271,12 @@ function install(db,log=console.log,revokeRunning=()=>{},onAccessRemoved=()=>{},
    else{run('DELETE FROM web_members WHERE user_id=? AND group_id=?',uid,gid);onAccessRemoved(uid,null,actorName(a));}
    return {ok:true};
   }
-  if(route==='/api/users/grant'){
-   mustAdmin(a);const identity=requireId(b.identity_id),sid=requireId(b.subject_id),type=b.subject_type;
+  if(route==='/api/users/grant'||route==='/internal/owner-share'){
+   const identity=requireId(b.identity_id),sid=requireId(b.subject_id),type=b.subject_type;
+   if(route==='/internal/owner-share'){
+    if(!ownsIdentity(a,identity))fail('Host owner session required',403);
+    if(b.enabled===true&&get('SELECT username FROM identities WHERE id=?',identity)?.username==='root'&&!(type==='user'&&sid===a.id&&Array.isArray(b.capabilities)))fail('Privileged sharing requires separate policy',403);
+   }else mustAdmin(a);
    if(!['user','group'].includes(type)||!get('SELECT id FROM identities WHERE id=? AND archived=0',identity))fail('Invalid grant');
    if(!get('SELECT id FROM '+(type==='user'?'web_users':'web_groups')+' WHERE id=?',sid))fail('Unknown target',404);
    if(typeof b.enabled!=='boolean')fail('Grant enabled must be boolean');
@@ -326,6 +343,7 @@ function install(db,log=console.log,revokeRunning=()=>{},onAccessRemoved=()=>{},
  const apiHTTP=(a,route,b,onMutation=()=>{})=>{
   const passwordChange=route==='/api/auth/password',mfaStart=route==='/api/auth/mfa/start';
   const createHuman=route==='/api/users'&&b.kind!=='service',reset=route==='/api/users/reset';
+  if(route==='/api/users/grant'||route==='/api/hosts/share')return api(a,'/internal/owner-share',b,onMutation);
   if(!passwordChange&&!mfaStart&&!createHuman&&!reset)return api(a,route,b,onMutation);
   return managementBudget(async()=>{
    let prepared;
@@ -372,6 +390,6 @@ function install(db,log=console.log,revokeRunning=()=>{},onAccessRemoved=()=>{},
   if(actor.source==='key')return !mfaRequired(actor.id)&&!!get('SELECT id FROM web_keys WHERE id=? AND user_id=? AND revoked=0 AND expires>?',actor.key_id,actor.id,N());
   return false;
  };
- return {authenticate:auth,scope,canIdentity,visibleIdentity,hasIdentityPermission,csrf,sameOrigin,login,logout,api,apiHTTP,read,user,stillActive,rotateCsrf,mfaRequired};
+ return {authenticate:auth,scope,canIdentity,visibleIdentity,hasIdentityPermission,liveHuman,ownsHost,ownsIdentity,hostSettings,csrf,sameOrigin,login,logout,api,apiHTTP,read,user,stillActive,rotateCsrf,mfaRequired};
 }
 module.exports={install,hashPassword,verifyPassword};
