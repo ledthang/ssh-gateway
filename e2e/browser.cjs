@@ -145,7 +145,15 @@ const {chromium}=require('playwright');
   assert.ok(await page.locator('#hostSettings').evaluate(el=>el.scrollWidth<=el.clientWidth+2),'host settings overflow');
   await page.setViewportSize({width:1440,height:900});
   await page.getByRole('button',{name:'Revoke share for fixture-service',exact:true}).click();
+  const revoked=page.waitForResponse(response=>{
+    const request=response.request();
+    if(request.method()!=='POST'||new URL(response.url()).pathname!=='/api/hosts/share')return false;
+    const body=request.postDataJSON();
+    return body.enabled===false&&body.identity_id===draft.id&&body.subject_type==='user'&&body.subject_id===serviceId;
+  });
   await page.getByRole('button',{name:'Confirm',exact:true}).click();
+  assert.ok((await revoked).ok(),'share revocation must succeed');
+  await page.locator('#hostShareRows button[aria-label="Revoke share for fixture-service"]').waitFor({state:'detached'});
   await page.locator('#hostSettingsStatus').getByText('Sharing updated.').waitFor();
   assert.equal(db.prepare("SELECT capabilities FROM web_permissions WHERE identity_id=? AND subject_type='user' AND subject_id=?").get(draft.id,serviceId),undefined);
   await page.locator('#closeHostSettings').click();
