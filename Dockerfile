@@ -1,10 +1,20 @@
-FROM node:22-alpine
-RUN apk add --no-cache openssh-client && addgroup -S -g 10001 gateway && adduser -S -D -u 10001 -G gateway gateway
+FROM node:22-alpine@sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498 AS node-base
+
+FROM node-base AS dependencies
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+
+FROM node-base AS runtime
+# Build-time package managers are not needed by the running gateway.
+RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /opt/yarn-* \
+    /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /usr/local/bin/yarn /usr/local/bin/yarnpkg \
+ && apk add --no-cache openssh-client && addgroup -S -g 10001 gateway && adduser -S -D -u 10001 -G gateway gateway
 WORKDIR /app
 ARG BUILD_REVISION=""
 ENV SSH_GATEWAY_BUILD_REVISION=$BUILD_REVISION
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+COPY --from=dependencies /app/node_modules ./node_modules
 COPY LICENSE THIRD_PARTY_NOTICES.md COMMAND_APPROVAL.md server.js ui.html app.html login.html favicon.svg ./
 COPY src/ ./src/
 COPY public/ ./public/

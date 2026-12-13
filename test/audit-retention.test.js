@@ -17,5 +17,10 @@ test('audit retention dry run, exclusive export and transactional prune',()=>{
   const applied=run('--days','90','--apply','--export',dest);assert.equal(applied.status,0,applied.stderr);assert.equal(JSON.parse(applied.stdout).exported,1);
   assert.equal(JSON.parse(fs.readFileSync(dest,'utf8')).action,'old');assert.equal(fs.statSync(dest).mode&0o777,0o600);
   assert.deepEqual(db.prepare('SELECT action FROM audit ORDER BY id').all().map(r=>r.action),['new','audit.retention']);
+  add.run(Date.now()-2*3600000,'fixture','older-recent','example');
+  assert.notEqual(run('--emergency-hours','0').status,0);assert.notEqual(run('--days','90','--emergency-hours','1').status,0);
+  const emergency=path.join(dir,'emergency.jsonl');assert.equal(JSON.parse(run('--emergency-hours','1').stdout).eligible,1);
+  const result=run('--emergency-hours','1','--apply','--export',emergency);assert.equal(result.status,0,result.stderr);assert.equal(JSON.parse(fs.readFileSync(emergency,'utf8')).action,'older-recent');
+  assert.deepEqual(db.prepare('SELECT action FROM audit ORDER BY id').all().map(r=>r.action),['new','audit.retention','audit.retention.emergency']);
  }finally{db.close();fs.rmSync(dir,{recursive:true,force:true});}
 });

@@ -48,12 +48,12 @@ function install(db,log=console.log,revokeRunning=()=>{},onAccessRemoved=()=>{},
  const requireId=id=>{if(!Number.isSafeInteger(id)||id<1)fail('Invalid ID');return id};
  const str=(v,name,max=64)=>{if(typeof v!=='string'||!v.trim()||v.length>max)fail('Invalid '+name);return v.trim()};
  const user=id=>{const row=get('SELECT id,username,kind,role,enabled,must_change FROM web_users WHERE id=?',id);return row?{...row,mfa_enabled:mfa.enabled(id),mfa_required:mfaRequired(id)}:null;};
- const auth=req=>{
+ const auth=(req,touch=true)=>{
   const bearer=req.headers.authorization?.match(/^Bearer (sgk_[A-Za-z0-9_-]{20,})$/)?.[1];
   if(bearer){
    const row=get('SELECT k.id key_id,k.scopes,u.* FROM web_keys k JOIN web_users u ON u.id=k.user_id WHERE k.hash=? AND k.revoked=0 AND k.expires>? AND u.enabled=1',digest(bearer),N());
    if(!row||mfaRequired(row.id))return null;
-   run('UPDATE web_keys SET last_used=? WHERE id=?',N(),row.key_id);
+   if(touch)try{run('UPDATE web_keys SET last_used=? WHERE id=? AND (last_used IS NULL OR last_used<?)',N(),row.key_id,N()-60000);}catch{/* Advisory usage timestamp is not authorization. */}
    return {...row,source:'key',scopes:JSON.parse(row.scopes)};
   }
   const cookie=(req.headers.cookie||'').match(/(?:^|;\s*)sg_session=([A-Za-z0-9_-]{32,})/);
@@ -94,6 +94,8 @@ function install(db,log=console.log,revokeRunning=()=>{},onAccessRemoved=()=>{},
    fail('Invalid username, password or authenticator code',401);
   }
   run('DELETE FROM web_attempts WHERE username=?',name);
+  run('DELETE FROM web_sessions WHERE expires<=?',N());
+  if(get('SELECT COUNT(*) n FROM web_sessions WHERE user_id=?',row.id).n>=32||get('SELECT COUNT(*) n FROM web_sessions').n>=2048)fail('Session capacity reached; sign out an existing session',429);
   const id=random(),c=csrfFor(id);
   run('INSERT INTO web_sessions(hash,user_id,csrf,expires) VALUES(?,?,?,?)',digest(id),row.id,digest(c),N()+12*3600000);
   cookie(res,id,false);
@@ -220,6 +222,7 @@ function install(db,log=console.log,revokeRunning=()=>{},onAccessRemoved=()=>{},
    const eligible=owner.role==='admin'?SCOPES:owner.role==='operator'?['web:read','ssh:connect','sftp:read','sftp:write','mcp:call']:['web:read'];
    if(scopes.some(x=>!eligible.includes(x)))fail('Scope exceeds user role',403);
    const days=b.expires_days??90;if(!Number.isInteger(days)||days<1||days>365)fail('Invalid expiration');
+   if(get('SELECT COUNT(*) n FROM web_keys WHERE user_id=?',uid).n>=200||get('SELECT COUNT(*) n FROM web_keys').n>=10000)fail('API key metadata capacity reached; contact the operator',429);
    const name=str(b.name,'key name'),token='sgk_'+random(),expires=N()+days*86400000;
    const result=run('INSERT INTO web_keys(user_id,name,hash,scopes,expires) VALUES(?,?,?,?,?)',uid,name,digest(token),JSON.stringify(scopes),expires);
    const keyId=Number(result.lastInsertRowid);
@@ -249,9 +252,9 @@ function install(db,log=console.log,revokeRunning=()=>{},onAccessRemoved=()=>{},
   }
   fail('Unknown identity API endpoint',404);
  };
- const api=(a,route,b)=>{
+ const api=(a,route,b,onMutation=()=>{})=>{
   if(route.startsWith('/api/auth/mfa/'))return mutate(a,route,b);
-  db.exec('BEGIN IMMEDIATE');try{const result=mutate(a,route,b);db.exec('COMMIT');return result;}catch(e){db.exec('ROLLBACK');throw e;}
+  db.exec('BEGIN IMMEDIATE');try{const result=mutate(a,route,b);onMutation();db.exec('COMMIT');return result;}catch(e){db.exec('ROLLBACK');throw e;}
  };
  const read=(a,route)=>{
   if(route==='/api/auth/me')return {user:user(a.id),source:a.source,scopes:a.scopes||null};

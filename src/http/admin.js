@@ -1,46 +1,33 @@
 'use strict';
 const path=require('node:path');
 const {createHostLifecycle}=require('../services/host-lifecycle');
-function createAdminAPI({one,many,exec,audit,transaction,uuid,hash,err,str,num,webAuth,managed,target,activeAgent,allowed,humanAdmin,standingReviewer,validJob,executionPolicies,clearStanding,revoke,revokeLease,invalidCommand,hardDenied,manualApproval,running,terminate,execute,cancelJob,consoleTarget,runConsoleCommand,cancelConsole,revokeConsole,getWebFeatures}){
+function createAdminAPI({one,many,exec,audit,transaction,uuid,hash,err,str,num,webAuth,managed,target,activeAgent,allowed,humanAdmin,standingReviewer,validJob,executionPolicies,clearStanding,revoke,revokeLease,invalidCommand,hardDenied,manualApproval,running,terminate,execute,cancelJob,revokeConsole,getWebFeatures,retention}){
 const lifecycle=createHostLifecycle({one,many,exec,audit,transaction,str,num,err,managed,clearStanding,revoke,revokeConsole,getWebFeatures});
+const atomicRoutes=new Set(['/api/hosts','/api/identities','/api/grants','/api/toggle','/api/leases','/api/leases/revoke']);
 function adminAPI(method,route,d,actor='admin',source=null){
- if(method==='POST'&&route==='/api/console/execute'){
-  const identity=num(d.identity_id),command=str(d.command,4096);
-  if(!consoleTarget(identity))err('Host or SSH identity disabled',403);
-  const count=one("SELECT COUNT(*) n FROM console_jobs WHERE status IN ('queued','running','cancelling')").n;
-  if(count>=4)err('Too many simultaneous console jobs',429);
-  const id=uuid();
-  exec("INSERT INTO console_jobs(id,identity_id,command,status,created) VALUES (?,?,?,'queued',?)",id,identity,command,Date.now());
-  audit('admin','console.request',id);
-  void runConsoleCommand(id);
-  return{job_id:id,status:'queued'};
- }
- if(method==='POST'&&route==='/api/console/cancel')return cancelConsole(str(d.job_id,80));
- if(method==='GET'&&route.startsWith('/api/console/jobs/')){
-  const id=str(route.slice('/api/console/jobs/'.length),80);
-  const j=one('SELECT id,status,stdout,stderr,exit_code,created,completed FROM console_jobs WHERE id=?',id);
-  if(!j)err('Console job not found',404);
-  return j;
- }
+ if(method==='POST'&&atomicRoutes.has(route))return transaction(()=>dispatch(method,route,d,actor,source));
+ return dispatch(method,route,d,actor,source);
+}
+function dispatch(method,route,d,actor,source){
  if(method==='GET'&&route==='/api/state')return {
   hosts:many('SELECT * FROM hosts WHERE archived=0'),identities:many('SELECT id,host_id,username,enabled FROM identities WHERE archived=0'),
   agents:many('SELECT a.id,a.name,a.enabled,k.id key_id,k.user_id,k.name key_name,k.expires key_expires,k.revoked key_revoked,u.username owner_name FROM agents a JOIN web_keys k ON k.agent_id=a.id JOIN web_users u ON u.id=k.user_id'),grants:executionPolicies(),
   leases:many('SELECT * FROM leases WHERE revoked=0 AND expires>?',Date.now()),
   jobs:many('SELECT j.id,j.agent_id,j.identity_id,j.command,j.status,j.created,j.expires,j.exit_code,j.access_mode,r.classification,r.risk_score,r.reason review_reason,r.policy_revision FROM jobs j LEFT JOIN command_reviews r ON r.job_id=j.id ORDER BY j.created DESC LIMIT 100'),
-  audit:many('SELECT * FROM audit ORDER BY id DESC LIMIT 100'),managed_ssh:managed.metadata()};
+  storage:retention.status(),audit:many('SELECT * FROM audit ORDER BY id DESC LIMIT 100'),managed_ssh:managed.metadata()};
  if(method!=='POST')err('Not found',404);
  const lifecycleResult=lifecycle(route,d,actor);if(lifecycleResult)return lifecycleResult;
- if(route==='/api/jobs/cancel')return cancelJob(str(d.job_id,80),'admin');
+ if(route==='/api/jobs/cancel')return cancelJob(str(d.job_id,80),actor);
  if(route==='/api/hosts'){
   const address=str(d.address,253);if(!/^[A-Za-z0-9][A-Za-z0-9.-]*$/.test(address))err('Invalid host address');
   const folder=String(d.folder||'').trim();if(folder.length>80||/[\0\r\n]/.test(folder))err('Invalid folder name');
-  const r=exec('INSERT INTO hosts(name,address,port,folder) VALUES(?,?,?,?)',str(d.name,64),address,num(d.port||22,1,65535),folder);audit('admin','host.create',r.lastInsertRowid);return {id:Number(r.lastInsertRowid)};
+  const r=exec('INSERT INTO hosts(name,address,port,folder) VALUES(?,?,?,?)',str(d.name,64),address,num(d.port||22,1,65535),folder);audit(actor,'host.create',r.lastInsertRowid);return {id:Number(r.lastInsertRowid)};
  }
  if(route==='/api/identities'){
   const user=str(d.username,32),key=str(d.key_path,2048);managed.ensureLegacyPath(key);
   if(!/^[a-z_][a-z0-9_-]{0,31}$/.test(user)||!path.isAbsolute(key))err('Invalid SSH identity');
   if(!one('SELECT id FROM hosts WHERE id=? AND archived=0',num(d.host_id)))err('Host not found',404);
-  const r=exec('INSERT INTO identities(host_id,username,key_path) VALUES(?,?,?)',num(d.host_id),user,key);audit('admin','identity.create',r.lastInsertRowid);return{id:Number(r.lastInsertRowid)};
+  const r=exec('INSERT INTO identities(host_id,username,key_path) VALUES(?,?,?)',num(d.host_id),user,key);audit(actor,'identity.create',r.lastInsertRowid);return{id:Number(r.lastInsertRowid)};
  }
  if(route==='/api/grants'){
   const a=num(d.agent_id),i=num(d.identity_id);
@@ -67,23 +54,24 @@ function adminAPI(method,route,d,actor='admin',source=null){
    if(d.type==='host')for(const item of many('SELECT id FROM identities WHERE host_id=?',id))managed.beforeToggle(item.id,!!on);
   if(!one('SELECT id FROM '+table+' WHERE id=? AND archived=0',id))err('Not found',404);
   exec('UPDATE '+table+' SET enabled=? WHERE id=?',on,id);
-  if(!on&&d.type==='host')for(const i of many('SELECT id FROM identities WHERE host_id=?',id)){clearStanding(null,i.id);revoke(null,i.id);revokeConsole(i.id);}
-  if(!on&&d.type==='identity'){clearStanding(null,id);revoke(null,id);revokeConsole(id);}
+  if(!on&&d.type==='host')for(const i of many('SELECT id FROM identities WHERE host_id=?',id)){clearStanding(null,i.id);revoke(null,i.id);revokeConsole(i.id);getWebFeatures().revokeSessions(i.id,actor);}
+  if(!on&&d.type==='identity'){clearStanding(null,id);revoke(null,id);revokeConsole(id);getWebFeatures().revokeSessions(id,actor);}
   if(!on&&d.type==='agent'){clearStanding(id,null);revoke(id,null);}
-  audit('admin','toggle.'+d.type,id);return{ok:true};
+  audit(actor,'toggle.'+d.type,id);return{ok:true};
  }
  if(route==='/api/leases'){
   const a=num(d.agent_id),i=num(d.identity_id),mins=num(d.minutes,1,240);
   if(allowed(a,i)?.mode!=='temporary')err('Temporary grant required',403);
+  if(one('SELECT COUNT(*) n FROM leases WHERE agent_id=? AND identity_id=? AND revoked=0 AND expires>?',a,i,Date.now()).n>=16||one('SELECT COUNT(*) n FROM leases').n>=50000)err('Lease metadata capacity reached',429);
   const id=uuid(),expires=Date.now()+mins*60000;
   exec('INSERT INTO leases(id,agent_id,identity_id,expires) VALUES(?,?,?,?)',id,a,i,expires);
-  audit('admin','lease.create',id);return{id,expires};
+  audit(actor,'lease.create',id);return{id,expires};
  }
  if(route==='/api/leases/revoke'){
   const id=str(d.id,80),l=one('SELECT * FROM leases WHERE id=?',id);if(!l)err('Lease missing',404);
   exec('UPDATE leases SET revoked=1 WHERE id=?',id);
   revokeLease(id);
-  audit('admin','lease.revoke',id);return{ok:true};
+  audit(actor,'lease.revoke',id);return{ok:true};
  }
  if(route==='/api/command-policy/mode'){
   const a=num(d.agent_id),i=num(d.identity_id);
@@ -108,7 +96,7 @@ function adminAPI(method,route,d,actor='admin',source=null){
   transaction(()=>{
    if(d.enabled){
     exec('INSERT OR IGNORE INTO command_denials(agent_id,identity_id,command_hash) VALUES(?,?,?)',a,i,digest);
-    exec("UPDATE jobs SET result_revoked=1 WHERE access_mode='standing' AND agent_id=? AND identity_id=? AND command=?",a,i,command);
+    exec("UPDATE jobs SET result_revoked=1 WHERE agent_id=? AND identity_id=? AND command=?",a,i,command);
    }else exec('DELETE FROM command_denials WHERE agent_id=? AND identity_id=? AND command_hash=?',a,i,digest);
    exec('DELETE FROM command_grants WHERE agent_id=? AND identity_id=? AND command_hash=?',a,i,digest);
    for(const j of outstanding)exec("UPDATE jobs SET status='denied' WHERE id=? AND status IN ('pending','queued')",j.id);
@@ -124,19 +112,19 @@ function adminAPI(method,route,d,actor='admin',source=null){
   if(status==='queued'&&!validJob(j,t,false))err('Access revoked',403);
   if(status==='queued'&&hardDenied(j.agent_id,j.identity_id,j.command))err('Command denied by policy',403);
   let approver=null;
-  if(status==='queued'&&j.access_mode==='standing'){
-   if(d.minutes!==undefined)err('Standing access approvals are one-shot');
+  if(status==='queued'){
+   if(j.access_mode==='standing'&&d.minutes!==undefined)err('Standing access approvals are one-shot');
    approver=humanAdmin(actor);
    if(!standingReviewer(j.agent_id,approver))err('A distinct human administrator must approve the command',403);
   }
   transaction(()=>{
-   const changed=exec("UPDATE jobs SET status=?,standing_approver=? WHERE id=? AND status='pending' AND expires>?",status,approver,id,Date.now());
+   const changed=exec("UPDATE jobs SET status=?,standing_approver=?,approval_user=? WHERE id=? AND status='pending' AND expires>?",status,j.access_mode==='standing'?approver:null,approver,id,Date.now());
    if(changed.changes!==1)err('Pending request not found or expired',409);
    if(status==='queued'&&d.minutes!==undefined){
     if(t.username==='root')err('Root approvals are one-shot');
     if(manualApproval(j.agent_id,j.identity_id))err('Manual policy requires a separate approval for each job',409);
     const minutes=num(d.minutes,1,240);
-    exec('INSERT INTO command_grants(agent_id,identity_id,command_hash,expires,lease_id) VALUES(?,?,?,?,?) ON CONFLICT(agent_id,identity_id,command_hash) DO UPDATE SET expires=excluded.expires,lease_id=excluded.lease_id',j.agent_id,j.identity_id,hash(j.command),Math.min(Date.now()+minutes*60000,one('SELECT expires FROM leases WHERE id=?',j.lease_id).expires),j.lease_id);
+    exec('INSERT INTO command_grants(agent_id,identity_id,command_hash,expires,lease_id,approval_user) VALUES(?,?,?,?,?,?) ON CONFLICT(agent_id,identity_id,command_hash) DO UPDATE SET expires=excluded.expires,lease_id=excluded.lease_id,approval_user=excluded.approval_user',j.agent_id,j.identity_id,hash(j.command),Math.min(Date.now()+minutes*60000,one('SELECT expires FROM leases WHERE id=?',j.lease_id).expires),j.lease_id,approver);
    }
    audit(actor,'approval.'+status,id);
    if(source){

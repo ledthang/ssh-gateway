@@ -44,6 +44,7 @@ const {chromium}=require('playwright');
   await page.locator('#discordWeb').fill('https://gateway.example.com');
   await page.locator('#discordToken').fill(['synthetic','discord','browser','fixture','token'].join('.'));
   await page.locator('#discordApprovers').fill(person+' = admin');
+  await page.locator('#discordDestination').check();
   await page.locator('#discordDisclose').fill('systemctl restart example.service');
   await page.getByRole('button',{name:'Save user approval',exact:true}).click();
   await page.getByText('User approval saved.',{exact:true}).waitFor();

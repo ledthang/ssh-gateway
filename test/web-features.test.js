@@ -120,7 +120,11 @@ process.env.TEST_ADMIN_API_KEY=server.auth.api(adminAccount,'/api/keys/create',{
    });
   });
   assert.match(complete,/ssh-web-ci-marker/);
-  ws.close();
+  const closed=new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(Error('PTY revocation timeout')),3000);ws.once('close',()=>{clearTimeout(timer);resolve();});});
+  adminAPI('POST','/api/toggle',{type:'identity',id:i,enabled:false},'user:1');adminAPI('POST','/api/toggle',{type:'identity',id:i,enabled:true},'user:1');
+  await closed;assert.equal(server.webFeatures.sessions.size,0);
+  assert.ok(db.prepare("SELECT 1 FROM audit WHERE action='terminal.revoke' AND actor='user:1'").get());
+  assert.ok(db.prepare("SELECT 1 FROM audit WHERE action='sftp.upload' AND actor LIKE 'key:%:user:1'").get());
   const reuse=new WebSocket(base.replace('http','ws')+'/ws/terminal',
     ['ssh-gateway','sgt.'+ticket.ticket],{origin,handshakeTimeout:5000});
   const refused=await new Promise(resolve=>{

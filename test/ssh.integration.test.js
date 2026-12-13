@@ -61,7 +61,7 @@ function fixtureKey(name){
   // Confirm cancellation of a real long-running SSH command.
   const slow=await call('execute',{identity_id:i,command:'sleep 20'});
   assert.equal(slow.status,'pending_approval');
-  adminAPI('POST','/api/approvals',{job_id:slow.job_id,approve:true});
+  adminAPI('POST','/api/approvals',{job_id:slow.job_id,approve:true},'user:1');
   let running=false;
   for(let n=0;n<100;n++){
     const state=await call('get_job',{job_id:slow.job_id});
@@ -89,7 +89,7 @@ function fixtureKey(name){
   // A hard denial stops a matching local SSH process already in flight.
   const policyCommand='sleep 19';
   const beforePolicy=await call('execute',{identity_id:i,command:policyCommand});
-  adminAPI('POST','/api/approvals',{job_id:beforePolicy.job_id,approve:true});
+  adminAPI('POST','/api/approvals',{job_id:beforePolicy.job_id,approve:true},'user:1');
   assert.equal((await call('get_job',{job_id:beforePolicy.job_id})).status,'running');
   adminAPI('POST','/api/command-policy/deny',{agent_id:a.id,identity_id:i,command:policyCommand,enabled:true});
   assert.equal((await terminal(beforePolicy.job_id)).status,'revoked');
@@ -105,20 +105,20 @@ function fixtureKey(name){
    const unpinned=await call('execute',{identity_id:i,command:'id'});
    const blocked=await terminal(unpinned.job_id);
    assert.equal(blocked.status,'failed');
-   assert.equal(blocked.stdout,'');
-   assert.match(blocked.stderr,/host key verification failed/i);
+   assert.ok(!blocked.stdout);
+   assert.match(blocked.stderr,/SSH configuration invalid or missing/i);
   }finally{process.env.SSH_KNOWN_HOSTS=originalPins;}
   // Generate bounded synthetic output on the existing fixture, never a deployed host.
   const noisy=await call('execute',{identity_id:i,command:'yes fixture | head -c 70000'});
   assert.equal(noisy.status,'pending_approval');
-  adminAPI('POST','/api/approvals',{job_id:noisy.job_id,approve:true});
+  adminAPI('POST','/api/approvals',{job_id:noisy.job_id,approve:true},'user:1');
   const capped=await terminal(noisy.job_id);
   assert.equal(capped.status,'completed');
   assert.equal(Buffer.byteLength(capped.stdout),65536);
   assert.ok(capped.stdout.startsWith('fixture\n'));
   // The local SSH deadline is shorter than this benign fixture command.
   const deadline=await call('execute',{identity_id:i,command:'sleep 45'});
-  adminAPI('POST','/api/approvals',{job_id:deadline.job_id,approve:true});
+  adminAPI('POST','/api/approvals',{job_id:deadline.job_id,approve:true},'user:1');
   const timedOut=await terminal(deadline.job_id,40000);
   assert.equal(timedOut.status,'timed_out');
   // Human Web UI console uses administrator credentials, not an MCP agent key.
@@ -141,6 +141,42 @@ function fixtureKey(name){
   assert.match(consoleResult.stdout,/uid=/);
   const consoleAudit=db.prepare("SELECT COUNT(*) n FROM audit WHERE action='console.finish' AND target=?").get(consoleRun.job_id).n;
   assert.equal(consoleAudit,1);
+  const another=server.auth.api(adminAccount,'/api/keys/create',{name:'synthetic-console-other',scopes:['ssh:connect'],expires_days:1});
+  const otherHeaders={Authorization:'Bearer '+another.token,'Content-Type':'application/json'};
+  assert.equal((await fetch(apiUrl+'/api/console/jobs/'+consoleRun.job_id,{headers:otherHeaders})).status,404);
+  assert.equal((await fetch(apiUrl+'/api/console/cancel',{method:'POST',headers:otherHeaders,body:JSON.stringify({job_id:consoleRun.job_id})})).status,404);
+  const revokeRun=await (await fetch(apiUrl+'/api/console/execute',{method:'POST',headers:otherHeaders,body:JSON.stringify({identity_id:i,command:'sleep 20'})})).json();
+  assert.equal(db.prepare('SELECT status FROM console_jobs WHERE id=?').get(revokeRun.job_id).status,'running');
+  server.auth.api(adminAccount,'/api/keys/revoke',{id:another.id});
+  const revokeDeadline=Date.now()+3000;
+  while(Date.now()<revokeDeadline&&db.prepare('SELECT status FROM console_jobs WHERE id=?').get(revokeRun.job_id).status!=='revoked')await new Promise(r=>setTimeout(r,50));
+  const revokedConsole=db.prepare('SELECT status,stdout,stderr,result_revoked FROM console_jobs WHERE id=?').get(revokeRun.job_id);
+  assert.equal(revokedConsole.status,'revoked');assert.equal(revokedConsole.stdout,null);assert.equal(revokedConsole.stderr,null);assert.equal(revokedConsole.result_revoked,1);
+  // Two independent browser sessions of the same account are not interchangeable.
+  const password='Synthetic_console_fixture_password_1234';
+  db.prepare('UPDATE web_users SET password=? WHERE id=1').run(require('../src/auth/identity').hashPassword(password));
+  async function loginConsole(){
+   const response=await fetch(apiUrl+'/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:'admin',password})});
+   assert.equal(response.status,200);const body=await response.json();
+   return {'Cookie':response.headers.get('set-cookie').split(';')[0],'X-CSRF-Token':body.csrf,'Content-Type':'application/json'};
+  }
+  const sessionA=await loginConsole(),sessionB=await loginConsole();
+  const liveRun=await fetch(apiUrl+'/api/console/execute',{method:'POST',headers:sessionA,body:JSON.stringify({identity_id:i,command:'while true; do echo fixture-out; echo fixture-err >&2; sleep 0.05; done'})});
+  assert.equal(liveRun.status,200);const liveId=(await liveRun.json()).job_id;
+  const read=()=>db.prepare('SELECT status,stdout,stderr,result_revoked FROM console_jobs WHERE id=?').get(liveId);
+  const until=async predicate=>{const end=Date.now()+5000;while(Date.now()<end){if(predicate())return;await new Promise(r=>setTimeout(r,25));}assert.fail('Console fixture state timeout');};
+  await until(()=>read().stdout?.includes('fixture-out')&&read().stderr?.includes('fixture-err'));
+  const own=await fetch(apiUrl+'/api/console/jobs/'+liveId,{headers:sessionA});assert.equal(own.status,200);assert.match((await own.json()).stdout,/fixture-out/);
+  assert.equal((await fetch(apiUrl+'/api/console/jobs/'+liveId,{headers:sessionB})).status,404);
+  assert.equal((await fetch(apiUrl+'/api/console/cancel',{method:'POST',headers:sessionB,body:JSON.stringify({job_id:liveId})})).status,404);
+  assert.equal((await fetch(apiUrl+'/api/console/jobs/'+liveId,{headers:adminAuth})).status,404);
+  assert.equal((await fetch(apiUrl+'/api/auth/logout',{method:'POST',headers:sessionA,body:'{}'})).status,200);
+  assert.equal((await fetch(apiUrl+'/api/console/jobs/'+liveId,{headers:sessionA})).status,401);
+  await until(()=>read().status==='revoked');
+  await new Promise(r=>setTimeout(r,1100));
+  assert.deepEqual({...read()},{status:'revoked',stdout:null,stderr:null,result_revoked:1});
+  assert.equal((await fetch(apiUrl+'/api/console/jobs/'+liveId,{headers:sessionB})).status,404);
+  assert.equal((await fetch(apiUrl+'/api/auth/logout',{method:'POST',headers:sessionB,body:'{}'})).status,200);
   const blocked=await fetch(apiUrl+'/api/console/execute',{method:'POST',
     headers:{'Content-Type':'application/json'},
     body:JSON.stringify({identity_id:i,command:'id'})});

@@ -2,13 +2,16 @@
 const http=require('node:http'),fs=require('node:fs');
 const {readWithLimit,send,listenerOptions,gate,configureListener}=require('./response');
 const {LOGIN_UI,ADMIN_UI,APP_UI,publicAssets}=require('./assets');
-function createWeb({one,many,webAuth,audit,managed,accessRequests,adminAPI,getWebFeatures,handleSettings,buildVersion}){
-const admit=gate();
+const {actorName}=require('../core/principal');
+const {reservedControl,isGrowth,storageError}=require('./control');
+function createWeb({one,many,webAuth,audit,managed,accessRequests,adminAPI,getWebFeatures,handleSettings,buildVersion,consoleAPI,retention}){
+const admit=gate(32,4,8);
 const server=configureListener(http.createServer(listenerOptions,async(req,res)=>{
  try {
   const url=new URL(req.url,'http://localhost'),pathname=url.pathname;
   if(pathname==='/healthz')return send(res,200,{ok:true});
-  if(!admit(req,res,req.method==='POST'&&pathname==='/api/sftp/upload'))return;
+  const control=reservedControl(pathname,req,webAuth);
+  if(!admit(req,res,req.method==='POST'&&pathname==='/api/sftp/upload',control))return;
   if(req.method==='GET'&&Object.hasOwn(publicAssets,pathname)){
    res.writeHead(200,{'content-type':pathname.endsWith('.svg')?'image/svg+xml':pathname.endsWith('.css')?'text/css':pathname.endsWith('.txt')?'text/plain; charset=utf-8':'application/javascript',
     'x-content-type-options':'nosniff','cache-control':pathname.startsWith('/assets/')?'no-store':'public,max-age=3600'});
@@ -51,24 +54,25 @@ const server=configureListener(http.createServer(listenerOptions,async(req,res)=
    if(!webAuth.csrf(current,req))return send(res,403,{error:'Invalid CSRF token'});
    actor=current;
   }
-  if(pathname==='/api/auth/logout'){if(req.method!=='POST')return send(res,405,{error:'POST required'});getWebFeatures().revokeUserSessions(actor.id);audit('user:'+actor.id,'web.logout',actor.id);return send(res,200,webAuth.logout(res,actor));}
+  if(pathname==='/api/auth/logout'){if(req.method!=='POST')return send(res,405,{error:'POST required'});getWebFeatures().revokeCredential(actor);const result=webAuth.logout(res,actor);audit(actorName(actor),'web.logout',actor.id);return send(res,200,result);}
   if(pathname==='/api/auth/me')return send(res,200,webAuth.read(actor,pathname));
   if(pathname==='/api/auth/session'&&req.method==='GET')return send(res,200,webAuth.rotateCsrf(actor));
-  if(pathname==='/api/auth/password'){if(req.method!=='POST')return send(res,405,{error:'POST required'});const result=webAuth.api(actor,pathname,data);audit('user:'+actor.id,'web.password.change',actor.id);return send(res,200,result);}
+  if(pathname==='/api/auth/password'){if(req.method!=='POST')return send(res,405,{error:'POST required'});const result=webAuth.api(actor,pathname,data,()=>audit(actorName(actor),'web.password.change',actor.id));getWebFeatures().revokeUserSessions(actor.id,actorName(actor));return send(res,200,result);}
   if(pathname==='/api/auth/mfa/start'||pathname==='/api/auth/mfa/confirm'){
    if(req.method!=='POST')return send(res,405,{error:'POST required'});
    const result=webAuth.api(actor,pathname,data);
-   if(pathname.endsWith('/confirm')){getWebFeatures().revokeUserSessions(actor.id);audit('user:'+actor.id,'web.mfa.enrolled',actor.id);}
+   if(pathname.endsWith('/confirm')){getWebFeatures().revokeUserSessions(actor.id,actorName(actor));audit('user:'+actor.id,'web.mfa.enrolled',actor.id);}
    return send(res,200,result);
   }
   if(webAuth.mfaRequired(actor.id))return send(res,403,{error:'Administrator authenticator enrollment required'});
+  if(req.method==='POST'&&isGrowth(pathname,data))retention.admitWrite();
   if(pathname.startsWith('/api/settings/'))return await handleSettings(req,res,pathname,data,actor);
   if(pathname.startsWith('/api/users')||pathname.startsWith('/api/groups')||pathname.startsWith('/api/keys')){
-   const result=req.method==='GET'?webAuth.read(actor,pathname+url.search):webAuth.api(actor,pathname,data);
-   if(req.method==='POST')audit('user:'+actor.id,'web.identity.'+pathname.slice(5),data.id??data.user_id??data.username??'');
+   const result=req.method==='GET'?webAuth.read(actor,pathname+url.search):webAuth.api(actor,pathname,data,()=>audit(actorName(actor),'web.identity.'+pathname.slice(5),data.id??data.user_id??data.username??''));
    // Disabling an account or changing its privileges disconnects live SSH sessions.
-   if(req.method==='POST'&&['/api/users/update','/api/users/reset'].includes(pathname))getWebFeatures().revokeUserSessions(data.id);
-   if(req.method==='POST'&&['/api/users/grant','/api/groups/member'].includes(pathname))getWebFeatures().revokeUserSessions(null);
+   if(req.method==='POST'&&pathname==='/api/keys/revoke')getWebFeatures().revokeCredential({source:'key',key_id:data.id},actorName(actor));
+   if(req.method==='POST'&&['/api/users/update','/api/users/reset'].includes(pathname))getWebFeatures().revokeUserSessions(data.id,actorName(actor));
+   if(req.method==='POST'&&['/api/users/grant','/api/groups/member'].includes(pathname))getWebFeatures().revokeUserSessions(null,actorName(actor));
    return send(res,200,result);
   }
   const scope=pathname.startsWith('/api/sftp/')?(pathname==='/api/sftp/list'||pathname==='/api/sftp/stat'||pathname==='/api/sftp/download'?'sftp:read':'sftp:write'):
@@ -95,13 +99,7 @@ const server=configureListener(http.createServer(listenerOptions,async(req,res)=
    }
    return send(res,200,adminAPI(req.method,pathname,data,'user:'+approver.id));
   }
-  // Legacy non-interactive console jobs are not yet owner-scoped.
-  // Until they are, limit their management to administrators.
-  if(pathname.startsWith('/api/console/')&&actor.role!=='admin')return send(res,403,{error:'Admin-only console API'});
-  if(req.method==='POST'&&pathname.startsWith('/api/console/')&&data.identity_id!==undefined&&!webAuth.canIdentity(actor,data.identity_id))
-   return send(res,403,{error:'SSH identity not granted'});
-  if(req.method==='GET'&&pathname.startsWith('/api/console/jobs/')&&actor.role!=='admin')
-   return send(res,403,{error:'Admin-only console history'});
+  if(pathname.startsWith('/api/console/'))return send(res,200,consoleAPI(req.method,pathname,data,actor));
   if(pathname.startsWith('/api/managed-ssh/')){
    if(req.method!=='POST')return send(res,405,{error:'POST required'});
    return send(res,200,await managed.handle(pathname,data,actor));
@@ -118,23 +116,20 @@ const server=configureListener(http.createServer(listenerOptions,async(req,res)=
    const identities=state.identities.filter(i=>webAuth.canIdentity(actor,i.id));
    state.identities=identities;
    state.hosts=state.hosts.filter(h=>identities.some(i=>i.host_id===h.id));
-   state.agents=[];state.grants=[];state.leases=[];state.jobs=[];state.audit=[];state.managed_ssh=[];
+   state.agents=[];state.grants=[];state.leases=[];state.jobs=[];state.audit=[];state.managed_ssh=[];delete state.storage;
    return send(res,200,state);
   }
-  const result=adminAPI(req.method,pathname,data);
+  const result=adminAPI(req.method,pathname,data,actorName(actor));
   if(req.method==='GET'&&pathname==='/api/state'&&actor.source==='key'){
    // A read-only administrative key must not inherit unrelated command/audit data.
-   if(!webAuth.scope(actor,'agents:manage')){result.agents=[];result.grants=[];result.leases=[];result.jobs=[];result.audit=[];}
+   if(!webAuth.scope(actor,'agents:manage')){result.agents=[];result.grants=[];result.leases=[];result.jobs=[];result.audit=[];delete result.storage;}
    if(!webAuth.scope(actor,'hosts:manage'))result.managed_ssh=[];
   }
   if(req.method==='GET'&&pathname==='/api/state'&&actor.kind==='human'&&actor.source==='session'&&webAuth.scope(actor,'agents:manage')&&webAuth.stillActive(actor))
    result.access_requests=accessRequests.list();
-  if(req.method==='POST'&&pathname==='/api/toggle'&&data.enabled===false){
-   if(data.type==='identity')getWebFeatures().revokeSessions(data.id);
-   if(data.type==='host')for(const item of many('SELECT id FROM identities WHERE host_id=?',data.id))getWebFeatures().revokeSessions(item.id);
-  }
   return send(res,200,result);
  }catch(e){
+  if(storageError(e))retention.fault();
   if(!res.headersSent)send(res,e.status||500,{error:e.status?e.message:'Internal server error'});
   if(!e.status)console.error('Web request failed:',e.code||e.name||'Error');
  }

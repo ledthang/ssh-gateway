@@ -11,9 +11,25 @@ function managedId(dir,file){
  if(!ID.test(id)||name!=='id_ed25519'||rest.length)throw Error('Invalid managed key location');
  return id;
 }
-function read(file){
- const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
- try{const s=fs.fstatSync(fd);if(!s.isFile()||(s.mode&0o077)||s.size>65536)throw Error('Invalid private key file permissions or size');return fs.readFileSync(fd);}finally{fs.closeSync(fd);}
+function read(file,expectedPath=null){
+ const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK);
+ const buffer=Buffer.alloc(65537);
+ try{
+  const s=fs.fstatSync(fd);if(!s.isFile()||(s.mode&0o077)||s.size>65536)throw Error('Invalid private key file permissions or size');
+  if(expectedPath&&fs.readlinkSync('/proc/self/fd/'+fd)!==expectedPath)throw Error('Mounted key path changed');
+  let n=0;while(n<buffer.length){const count=fs.readSync(fd,buffer,n,buffer.length-n,null);if(!count)break;n+=count;}
+  if(n>65536||n!==s.size)throw Error('Private key size changed');
+  return Buffer.from(buffer.subarray(0,n));
+ }finally{buffer.fill(0);fs.closeSync(fd);}
+}
+function mountedPath(dir,file){
+ const base=path.resolve(process.env.SSH_MOUNTED_KEYS_DIR||'/ssh-secrets'),absolute=path.resolve(file);
+ const inside=(root,value)=>value===root||value.startsWith(root+path.sep);
+ if(!path.isAbsolute(file)||base==='/'||inside(path.resolve(dir),base)||inside(base,path.resolve(dir))||inside(TMP,base)||absolute===base||!inside(base,absolute))throw Error('Mounted private key is outside the configured key directory');
+ if(fs.realpathSync(base)!==base||!fs.lstatSync(base).isDirectory()||fs.realpathSync(absolute)!==absolute)throw Error('Mounted private key path must not use symlinks');
+ const masterFile=process.env.SSH_STORAGE_KEY_FILE;
+ if(masterFile&&fs.realpathSync(masterFile)===absolute)throw Error('Storage master key cannot be an SSH identity');
+ return absolute;
 }
 function master(dir){
  const local=path.join(dir,'ssh-storage.key'),external=process.env.SSH_STORAGE_KEY_FILE;
@@ -72,7 +88,7 @@ function initialize(dir){
  if(fs.existsSync(TMP)&&fs.statfsSync(TMP).type===0x01021994){const stale=runtimeRoot(dir);if(fs.existsSync(stale)){assertDirectory(stale);fs.rmSync(stale,{recursive:true,force:true});}}
 }
 function load(dir,file){
- const id=managedId(dir,file);if(!id)return fs.readFileSync(file);
+ const id=managedId(dir,file);if(!id){const absolute=mountedPath(dir,file);return read(absolute,absolute);}
  assertDirectory(path.dirname(file));const key=master(dir);
  try{return unseal(key,id,read(file));}finally{key.fill(0);}
 }
@@ -84,7 +100,6 @@ function temporary(dataDir){
  return {dir,cleanup:()=>fs.rmSync(dir,{recursive:true,force:true})};
 }
 function materialize(dir,file){
- if(!managedId(dir,file))return {file,cleanup:()=>{}};
  const temp=temporary(dir);let plain;
  try{plain=load(dir,file);const output=path.join(temp.dir,'identity');fs.writeFileSync(output,plain,{flag:'wx',mode:0o600});return {file:output,cleanup:temp.cleanup};}
  catch(e){temp.cleanup();throw e;}finally{plain?.fill(0);}

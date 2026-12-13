@@ -1,0 +1,3 @@
+# No blanket exemptions. Add a CVE-specific exception only with a reviewed
+# reason, issue reference and expires_at date. Keep the release gate fail-closed.
+vulnerabilities: []

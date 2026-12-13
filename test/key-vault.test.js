@@ -32,3 +32,20 @@ test('external key can replace local copy without re-encryption; wrong key and p
   delete process.env.SSH_STORAGE_KEY_FILE;assert.throws(()=>vault.initialize(dir),/Missing SSH storage key/);
  }finally{if(old===undefined)delete process.env.SSH_STORAGE_KEY_FILE;else process.env.SSH_STORAGE_KEY_FILE=old;fs.rmSync(dir,{recursive:true,force:true});fs.rmSync(secrets,{recursive:true,force:true});}
 });
+
+test('mounted key reads and OpenSSH snapshots enforce directory, file type, permissions and size',()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'gateway-mount-fixture-')),dir=path.join(root,'data'),mount=path.join(root,'mounted');
+ const prior=process.env.SSH_MOUNTED_KEYS_DIR;process.env.SSH_MOUNTED_KEYS_DIR=mount;
+ try{
+  fs.mkdirSync(dir);fs.mkdirSync(mount);const key=path.join(mount,'fixture'),outside=path.join(root,'outside');
+  fs.writeFileSync(key,'synthetic fixture',{mode:0o600});fs.writeFileSync(outside,'outside',{mode:0o600});
+  assert.equal(vault.load(dir,key).toString(),'synthetic fixture');
+  const tmp=vault.materialize(dir,key);try{fs.writeFileSync(key,'replacement');assert.equal(fs.readFileSync(tmp.file,'utf8'),'synthetic fixture');}finally{tmp.cleanup();}
+  assert.throws(()=>vault.load(dir,outside),/outside/);
+  fs.symlinkSync(outside,path.join(mount,'link'));assert.throws(()=>vault.load(dir,path.join(mount,'link')),/symlinks/);
+  fs.symlinkSync(root,path.join(mount,'parent'));assert.throws(()=>vault.load(dir,path.join(mount,'parent','outside')),/symlinks/);
+  fs.chmodSync(key,0o644);assert.throws(()=>vault.load(dir,key),/permissions/);fs.chmodSync(key,0o600);
+  fs.writeFileSync(key,Buffer.alloc(65537));assert.throws(()=>vault.load(dir,key),/size/);
+  require('node:child_process').execFileSync('mkfifo',[path.join(mount,'fifo')]);assert.throws(()=>vault.load(dir,path.join(mount,'fifo')),/permissions or size/);
+ }finally{if(prior===undefined)delete process.env.SSH_MOUNTED_KEYS_DIR;else process.env.SSH_MOUNTED_KEYS_DIR=prior;fs.rmSync(root,{recursive:true,force:true});}
+});

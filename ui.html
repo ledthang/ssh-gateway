@@ -11,6 +11,7 @@
  </nav><main class="admin-content">
  <div class="page-heading"><div><h2 id="adminTitle" tabindex="-1">Hosts</h2><p id="adminDescription" class="description"></p></div><div class="line"><button id="refresh" type="button" class="quiet">Refresh</button><div id="pageActions" class="line"></div></div></div>
  <div id="operationTabs" class="operation-tabs" hidden></div><div id="notice" class="notice" role="status" aria-live="polite"></div>
+<p id="storagePressure" class="description" role="status" hidden></p>
  <div id="listToolbar" class="list-toolbar"><label class="search-label"><span class="sr-only">Search this list</span><input type="search" id="resourceSearch" placeholder="Search this list"></label><label id="folderFilter" class="line" hidden>Group <select id="hostFolderFilter" aria-label="Host group"><option value="">All groups</option></select></label><span class="muted" id="resultCount"></span></div>
 <section data-admin-pane="console" hidden>
 <h2>SSH Command Console <small>(non-interactive, experimental)</small></h2>
@@ -102,11 +103,13 @@
  <label class="field">WebUI HTTPS origin (optional)<input id="discordWeb" type="url" maxlength="300" placeholder="https://gateway.example.com"></label>
  <label class="field">Bot token (leave blank to keep)<input id="discordToken" type="password" autocomplete="new-password" maxlength="200"></label>
  <label class="field">Approvers (Discord user ID = gateway username, one per line)<textarea id="discordApprovers" rows="3" maxlength="2500" spellcheck="false"></textarea></label>
+ <label><input type="checkbox" id="discordDestination"> Also disclose SSH destination for listed commands</label>
+ <p class="description">Default is opaque. Both command and destination disclosure are required for approval buttons. Anyone with channel access may read or copy messages, not just mapped approvers. Review channel membership and retention; delivered copies cannot be recalled.</p>
  <label class="field">Exact commands allowed to appear in Discord (one per line)<textarea id="discordDisclose" rows="3" maxlength="4000" spellcheck="false" placeholder="systemctl restart example.service"></textarea></label>
  <p class="description">Use a private text channel with @everyone View Channel denied. Only trusted channel members should have access. Disclosure supports fixed basic diagnostics and exact bounded systemctl operations; never enter secrets.</p>
  </fieldset>
  <div class="line wide"><button type="submit" class="primary">Save user approval</button><button type="button" id="discordTest">Test Discord connection</button><button type="button" id="discordRemove" hidden>Remove bot token</button></div></form>
- <p id="discordStatus" class="description" role="status" aria-live="polite"></p></div>
+ <p id="discordCleanup" class="description" role="status"></p><p id="discordStatus" class="description" role="status" aria-live="polite"></p></div>
 </section>
 
 <div id="tables"></div><div id="identityTables"></div><datalist id="hostFolders"></datalist></main></div>

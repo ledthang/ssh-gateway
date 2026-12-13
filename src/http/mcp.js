@@ -2,7 +2,8 @@
 const http=require('node:http');
 const accessRequestModule=require('../access/requests');
 const {readWithLimit,send,listenerOptions,gate,configureListener}=require('./response');
-function createMcp({one,many,err,str,num,hash,webAuth,activeAgent,allowed,activeLease,manualApproval,accessRequests,request,cancelJob,buildVersion}){
+const {storageError}=require('./control');
+function createMcp({one,many,err,str,num,hash,webAuth,activeAgent,allowed,activeLease,validJob,manualApproval,accessRequests,retention,request,cancelJob,buildVersion}){
 const defs=[
  ['list_hosts','List identities granted to this agent',{type:'object',properties:{}}],
  ['get_access_status','Check access mode and current lease',{type:'object',properties:{identity_id:{type:'integer'}},required:['identity_id']}],
@@ -30,9 +31,9 @@ function tool(a,name,args){
  }
  if(name==='cancel_job')return cancelJob(str(args.job_id,80),'agent:'+a.id,a.id);
  if(name==='get_job'||name==='get_approval_status'){
-  const j=one('SELECT id,status,stdout,stderr,exit_code,identity_id,access_mode,result_revoked FROM jobs WHERE id=? AND agent_id=?',str(args.job_id,80),a.id);
+  const j=one('SELECT * FROM jobs WHERE id=? AND agent_id=?',str(args.job_id,80),a.id);
   if(!j)err('Job not found',404);
-  const redact=!!j.result_revoked||!allowed(a.id,j.identity_id)||(j.access_mode==='standing'&&(j.status==='revoked'||allowed(a.id,j.identity_id)?.mode!=='standing'));
+  const redact=retention.failed()||!validJob(j,allowed(a.id,j.identity_id))||j.status==='revoked';
   const {id,status,stdout,stderr,exit_code}=j;
   return {id,status,stdout:redact?null:stdout,stderr:redact?null:stderr,exit_code:redact?null:exit_code};
  }
@@ -64,9 +65,10 @@ const mcpServer=configureListener(http.createServer(listenerOptions,async(req,re
    else if(data.method==='tools/list')result={tools:defs};
    else if(data.method==='ping')result={};
    else try{result={content:[{type:'text',text:JSON.stringify(tool(agent,data.params?.name,data.params?.arguments||{}))}]};}
-   catch(e){result={content:[{type:'text',text:JSON.stringify({error:e.status?e.message:'Tool execution failed'})}],isError:true};}
+   catch(e){if(storageError(e))retention.fault();result={content:[{type:'text',text:JSON.stringify({error:e.status?e.message:'Tool execution failed'})}],isError:true};}
    return send(res,200,{jsonrpc:'2.0',id:data.id,result});
  }catch(e){
+  if(storageError(e))retention.fault();
   if(!res.headersSent)send(res,e.status||500,{error:e.status?e.message:'Internal server error'});
   if(!e.status)console.error('MCP request failed:',e.code||e.name||'Error');
  }

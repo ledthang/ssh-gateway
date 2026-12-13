@@ -69,7 +69,7 @@ test('default deny, per-agent grants, expiring leases, approvals and revocation'
  const j=tool({id:a1.id},'get_job',{job_id:review.job_id});
  assert.equal(j.status,'pending');
  assert.throws(()=>tool({id:a2.id},'get_job',{job_id:review.job_id}),/not found/);
- const approved=adminAPI('POST','/api/approvals',{job_id:review.job_id,approve:true,minutes:15});
+ const approved=adminAPI('POST','/api/approvals',{job_id:review.job_id,approve:true,minutes:15},'user:1');
  assert.equal(approved.status,'queued');
  const repeated=request(a1.id,identity,'systemctl restart sshd');
  assert.equal(repeated.status,'queued');
@@ -79,7 +79,7 @@ test('default deny, per-agent grants, expiring leases, approvals and revocation'
  assert.equal(allowed(a1.id,identity),null);
  assert.equal(leased(a1.id,identity),false);
  assert.throws(()=>request(a1.id,identity,'uptime'),/Permission/);
- assert.throws(()=>adminAPI('POST','/api/approvals',{job_id:review.job_id,approve:true}),/Pending/);
+ assert.throws(()=>adminAPI('POST','/api/approvals',{job_id:review.job_id,approve:true},'user:1'),/Pending/);
  assert.ok(lease.id);
 });
 test('Web and MCP listeners reject cross-surface requests and use separate credentials',async()=>{
@@ -179,7 +179,7 @@ test('lease revocation isolates agent × identity and kills only matching grants
  }
  const leases=[[a,ia],[a,ib],[b,ia]].map(([agent,identity])=>adminAPI('POST','/api/leases',{agent_id:agent,identity_id:identity,minutes:5}));
  const cmd=request(a,ia,'systemctl restart sshd');
- adminAPI('POST','/api/approvals',{job_id:cmd.job_id,approve:true,minutes:4});
+ adminAPI('POST','/api/approvals',{job_id:cmd.job_id,approve:true,minutes:4},'user:1');
  assert.equal(request(a,ia,'systemctl restart sshd').status,'queued');
  // Revoking a single lease MUST NOT remove other agent/user combinations.
  adminAPI('POST','/api/leases/revoke',{id:leases[0].id});
@@ -207,7 +207,7 @@ test('expired lease cannot authorize old jobs or transfer command grants to rene
  fixtureGrant({agent_id:a,identity_id:i,enabled:true});
  const first=adminAPI('POST','/api/leases',{agent_id:a,identity_id:i,minutes:5});
  const job=request(a,i,'systemctl restart sshd');
- adminAPI('POST','/api/approvals',{job_id:job.job_id,approve:true,minutes:5});
+ adminAPI('POST','/api/approvals',{job_id:job.job_id,approve:true,minutes:5},'user:1');
  // Expire original lease, without running the periodic maintenance task.
  db.prepare('UPDATE leases SET expires=? WHERE id=?').run(Date.now()-1,first.id);
  assert.equal(leased(a,i),false);
@@ -225,7 +225,7 @@ test('command approval cannot transfer between simultaneously active leases',()=
  fixtureGrant({agent_id:a,identity_id:i,enabled:true});
  adminAPI('POST','/api/leases',{agent_id:a,identity_id:i,minutes:5});
  const original=request(a,i,'systemctl restart sshd');
- adminAPI('POST','/api/approvals',{job_id:original.job_id,approve:true,minutes:5});
+ adminAPI('POST','/api/approvals',{job_id:original.job_id,approve:true,minutes:5},'user:1');
  assert.equal(request(a,i,'systemctl restart sshd').status,'queued');
  // New, longer-lived lease is now the selected lease for future jobs.
  adminAPI('POST','/api/leases',{agent_id:a,identity_id:i,minutes:10});
@@ -248,7 +248,7 @@ test('cancel_job is agent-isolated, idempotent, and blocks approvals of cancelle
  assert.equal(tool({id:a},'cancel_job',{job_id:job.job_id}).status,'cancelled');
  assert.equal(adminAPI('POST','/api/jobs/cancel',{job_id:job.job_id}).status,'cancelled');
  assert.equal(tool({id:a},'cancel_job',{job_id:job.job_id}).status,'cancelled');
- assert.throws(()=>adminAPI('POST','/api/approvals',{job_id:job.job_id,approve:true}),/Pending request not found/);
+ assert.throws(()=>adminAPI('POST','/api/approvals',{job_id:job.job_id,approve:true},'user:1'),/Pending request not found/);
 });
 test('restart recovery marks pending executions as interrupted without replaying',()=>{
  const child=require('node:child_process');
@@ -357,16 +357,16 @@ test('an exact hard deny supersedes built-in allow and removes only its cached a
  const original=request(a,identity,command);
  db.exec("CREATE TEMP TRIGGER reject_test_audit BEFORE INSERT ON audit WHEN NEW.action='approval.queued' BEGIN SELECT RAISE(ABORT,'synthetic audit unavailable'); END");
  try{
-  assert.throws(()=>adminAPI('POST','/api/approvals',{job_id:original.job_id,approve:true,minutes:3}),/synthetic audit unavailable/);
+  assert.throws(()=>adminAPI('POST','/api/approvals',{job_id:original.job_id,approve:true,minutes:3},'user:1'),/synthetic audit unavailable/);
   assert.equal(tool({id:a},'get_job',{job_id:original.job_id}).status,'pending');
   assert.equal(db.prepare('SELECT 1 FROM command_grants WHERE agent_id=? AND identity_id=?').get(a,identity),undefined);
  }finally{db.exec('DROP TRIGGER reject_test_audit');}
- adminAPI('POST','/api/approvals',{job_id:original.job_id,approve:true,minutes:3});
+ adminAPI('POST','/api/approvals',{job_id:original.job_id,approve:true,minutes:3},'user:1');
  assert.equal(request(a,identity,command).status,'queued');
  const pending=request(a,identity,'printf pending');
  change('printf pending',true);
  assert.equal(tool({id:a},'get_job',{job_id:pending.job_id}).status,'denied');
- assert.throws(()=>adminAPI('POST','/api/approvals',{job_id:pending.job_id,approve:true}),/Pending/);
+ assert.throws(()=>adminAPI('POST','/api/approvals',{job_id:pending.job_id,approve:true},'user:1'),/Pending/);
  change(command,true);
  assert.throws(()=>request(a,identity,command),/denied by policy/);
  assert.equal(request(b,identity,command).status,'pending_approval');
@@ -434,9 +434,9 @@ test('manual command policy can restrict a temporary lease without expanding acc
  lease();
  const manual=request(a,i,'uptime');
  assert.equal(manual.status,'pending_approval');
- assert.throws(()=>adminAPI('POST','/api/approvals',{job_id:manual.job_id,approve:true,minutes:5}),/separate approval/);
+ assert.throws(()=>adminAPI('POST','/api/approvals',{job_id:manual.job_id,approve:true,minutes:5},'user:1'),/separate approval/);
  assert.equal(tool({id:a},'get_job',{job_id:manual.job_id}).status,'pending');
- assert.equal(adminAPI('POST','/api/approvals',{job_id:manual.job_id,approve:true}).status,'queued');
+ assert.equal(adminAPI('POST','/api/approvals',{job_id:manual.job_id,approve:true},'user:1').status,'queued');
  assert.equal(request(a,i,'uptime').status,'pending_approval');
  mode('standard');
  assert.throws(()=>request(a,i,'uptime'),/lease/);
@@ -533,4 +533,25 @@ test('one account/group grant authorizes multiple scoped keys without per-key gr
  assert.equal(allowed(k1.agent_id,i)?.mode,'temporary');assert.equal(leased(k1.agent_id,i),false);
  adminAPI('POST','/api/grants',{agent_id:k1.agent_id,identity_id:i,mode:'denied'});
  assert.equal(allowed(k1.agent_id,i),null);assert.equal(allowed(k2.agent_id,i)?.mode,'temporary');
+});
+
+test('temporary approval provenance and result access are irreversibly revoked with lease or approver',()=>{
+ const h=adminAPI('POST','/api/hosts',{name:'provenance-fixture',address:'192.0.2.20'}).id;
+ const i=adminAPI('POST','/api/identities',{host_id:h,username:'operator',key_path:'/nonexistent/key'}).id;
+ const a=fixtureKey('provenance-agent');
+ adminAPI('POST','/api/toggle',{type:'host',id:h,enabled:true});adminAPI('POST','/api/toggle',{type:'identity',id:i,enabled:true});fixtureGrant({agent_id:a.id,identity_id:i,enabled:true});
+ const lease=adminAPI('POST','/api/leases',{agent_id:a.id,identity_id:i,minutes:5});
+ const approver=server.auth.api(adminAccount,'/api/users',{username:'provenance-reviewer',kind:'human',role:'admin'}).user;
+ db.prepare('UPDATE web_users SET must_change=0 WHERE id=?').run(approver.id);
+ const job=request(a.id,i,'example-command');adminAPI('POST','/api/approvals',{job_id:job.job_id,approve:true,minutes:4},'user:'+approver.id);
+ assert.equal(db.prepare('SELECT approval_user FROM jobs WHERE id=?').get(job.job_id).approval_user,approver.id);
+ const cached=request(a.id,i,'example-command');assert.equal(cached.status,'queued');
+ db.prepare("UPDATE jobs SET status='completed',stdout='fixture' WHERE id=?").run(cached.job_id);
+ assert.equal(tool({id:a.id},'get_job',{job_id:cached.job_id}).stdout,'fixture');
+ db.prepare('UPDATE web_users SET enabled=0 WHERE id=?').run(approver.id);db.prepare('UPDATE web_users SET enabled=1 WHERE id=?').run(approver.id);
+ assert.equal(tool({id:a.id},'get_job',{job_id:cached.job_id}).stdout,null);
+ assert.equal(request(a.id,i,'example-command').status,'pending_approval');
+ const safe=request(a.id,i,'uptime');db.prepare("UPDATE jobs SET status='completed',stdout='fixture' WHERE id=?").run(safe.job_id);
+ adminAPI('POST','/api/leases/revoke',{id:lease.id});adminAPI('POST','/api/leases',{agent_id:a.id,identity_id:i,minutes:5});
+ assert.equal(tool({id:a.id},'get_job',{job_id:safe.job_id}).stdout,null);
 });
