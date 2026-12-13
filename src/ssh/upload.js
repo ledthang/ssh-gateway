@@ -1,0 +1,48 @@
+'use strict';
+
+const {randomUUID}=require('node:crypto');
+const {err}=require('../core/validation');
+
+const STAGE_PREFIX='.ssh-gateway-upload-';
+const CHUNK_BYTES=32768;
+
+// SFTP v3 rename is not a portable atomic no-replace operation. Publish with
+// an OpenSSH hard link instead, and never fall back to writing the final path.
+async function uploadNewFile({sftp,call,guard,remotePath,bytes}){
+ const split=remotePath.lastIndexOf('/')+1;
+ const name=remotePath.slice(split);
+ if(!name||name==='.'||name==='..'||name.startsWith(STAGE_PREFIX))err('Choose a valid destination filename');
+ // Retain the exact remote directory spelling. Local normalization could
+ // change the meaning of ".." after a remote symlink.
+ const stage=remotePath.slice(0,split)+STAGE_PREFIX+randomUUID()+'.part';
+ if(stage.length>2048)err('Upload directory path is too long');
+ let created=false,handle=null,cleanupPending=false;
+ try{
+  try{
+   handle=await call(sftp,'open',stage,'wx',{mode:0o600});
+   created=true;
+   for(let offset=0;offset<bytes.length;offset+=CHUNK_BYTES){
+    const length=Math.min(CHUNK_BYTES,bytes.length-offset);
+    await call(sftp,'write',handle,bytes,offset,length,offset);
+   }
+   await call(sftp,'close',handle);handle=null;
+  }catch{
+   guard();
+   err('Could not stage the upload',502);
+  }
+  try{await call(sftp,'ext_openssh_hardlink',stage,remotePath);}
+  catch(error){
+   guard();
+   if(error.code===8||error.message==='Server does not support this extended request')err('This SFTP server does not support safe uploads',501);
+   let exists=false;
+   try{await call(sftp,'lstat',remotePath);exists=true;}catch{guard();}
+   if(exists)err('Destination already exists; choose another filename',409);
+   err('Could not publish the upload without overwriting',502);
+  }
+ }finally{
+  if(handle)try{await call(sftp,'close',handle);}catch{/* The operation closes the channel. */}
+  if(created)try{await call(sftp,'unlink',stage);}catch{cleanupPending=true;}
+ }
+ return {cleanupPending};
+}
+module.exports={uploadNewFile};

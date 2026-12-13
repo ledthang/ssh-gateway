@@ -97,6 +97,11 @@ process.env.TEST_ADMIN_API_KEY=server.auth.api(adminAccount,'/api/keys/create',{
   await post('/api/sftp/upload',{identity_id:i,path:remote,data:Buffer.from(text).toString('base64')});
   const files=await post('/api/sftp/list',{identity_id:i,path:'/home/testoperator'});
   assert.ok(files.entries.some(e=>e.name===path.posix.basename(remote)));
+  const stages=entries=>entries.filter(({name})=>name.startsWith('.ssh-gateway-upload-')).map(({name})=>name).sort();
+  const duplicate=await fetch(base+'/api/sftp/upload',{method:'POST',headers:auth,body:JSON.stringify({identity_id:i,path:remote,data:Buffer.from('different fixture content').toString('base64')})});
+  assert.equal(duplicate.status,409);
+  assert.match((await duplicate.json()).error,/already exists/);
+  assert.deepEqual(stages((await post('/api/sftp/list',{identity_id:i,path:'/home/testoperator'})).entries),stages(files.entries));
   const download=await post('/api/sftp/download',{identity_id:i,path:remote});
   assert.equal(Buffer.from(download.data,'base64').toString(),text);
   const renamed=remote.replace('.txt','-renamed.txt');
