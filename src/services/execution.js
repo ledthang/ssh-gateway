@@ -102,6 +102,11 @@ function reviewBinding(j,t){
 }
 const activeReviews=new Map();
 const approvalSources=new Set(['built_in','remembered','ai_reviewer','human_webui']);
+function approvalReuseOptions(job,target,now=Date.now()){
+ if(job.access_mode!=='temporary'||!target||target.username==='root'||manualApproval(job.agent_id,job.identity_id)||hardDenied(job.agent_id,job.identity_id,job.command))return null;
+ const lease=one('SELECT expires FROM leases WHERE id=? AND agent_id=? AND identity_id=? AND revoked=0 AND expires>?',job.lease_id,job.agent_id,job.identity_id,now);
+ return lease?{fifteen_minutes:Math.min(now+15*60000,lease.expires),lease_end:lease.expires}:null;
+}
 function describeApproval(job){
  if(retention.failed()||job.result_revoked||job.status==='revoked'||!validJob(job,allowed(job.agent_id,job.identity_id),job.status!=='pending'))
   return {phase:'unavailable',source:null};
@@ -256,6 +261,6 @@ async function shutdown(){
  exec("UPDATE jobs SET status='interrupted' WHERE status IN ('queued','running','cancelling')");
 }
 
- return {running,terminate,clearStanding,revoke,revokeLostAccountAccess,executionPolicies,revokeLease,invalidCommand,hardDenied,manualApproval,classify,aiCandidate,reviewBinding,aiReview,describeApproval,request,execute,cancelJob,start,stop,shutdown};
+ return {running,terminate,clearStanding,revoke,revokeLostAccountAccess,executionPolicies,revokeLease,invalidCommand,hardDenied,manualApproval,classify,aiCandidate,reviewBinding,aiReview,describeApproval,approvalReuseOptions,request,execute,cancelJob,start,stop,shutdown};
 }
 module.exports={createExecution};

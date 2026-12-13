@@ -95,6 +95,50 @@ test('default deny, per-agent grants, expiring leases, approvals and revocation'
  assert.throws(()=>adminAPI('POST','/api/approvals',{job_id:review.job_id,approve:true},'user:1'),/Pending/);
  assert.ok(lease.id);
 });
+test('explicit reuse is bounded by confirmed expiry and original agent, identity and lease',()=>{
+ const host=adminAPI('POST','/api/hosts',{name:'duration-host',address:'192.0.2.30'},'user:1').id;
+ const other=adminAPI('POST','/api/hosts',{name:'duration-other-host',address:'192.0.2.31'},'user:1').id;
+ const targets=[host,host,other].map((host_id,index)=>adminAPI('POST','/api/identities',{host_id,username:'fixture'+index,key_path:'/nonexistent/key'}).id);
+ const [i,j,k]=targets;
+ const a=fixtureKey('duration-key-a'),b=fixtureKey('duration-key-b');
+ for(const id of [host,other])adminAPI('POST','/api/toggle',{type:'host',id,enabled:true});
+ for(const id of targets)adminAPI('POST','/api/toggle',{type:'identity',id,enabled:true});
+ function lease(agent_id,identity_id,minutes){
+  fixtureGrant({agent_id,identity_id,enabled:true});
+  return adminAPI('POST','/api/leases',{agent_id,identity_id,minutes});
+ }
+ const short=lease(a.id,i,5),long=lease(a.id,j,30);
+ lease(a.id,k,30);lease(b.id,i,30);
+ const ask=(agent,target,command)=>request(agent.id,target,command);
+ const decide=(job,reuse,reuse_expires)=>adminAPI('POST','/api/approvals',{job_id:job.job_id,approve:true,reuse,reuse_expires},'user:1');
+ const saved=(agent,target)=>db.prepare('SELECT expires,lease_id FROM command_grants WHERE agent_id=? AND identity_id=?').get(agent.id,target);
+ const cmd='fixture status for approval';
+ const first=ask(a,i,cmd);
+ assert.throws(()=>decide(first,'fifteen_minutes',short.expires+1),/expiry/);
+ assert.equal(tool({id:a.id},'get_job',{job_id:first.job_id}).status,'pending');
+ assert.equal(decide(first,'fifteen_minutes',short.expires).status,'queued');
+ assert.deepEqual({...saved(a,i)},{expires:short.expires,lease_id:short.id});
+ assert.equal(ask(a,i,cmd).status,'queued');
+ assert.equal(ask(a,i,cmd+' changed').status,'pending_approval');
+ assert.equal(ask(b,i,cmd).status,'pending_approval');
+ assert.equal(ask(a,j,cmd).status,'pending_approval');
+ assert.equal(ask(a,k,cmd).status,'pending_approval');
+ const second=ask(a,j,'fixture another review');
+ assert.throws(()=>decide(second,'fifteen_minutes',long.expires),/expiry/);
+ assert.throws(()=>decide(second,'lease_end',long.expires-1),/expiry/);
+ assert.equal(decide(second,'lease_end',long.expires).status,'queued');
+ assert.deepEqual({...saved(a,j)},{expires:long.expires,lease_id:long.id});
+ adminAPI('POST','/api/leases/revoke',{id:long.id});
+ lease(a.id,j,30);
+ assert.equal(ask(a,j,'fixture another review').status,'pending_approval');
+ const expired=ask(a,j,'fixture expiry phase');
+ const expires=db.prepare('SELECT expires FROM jobs WHERE id=?').get(expired.job_id).expires;
+ const now=Date.now;
+ try{
+  Date.now=()=>expires;
+  assert.deepEqual(tool({id:a.id},'get_approval_status',{job_id:expired.job_id}).approval,{phase:'closed',source:null});
+ }finally{Date.now=now;}
+});
 test('Web and MCP listeners reject cross-surface requests and use separate credentials',async()=>{
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  await new Promise(resolve=>mcpServer.listen(0,'127.0.0.1',resolve));
