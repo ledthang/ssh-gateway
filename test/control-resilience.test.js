@@ -276,3 +276,64 @@ test('host owner only may share, read settings and manage credentials; admin sus
   assert.equal(auth.hasIdentityPermission(shared,id),false);
  }finally{if(app)await app.close();fs.rmSync(dir,{recursive:true,force:true});}
 });
+
+test('ownership transfer resets host authority and execution evidence without affecting other hosts',async()=>{
+ const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+ const {createApplication}=require('../src/application'),{loadConfig}=require('../src/config'),{hashPassword}=require('../src/auth/identity');
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'owner-transfer-fixture-'));let app;
+ try{
+  app=createApplication(loadConfig({DATA_DIR:dir}));const {db,server,adminAPI}=app,auth=server.auth;
+  const password='Synthetic_transfer_fixture_password_1234',hash=hashPassword(password);
+  db.prepare('UPDATE web_users SET password=?,must_change=0 WHERE id=1').run(hash);
+  const create=db.prepare("INSERT INTO web_users(username,password,kind,role,must_change) VALUES(?,?,'human','operator',0)");
+  const old=Number(create.run('fixture-old-owner',hash).lastInsertRowid),next=Number(create.run('fixture-next-owner',hash).lastInsertRowid);
+  const login=async username=>{let cookie;const result=await auth.login({headers:{}},{setHeader(_k,v){cookie=v.split(';')[0];}},{username,password});return {cookie,'x-csrf-token':result.csrf};};
+  const adminHeaders=await login('admin'),oldHeaders=await login('fixture-old-owner'),nextHeaders=await login('fixture-next-owner');
+  const admin=auth.authenticate({headers:adminHeaders});
+  const key=auth.api(admin,'/api/keys/create',{name:'fixture-transfer-agent',scopes:['mcp:call','ssh:connect','hosts:manage']});
+  const svc=auth.api(admin,'/api/users',{username:'fixture-service',kind:'service'}).user.id;
+  const h=adminAPI('POST','/api/hosts',{name:'fixture-transfer-host',address:'example.com'},'user:'+old).id;
+  const other=adminAPI('POST','/api/hosts',{name:'fixture-other-host',address:'other.example.com'},'user:1').id;
+  const i=adminAPI('POST','/api/identities',{host_id:h,username:'operator',key_path:'/fixture/key'}).id;
+  const j=adminAPI('POST','/api/identities',{host_id:other,username:'operator',key_path:'/fixture/key'}).id;
+  for(const [type,id] of [['host',h],['host',other],['identity',i],['identity',j]])adminAPI('POST','/api/toggle',{type,id,enabled:true});
+  for(const id of [i,j])auth.api(admin,'/api/users/grant',{identity_id:id,subject_type:'user',subject_id:1,enabled:true,capabilities:['mcp:call','ssh:connect']});
+  auth.api(admin,'/api/users/grant',{identity_id:i,subject_type:'user',subject_id:old,enabled:true,capabilities:['ssh:connect']});
+  const lease=adminAPI('POST','/api/leases',{agent_id:key.agent_id,identity_id:i,minutes:10});
+  const otherLease=adminAPI('POST','/api/leases',{agent_id:key.agent_id,identity_id:j,minutes:10});
+  db.prepare('INSERT INTO command_grants(agent_id,identity_id,command_hash,expires,lease_id) VALUES(?,?,?,?,?)').run(key.agent_id,i,app.hash('uptime'),lease.expires,lease.id);
+  db.prepare("INSERT INTO jobs(id,agent_id,identity_id,command,status,created,expires,lease_id) VALUES(?,?,?,?,'pending',?,?,?)").run('fixture-transfer-job',key.agent_id,i,'uptime',Date.now(),lease.expires,lease.id);
+  db.prepare("INSERT INTO jobs(id,agent_id,identity_id,command,status,created,expires,lease_id,stdout) VALUES(?,?,?,?,'completed',?,?,?,'fixture')").run('fixture-transfer-result',key.agent_id,i,'uptime',Date.now(),lease.expires,lease.id);
+  await new Promise(r=>server.listen(0,'127.0.0.1',r));
+  const base='http://127.0.0.1:'+server.address().port;
+  const post=(route,headers,body)=>fetch(base+route,{method:'POST',headers:{...headers,'content-type':'application/json'},body:JSON.stringify(body)});
+  const transfer={host_id:h,owner_id:next,expected_owner_id:old,confirm:true};
+  for(const headers of [oldHeaders,nextHeaders,{authorization:'Bearer '+key.token}])assert.equal((await post('/api/hosts/transfer',headers,transfer)).status,403);
+  assert.equal((await post('/api/hosts/transfer',adminHeaders,{...transfer,owner_id:svc})).status,403);
+  assert.equal((await post('/api/hosts/transfer',adminHeaders,{...transfer,expected_owner_id:null})).status,409);
+  assert.equal((await post('/api/hosts/transfer',adminHeaders,{...transfer,confirm:false})).status,400);
+  // A failed audit write rolls back SQL authority and evidence changes.
+  db.exec("CREATE TRIGGER fixture_transfer_audit_failure BEFORE INSERT ON audit WHEN NEW.action='host.owner.transfer' BEGIN SELECT RAISE(ABORT,'fixture audit failure'); END");
+  assert.equal((await post('/api/hosts/transfer',adminHeaders,transfer)).status,500);
+  assert.equal(db.prepare('SELECT owner_id FROM host_ownership WHERE host_id=?').get(h).owner_id,old);
+  assert.equal(db.prepare('SELECT revoked FROM leases WHERE id=?').get(lease.id).revoked,0);
+  assert.equal(auth.hasIdentityPermission(old,i,'ssh:connect'),true);
+  db.exec('DROP TRIGGER fixture_transfer_audit_failure');
+  assert.equal((await post('/api/hosts/transfer',adminHeaders,transfer)).status,200);
+  assert.equal((await post('/api/hosts/transfer',adminHeaders,transfer)).status,409);
+  assert.equal(db.prepare('SELECT owner_id FROM host_ownership WHERE host_id=?').get(h).owner_id,next);
+  assert.equal(db.prepare('SELECT revoked FROM leases WHERE id=?').get(lease.id).revoked,1);
+  assert.equal(db.prepare('SELECT revoked FROM leases WHERE id=?').get(otherLease.id).revoked,0);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM command_grants WHERE identity_id=?').get(i).n,0);
+  assert.equal(db.prepare('SELECT status FROM jobs WHERE id=?').get('fixture-transfer-job').status,'denied');
+  assert.equal(db.prepare('SELECT result_revoked FROM jobs WHERE id=?').get('fixture-transfer-result').result_revoked,1);
+  assert.equal(auth.hasIdentityPermission(old,i),false);assert.equal(auth.hasIdentityPermission(next,i),false);
+  assert.equal(auth.hasIdentityPermission(1,i),false);assert.equal(auth.hasIdentityPermission(1,j),true);
+  assert.equal((await fetch(base+'/api/hosts/settings?host_id='+h,{headers:oldHeaders})).status,403);
+  assert.equal((await fetch(base+'/api/hosts/settings?host_id='+h,{headers:nextHeaders})).status,200);
+  assert.equal((await post('/api/terminal/ticket',nextHeaders,{identity_id:i})).status,403);
+  assert.equal((await post('/api/hosts/share',nextHeaders,{identity_id:i,subject_type:'user',subject_id:1,enabled:true,capabilities:['mcp:call']})).status,200);
+  assert.equal(db.prepare('SELECT revoked FROM leases WHERE id=?').get(lease.id).revoked,1);
+  assert.equal(db.prepare('SELECT result_revoked FROM jobs WHERE id=?').get('fixture-transfer-result').result_revoked,1);
+ }finally{if(app)await app.close();fs.rmSync(dir,{recursive:true,force:true});}
+});
