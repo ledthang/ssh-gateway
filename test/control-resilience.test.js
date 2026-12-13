@@ -258,6 +258,16 @@ test('host owner only may share, read settings and manage credentials; admin sus
   assert.equal((await post('/api/hosts/update',adminHeaders,{id:h,name:'changed',address:'example.com',port:22,folder:''})).status,403);
   assert.equal((await post('/api/hosts/update',ownerHeaders,{id:h,name:'changed',address:'other.example.com',port:22,folder:''})).status,409);
   assert.equal((await post('/api/hosts/update',ownerHeaders,{id:h,name:'changed',address:'example.com',port:22,folder:''})).status,200);
+  const organize={id:h,folder:'fixture-shared-folder',favorite:true};
+  for(const headers of [adminHeaders,sharedHeaders,{authorization:'Bearer '+key.token}])assert.equal((await post('/api/hosts/organize',headers,organize)).status,403);
+  assert.equal((await post('/api/hosts/organize',ownerHeaders,organize)).status,200);
+  assert.equal((await post('/api/hosts/group-rename',adminHeaders,{from:organize.folder,to:'fixture-other-folder'})).status,403);
+  assert.equal((await post('/api/hosts/organize',adminHeaders,{...organize,id:other})).status,200);
+  assert.equal((await post('/api/hosts/group-rename',ownerHeaders,{from:organize.folder,to:'fixture-other-folder'})).status,403);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM hosts WHERE folder=?').get(organize.folder).n,2);
+  assert.equal((await post('/api/hosts/organize',adminHeaders,{...organize,id:other,folder:'fixture-admin-folder'})).status,200);
+  assert.equal((await post('/api/hosts/group-rename',ownerHeaders,{from:organize.folder,to:'fixture-other-folder'})).status,200);
+  assert.equal(db.prepare('SELECT folder FROM hosts WHERE id=?').get(h).folder,'fixture-other-folder');
   assert.equal((await post('/api/toggle',adminHeaders,{type:'host',id:h,enabled:false})).status,200);
   assert.equal((await post('/api/toggle',ownerHeaders,{type:'host',id:h,enabled:true})).status,403);
   assert.equal((await post('/api/toggle',ownerHeaders,{type:'identity',id,enabled:true})).status,403);
