@@ -25,10 +25,11 @@ test('Node link talks to the Python worker over a private Unix socket with a PTY
  assert.equal(line,'READY');
  lines.close();
  const start=options=>{
-  const link=openSerialLink({socketPath:endpoint,portId:'example-port',authorized:()=>true,onOutput:()=>{},...options});
+  const link=openSerialLink({socketPath:endpoint,portId:'example-port',enrollment:'d2753586-a40a-4995-9cb9-b11297759c64',authorized:()=>true,onOutput:()=>{},...options});
   t.after(()=>link.close());
   return link;
  };
+ await assert.rejects(start({enrollment:'8ef9d14a-d25b-41d3-adec-698c25627791'}).ready,{code:'protocol-error'});
  const payload=Buffer.from([0,255,10,3,65,66,67]);
  const echoed=Promise.withResolvers(),ended=Promise.withResolvers(),parts=[];
  let permission=true;

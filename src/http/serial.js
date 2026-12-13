@@ -97,7 +97,7 @@ function createSerialWeb({serialEnabled,serialPort,serialAccess,webAuth,audit,re
    });
    try{
     const link=openLink({
-     socketPath:SOCKET_PATH,portId:serialPort.id,
+     socketPath:SOCKET_PATH,portId:serialPort.id,enrollment:serialPort.enrollment,
      authorized:()=>current===session&&ws.readyState===WebSocket.OPEN&&permit(actor,binding),
      onOutput(bytes){
       if(ws.readyState!==WebSocket.OPEN||!permit(actor,binding)){finish(session,'revoked');return false;}

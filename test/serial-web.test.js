@@ -128,7 +128,7 @@ test('serial WebSocket uses one browser credential and raw binary only, closes o
  const data=Buffer.from([0,255,10,3]),echo=once(ws,'message');ws.send(data);
  const [received,isBinary]=await echo;
  assert.equal(isBinary,true);assert.deepEqual(received,data);
- assert.deepEqual(writes,[Buffer.from('OPEN example-port\n'),data]);
+ assert.deepEqual(writes,[Buffer.from('OPEN example-port '+port.enrollment+'\n'),data]);
  assert.equal(workerCount,1);
 
  const revoked=once(ws,'close');
@@ -146,5 +146,5 @@ test('serial WebSocket uses one browser credential and raw binary only, closes o
  const logout=once(last,'close');app.server.auth.logout({setHeader(){}},operator.actor);
  assert.equal((await logout)[1].toString(),'revoked');
  assert.equal(workerCount,3);
- assert.deepEqual(writes.slice(2),[Buffer.from('OPEN example-port\n'),Buffer.from('OPEN example-port\n')]);
+ assert.deepEqual(writes.slice(2),[Buffer.from('OPEN example-port '+port.enrollment+'\n'),Buffer.from('OPEN example-port '+port.enrollment+'\n')]);
 });

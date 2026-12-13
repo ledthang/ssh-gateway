@@ -1,5 +1,6 @@
 """No network listeners or physical devices are used by these Linux tests."""
 import errno
+import json
 import os
 import pty
 import select
@@ -13,7 +14,13 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock
 
-from serial.worker import BUFFER_SIZE, Worker
+from serial.worker import BUFFER_SIZE, MAX_HELLO, Worker, load_port_config
+
+ENROLLMENT = "d2753586-a40a-4995-9cb9-b11297759c64"
+OTHER_ENROLLMENT = "8ef9d14a-d25b-41d3-adec-698c25627791"
+
+def hello_for(port="example-port", enrollment=ENROLLMENT):
+    return f"OPEN {port} {enrollment}\n".encode("ascii")
 
 
 def read_exact(read, size):
@@ -27,8 +34,30 @@ def read_exact(read, size):
 
 
 class LocalBoundaries(unittest.TestCase):
+    def test_port_config_matches_gateway_shape_and_wire_limit(self):
+        maximum_port = "p" * 32
+        valid = {"id": maximum_port, "label": "Example console", "enrollment": ENROLLMENT}
+        self.assertEqual(load_port_config(json.dumps(valid)), (maximum_port, ENROLLMENT))
+        self.assertEqual(len(hello_for(maximum_port)), MAX_HELLO)
+        for entry in (
+            {**valid, "enrollment": ENROLLMENT + "\n"},
+            {**valid, "id": "p" * 33}, {**valid, "label": ""}, {**valid, "device": "/dev/null"}, {},
+        ):
+            with self.subTest(entry=entry), self.assertRaises(ValueError):
+                load_port_config(json.dumps(entry))
+
+    def test_unbound_or_different_enrollment_does_not_enter_tty_session(self):
+        worker = Worker("/tmp/example-serial.sock", "/dev/null", "example-port", ENROLLMENT, "115200", 1)
+        worker.flush_device = Mock()
+        for record in (b"OPEN example-port\n", hello_for(enrollment=OTHER_ENROLLMENT)):
+            peer = Mock()
+            peer.recv.side_effect = [bytes([value]) for value in record]
+            worker.handle(None, peer)
+            peer.sendall.assert_called_once_with(b"INVALID\n")
+        worker.flush_device.assert_not_called()
+
     def test_recv_timeout_returns_invalid_without_touching_device(self):
-        worker = Worker("/tmp/example-serial.sock", "/dev/null", "example", "115200", 1)
+        worker = Worker("/tmp/example-serial.sock", "/dev/null", "example", ENROLLMENT, "115200", 1)
         peer = Mock()
         peer.recv.side_effect = [b"O", TimeoutError()]
         worker.flush_device = Mock()
@@ -37,7 +66,7 @@ class LocalBoundaries(unittest.TestCase):
         worker.flush_device.assert_not_called()
 
     def test_disconnect_during_hello_does_not_touch_device(self):
-        worker = Worker("/tmp/example-serial.sock", "/dev/null", "example", "115200", 1)
+        worker = Worker("/tmp/example-serial.sock", "/dev/null", "example", ENROLLMENT, "115200", 1)
         peer = Mock()
         peer.recv.side_effect = ConnectionResetError()
         worker.flush_device = Mock()
@@ -52,8 +81,8 @@ class LocalBoundaries(unittest.TestCase):
             not_a_device = parent / "fixture.txt"
             not_a_device.touch()
             with self.assertRaises(ValueError):
-                Worker(endpoint, not_a_device, "../other", "115200", 1)
-            worker = Worker(endpoint, not_a_device, "example", "115200", 1)
+                Worker(endpoint, not_a_device, "../other", ENROLLMENT, "115200", 1)
+            worker = Worker(endpoint, not_a_device, "example", ENROLLMENT, "115200", 1)
             with self.assertRaisesRegex(ValueError, "no enrolled TTY"):
                 worker.open_device()
             parent.chmod(0o770)
@@ -63,7 +92,7 @@ class LocalBoundaries(unittest.TestCase):
     def test_only_enrolled_pty_can_open_and_exclusive_is_released(self):
         master, slave = pty.openpty()
         try:
-            worker = Worker("/tmp/example-serial.sock", os.ttyname(slave), "example", "115200", 1)
+            worker = Worker("/tmp/example-serial.sock", os.ttyname(slave), "example", ENROLLMENT, "115200", 1)
             fd = worker.open_device()
             try:
                 with self.assertRaises(OSError) as refused:
@@ -80,7 +109,7 @@ class LocalBoundaries(unittest.TestCase):
         master, slave = pty.openpty()
         self.addCleanup(os.close, master)
         self.addCleanup(os.close, slave)
-        worker = Worker("/tmp/example-serial.sock", os.ttyname(slave), "example", "115200", 1)
+        worker = Worker("/tmp/example-serial.sock", os.ttyname(slave), "example", ENROLLMENT, "115200", 1)
         self.addCleanup(worker.disable_device)
         worker.pin_device()
         fd = worker.device_fd
@@ -96,7 +125,7 @@ class LocalBoundaries(unittest.TestCase):
     def test_one_pinned_pty_is_not_reopened_after_disconnect(self):
         master, slave = pty.openpty()
         self.addCleanup(os.close, slave)
-        worker = Worker("/tmp/example-serial.sock", os.ttyname(slave), "example", "115200", 1)
+        worker = Worker("/tmp/example-serial.sock", os.ttyname(slave), "example", ENROLLMENT, "115200", 1)
         self.addCleanup(worker.disable_device)
         try:
             worker.pin_device()
@@ -129,7 +158,7 @@ class WorkerTests(unittest.TestCase):
             self.master = None
 
     def start(self, device=None, idle=2):
-        worker = Worker(self.endpoint, device or self.device, "example-port", "115200", idle)
+        worker = Worker(self.endpoint, device or self.device, "example-port", ENROLLMENT, "115200", idle)
         worker.open_device = Mock(wraps=worker.open_device)
         failures = []
         def run():
@@ -156,7 +185,7 @@ class WorkerTests(unittest.TestCase):
                 time.sleep(0.01)
         self.fail(f"worker did not start: {failures}")
 
-    def open(self, hello=b"OPEN example-port\n"):
+    def open(self, hello=hello_for()):
         peer = socket.socket(socket.AF_UNIX)
         self.addCleanup(peer.close)
         peer.settimeout(2)
@@ -173,12 +202,15 @@ class WorkerTests(unittest.TestCase):
     def test_exact_port_binary_stream_and_exclusive_controller(self):
         worker = self.start()
         self.assertEqual(stat.S_IMODE(self.endpoint.stat().st_mode), 0o660)
-        with self.open(b"OPEN example-other\n") as wrong:
-            self.assertEqual(wrong.recv(16), b"INVALID\n")
+        for wrong_hello in (hello_for("example-other"), hello_for(enrollment=OTHER_ENROLLMENT), b"OPEN example-port\n"):
+            with self.open(wrong_hello) as wrong:
+                self.assertEqual(wrong.recv(16), b"INVALID\n")
         with self.open() as first:
             self.assertEqual(read_exact(first.recv, 13), b"READY 115200\n")
             with self.open() as competitor:
                 self.assertEqual(read_exact(competitor.recv, 5), b"BUSY\n")
+            with self.open(hello_for(enrollment=OTHER_ENROLLMENT)) as wrong:
+                self.assertEqual(read_exact(wrong.recv, 8), b"INVALID\n")
             payload = b"\x00\xff\x03\r\n"
             first.sendall(payload)
             self.assertEqual(self.read_tty(len(payload)), payload)

@@ -5,7 +5,8 @@ const {Duplex}=require('node:stream');
 const {setTimeout:delay}=require('node:timers/promises');
 const {openSerialLink,MAX_QUEUE}=require('../src/services/serial-link');
 
-const OPEN=Buffer.from('OPEN example-port\n');
+const enrollment='d2753586-a40a-4995-9cb9-b11297759c64';
+const OPEN=Buffer.from('OPEN example-port '+enrollment+'\n');
 class WorkerFixture extends Duplex{
  constructor(){super();this.writes=[];this.pending=null;this.stall=false;}
  _read(){}
@@ -20,7 +21,7 @@ class WorkerFixture extends Duplex{
 function fixture(t,options={}){
  const socket=new WorkerFixture(),data=[],ends=[];
  let allowed=true,connections=0;
- const link=openSerialLink({socketPath:'/tmp/example-serial.sock',portId:'example-port',
+ const link=openSerialLink({socketPath:'/tmp/example-serial.sock',portId:'example-port',enrollment,
   authorized:()=>allowed,onOutput:bytes=>{data.push(Buffer.from(bytes));return options.output?.();},
   onClose:reason=>ends.push(reason),
   connect:config=>{
@@ -33,6 +34,13 @@ function fixture(t,options={}){
  return {link,data,ends,socket,deny(){allowed=false;},connections:()=>connections};
 }
 const turn=()=>new Promise(resolve=>setImmediate(resolve));
+
+test('serial link requires a canonical enrollment before dialing',()=>{
+ for(const value of [undefined,'',enrollment+'\n',enrollment.toUpperCase()]){
+  assert.throws(()=>openSerialLink({socketPath:'/tmp/example-serial.sock',portId:'example-port',enrollment:value,
+   authorized:()=>true,onOutput:()=>{},connect(){assert.fail('invalid deployment must not dial');}}),TypeError);
+ }
+});
 
 test('serial link parses fragmented READY and preserves coalesced binary output',async t=>{
  const {link,socket,data,ends}=fixture(t);

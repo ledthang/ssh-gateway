@@ -31,7 +31,7 @@ services:
       - no-new-privileges:true
     environment:
       SERIAL_SOCKET: /run/ssh-gateway-serial/console.sock
-      SERIAL_PORT: "${SERIAL_PORT_ID:?Set the enrolled port ID}"
+      SERIAL_PORT_JSON: "${SERIAL_PORT_JSON:?Set the enrolled serial port JSON}"
       SERIAL_BAUD: "${SERIAL_BAUD:-115200}"
       SERIAL_IDLE_SECONDS: "${SERIAL_IDLE_SECONDS:-300}"
     devices:

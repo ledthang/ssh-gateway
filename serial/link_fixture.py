@@ -13,7 +13,7 @@ from serial.worker import Worker
 
 def main(endpoint):
     master, slave = pty.openpty()
-    worker = Worker(endpoint, os.ttyname(slave), "example-port", "115200", 5)
+    worker = Worker(endpoint, os.ttyname(slave), "example-port", "d2753586-a40a-4995-9cb9-b11297759c64", "115200", 5)
     os.close(slave)
     thread = threading.Thread(target=worker.run, daemon=True)
     thread.start()

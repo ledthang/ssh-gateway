@@ -6,7 +6,7 @@ set -euo pipefail
 root=$(mktemp -d)
 export COMPOSE_PROJECT_NAME="sgserialci$$"
 export SERIAL_DEVICE=/dev/null SERIAL_DEVICE_GID=65534
-export SERIAL_SOCKET_DIR="$root/socket" SERIAL_PORT_ID=example-console
+export SERIAL_SOCKET_DIR="$root/socket"
 export SERIAL_PORT_JSON='{"id":"example-console","label":"Example console","enrollment":"d2753586-a40a-4995-9cb9-b11297759c64"}'
 compose=(docker compose -f compose.example.yml -f compose.serial.yml)
 cleanup() {
@@ -26,6 +26,7 @@ g, w = services["ssh-gateway"], services["serial-worker"]
 assert not g.get("devices") and not g.get("depends_on")
 assert g["read_only"] and g["environment"]["WEB_SECURE_COOKIE"] == "true"
 assert g["environment"]["SERIAL_BROWSER_ENABLED"] == "true"
+assert g["environment"]["SERIAL_PORT_JSON"] == w["environment"]["SERIAL_PORT_JSON"]
 assert all(p["host_ip"] == "127.0.0.1" for p in g["ports"])
 assert w["profiles"] == ["serial"] and w["restart"] == "no" and w["network_mode"] == "none"
 assert w["user"] == "10002:10001" and w["cap_drop"] == ["ALL"]
@@ -82,7 +83,8 @@ for _ in $(seq 1 20); do
     const socket=net.createConnection("/run/ssh-gateway-serial/console.sock");
     let output="";
     socket.setTimeout(1500,()=>socket.destroy(Error("fixture timeout")));
-    socket.once("connect",()=>socket.write("OPEN example-console\n"));
+    const {id,enrollment}=JSON.parse(process.env.SERIAL_PORT_JSON);
+    socket.once("connect",()=>socket.write("OPEN "+id+" "+enrollment+"\n"));
     socket.on("data",chunk=>output+=chunk);
     socket.on("error",()=>{process.exitCode=1;});
     socket.on("end",()=>{if(output!=="OFFLINE\n")process.exitCode=1;});'; then
