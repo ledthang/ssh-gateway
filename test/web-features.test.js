@@ -39,6 +39,7 @@ process.env.TEST_ADMIN_API_KEY=server.auth.api(adminAccount,'/api/keys/create',{
   adminAPI('POST','/api/toggle',{type:'host',id:h,enabled:true});
   adminAPI('POST','/api/toggle',{type:'identity',id:i,enabled:true});
 
+  server.auth.api(adminAccount,'/api/users/grant',{identity_id:i,subject_type:'user',subject_id:adminAccount.id,enabled:true});
   // Group-granted service user can access only its approved SSH identity.
   const adminActor={id:1,role:'admin',kind:'human',enabled:1,must_change:0,source:'session'};
   const service=server.auth.api(adminActor,'/api/users',{username:'ci-reader',kind:'service',role:'operator'});
