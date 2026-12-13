@@ -4,6 +4,7 @@ import {GatewayAuth} from '../shared/auth.mjs';
 import {state,notice,api,identity,hostFor} from './state.mjs';
 import {showView,updateSelection} from './shell.mjs';
 import {activate,createTab,closeTab,tabTargetAvailable} from './terminal.mjs';
+import {refreshSerialPort} from './serial.mjs';
 import {openRecovery} from './recovery.mjs';
 import {openHostSettings} from './host-settings.mjs';
 
@@ -24,7 +25,7 @@ async function load(){
  for(const folder of folders)$('groups').add(new Option(folder,folder));
  $('groups').value=folders.includes(selected)?selected:'';
  for(const [id,tab] of state.tabs)if(!tabTargetAvailable(tab))closeTab(id);
- updateSelection();renderHosts();
+ updateSelection();renderHosts();void refreshSerialPort();
 }
 function selectIdentity(id){
  state.selected=id;

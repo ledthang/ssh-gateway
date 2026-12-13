@@ -5,7 +5,8 @@ import {load,selectIdentity} from './explorer.mjs';
 import {renderMetrics,requestMetrics} from './telemetry.mjs';
 import {openRecovery,recoveryDetails} from './recovery.mjs';
 import {connectionFailure,nativeSshCommand} from './terminal-diagnostics.mjs';
-import {inspectPaste,inputChunks,MAX_PASTE_BYTES} from './terminal-paste.mjs';
+import {openSerialTab,serialTabAvailable,serialInput} from './serial.mjs';
+import {inspectPaste,inputChunks,MAX_PASTE_BYTES,INPUT_CHUNK_BYTES} from './terminal-paste.mjs';
 
 const diagnostics=$('connectionDiagnostics'),pasteDialog=$('terminalPaste');
 let pendingPaste=null;
@@ -18,7 +19,7 @@ const terminalKeys=$('terminalKeys');
 let keysTarget=null;
 function updateTerminalKeys(){
  const id=state.current,tab=state.tabs.get(id);
- const target=tab?.sessionId?{id,tab,ws:tab.ws}:null;
+ const target=(tab?.sessionId||tab?.serial)?{id,tab,ws:tab.ws}:null;
  if(!target||!pasteTargetLive(target)){
   terminalKeys.hidden=true;terminalKeys.replaceChildren();keysTarget=null;return;
  }
@@ -78,6 +79,7 @@ function handlePaste(event,id,tab){
  const info=inspectPaste(text);
  if(info.empty)return;
  if(info.error){notice(info.error,true);return;}
+ if(tab.serial&&info.bytes>INPUT_CHUNK_BYTES){notice('Serial paste limit: 4 KiB of text.',true);return;}
  if(!info.confirm){sendPaste(target,text);return;}
  pendingPaste={...target,text};
  $('terminalPasteTarget').textContent=tab.label+' ('+info.lines+(info.lines===1?' line, ':' lines, ')+info.bytes+' bytes)';
@@ -156,8 +158,8 @@ function failTab(tab,stage,fromGateway=false){
 
 function makeTabLabel(id,label){
  const wrapper=node('div');wrapper.className='tab'+(state.current===id?' active':'');
- const tab=state.tabs.get(id),button=node('button');button.className='quiet tab-label';const dot=node('span');dot.className='session-dot '+tab.status.toLowerCase();dot.setAttribute('aria-hidden','true');const title=node('span',label);title.className='tab-title';const status=node('span',tab.status);status.className='tab-status';button.append(dot,title,status);button.setAttribute('aria-pressed',String(state.current===id));button.title=label+' ('+tab.status+')';button.addEventListener('click',()=>activate(id));
- const close=node('button','×');close.className='close-tab';close.title='Close SSH session';close.setAttribute('aria-label','Close '+label);
+ const tab=state.tabs.get(id),button=node('button');if(tab.serial)wrapper.classList.add('serial-tab');button.className='quiet tab-label';const dot=node('span');dot.className='session-dot '+tab.status.toLowerCase();dot.setAttribute('aria-hidden','true');const title=node('span',label);title.className='tab-title';const status=node('span',tab.status);status.className='tab-status';button.append(dot,title,status);button.setAttribute('aria-pressed',String(state.current===id));button.title=label+' ('+tab.status+')';button.addEventListener('click',()=>activate(id));
+ const close=node('button','×');close.className='close-tab';close.title=tab.serial?'Close serial console':'Close SSH session';close.setAttribute('aria-label','Close '+label);
  close.addEventListener('click',()=>closeTab(id));wrapper.append(button,close);return wrapper;
 }
 function renderTabs(){
@@ -166,13 +168,14 @@ function renderTabs(){
 }
 function activate(id){
  if(!state.tabs.has(id))return;
- if(state.current!==id)closeFiles();state.current=id;selectIdentity(state.tabs.get(id).identity);
+ if(state.current!==id)closeFiles();state.current=id;selectIdentity(state.tabs.get(id).identity??null);
  for(const [key,tab] of state.tabs){tab.container.classList.toggle('active',key===id);tab.container.style.display=key===id?'block':'none';}
  renderTabs();requestMetrics();
  const tab=state.tabs.get(id);if(state.view==='terminal'){tab.fit.fit();tab.terminal.focus();resizeTab(tab);}
 }
-function resizeTab(tab){if(state.view==='terminal'&&tab.ws.readyState===WebSocket.OPEN)tab.ws.send(JSON.stringify({type:'resize',cols:tab.terminal.cols,rows:tab.terminal.rows}));}
+function resizeTab(tab){if(!tab.serial&&state.view==='terminal'&&tab.ws.readyState===WebSocket.OPEN)tab.ws.send(JSON.stringify({type:'resize',cols:tab.terminal.cols,rows:tab.terminal.rows}));}
 function tabTargetAvailable(tab){
+ if(tab.serial)return serialTabAvailable(tab);
  const account=state.identities.find(i=>i.id===tab.identity),host=account&&hostFor(account.host_id);
  return !!(account?.enabled&&account.capabilities.includes('ssh:connect')&&host?.enabled&&!host.suspended&&
   host.id===tab.hostId&&host.address===tab.address&&host.port===tab.port&&account.username===tab.username);
@@ -234,6 +237,35 @@ async function connectTab(id,tab,reconnect=false){
  }
 }
 
+function terminalSurface(id,label,serial=false){
+ const area=node('div');area.className='terminal-instance';$('terminalArea').append(area);
+ const terminal=new Terminal({cursorBlink:true,convertEol:false,scrollback:2000,
+  theme:{background:'#101212',foreground:'#e4e7e5'},fontSize:13});
+ const fit=new FitAddon.FitAddon();terminal.loadAddon(fit);terminal.open(area);
+ terminal.textarea.setAttribute('aria-label',label);
+ // xterm emits both browser interaction and protocol replies via onData.
+ const guardInteraction=event=>{
+  if(state.tabs.has(id)&&state.current===id&&state.view==='terminal')return;
+  event.preventDefault();event.stopImmediatePropagation();
+ };
+ for(const type of ['keydown','keypress','keyup','beforeinput','input','paste','compositionstart','compositionupdate','compositionend',...(serial?['mousedown','mouseup','pointerdown','pointerup','wheel']:[])])
+  area.addEventListener(type,guardInteraction,true);
+ area.addEventListener('paste',event=>{
+  const tab=state.tabs.get(id);if(tab)handlePaste(event,id,tab);
+ },true);
+ return {container:area,terminal,fit};
+}
+function createSerialTab(port){
+ if(state.tabs.size>=8)return notice('Maximum eight terminal tabs',true);
+ const id='serial',label='Serial / '+port.label;
+ const tab={...terminalSurface(id,label,true),serial:port,label,status:'Disconnected',ws:{readyState:WebSocket.CLOSED,close:()=>{}}};
+ tab.terminal.onData(data=>serialInput(tab,data));
+ tab.terminal.onBinary(data=>serialInput(tab,data,true));
+ state.tabs.set(id,tab);
+ activate(id);$('serialAction').focus();
+}
+$('openSerial').onclick=()=>openSerialTab(createSerialTab);
+
 function createTab(){
  try{
   const user=identity(),host=hostFor(user.host_id);
@@ -241,23 +273,11 @@ function createTab(){
   if(state.tabs.size>=8)throw Error('Maximum eight terminal tabs');
   showView('terminal');
   const id=String(Date.now())+'-'+String(Math.random());
-  const area=node('div');area.className='terminal-instance';$('terminalArea').append(area);
-  const terminal=new Terminal({cursorBlink:true,convertEol:false,scrollback:2000,
-   theme:{background:'#101212',foreground:'#e4e7e5'},fontSize:13});
-  const fit=new FitAddon.FitAddon();terminal.loadAddon(fit);terminal.open(area);
-  const tab={identity:user.id,hostId:host.id,address:host.address,port:host.port,username:user.username,
-   attemptCommand:nativeSshCommand(user,host),label:host.name+' / '+user.username,status:'Connecting',
-   container:area,terminal,fit,ws:{readyState:0,close:()=>{}}};
+  const label=host.name+' / '+user.username;
+  const tab={...terminalSurface(id,label),identity:user.id,hostId:host.id,address:host.address,port:host.port,username:user.username,
+   attemptCommand:nativeSshCommand(user,host),label,status:'Connecting',ws:{readyState:0,close:()=>{}}};
+  const {terminal}=tab;
   const connected=()=>state.tabs.get(id)===tab&&tab.status==='Connected'&&tab.ws.readyState===WebSocket.OPEN;
-  // xterm emits both browser interaction and terminal replies via onData.
-  // Gate browser events before xterm, not the replies produced by a live shell.
-  const guardInteraction=event=>{
-   if(state.tabs.get(id)===tab&&state.current===id&&state.view==='terminal')return;
-   event.preventDefault();event.stopImmediatePropagation();
-  };
-  for(const type of ['keydown','keypress','keyup','beforeinput','input','paste','compositionstart','compositionupdate','compositionend'])
-   area.addEventListener(type,guardInteraction,true);
-  area.addEventListener('paste',event=>handlePaste(event,id,tab),true);
   terminal.onData(data=>{
    if(!connected())return;
    const ws=tab.ws;
@@ -273,7 +293,7 @@ function createTab(){
 
 async function reconnectActive(){
  const id=state.current,tab=state.tabs.get(id);
- if(state.view!=='terminal'||!tab||tab.checkingAccess||!['Failed','Disconnected'].includes(tab.status))return;
+ if(state.view!=='terminal'||!tab||tab.serial||tab.checkingAccess||!['Failed','Disconnected'].includes(tab.status))return;
  tab.checkingAccess=true;updateSelection();
  try{
   await load();
@@ -287,7 +307,7 @@ async function reconnectActive(){
 function closeTab(id){
  const tab=state.tabs.get(id);if(!tab)return;
  const wasActive=state.current===id;state.tabs.delete(id);
- try{tab.ws.close();}catch{}
+ try{tab.cancelSerial?.();tab.ws.close();}catch{}
  tab.terminal.dispose();tab.container.remove();
  if(wasActive){state.current=null;state.selected=null;closeFiles();selectIdentity(null);if(state.tabs.size)activate(state.tabs.keys().next().value);else renderTabs();}else renderTabs();
 }

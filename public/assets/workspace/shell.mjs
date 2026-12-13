@@ -3,6 +3,7 @@ import {state,hostFor,hasCapability} from './state.mjs';
 import {renderMetrics} from './telemetry.mjs';
 import {activate,updateConnectionDetails,updateTerminalPaste,updateTerminalKeys,reconnectActive} from './terminal.mjs';
 import {browse,resetFilePane,updateFileControls} from './files.mjs';
+import {syncSerialAction} from './serial.mjs';
 import {updateRecovery} from './recovery.mjs';
 import {refreshMyKeys} from './account.mjs';
 
@@ -17,7 +18,7 @@ function showView(view){
 $('accountButton').onclick=()=>showView('account');$('backWorkspace').onclick=()=>showView('terminal');
 function connectedTab(){
  const tab=state.tabs.get(state.current);
- return tab?.status==='Connected'&&tab.sessionId&&tab.ws.readyState===WebSocket.OPEN?tab:null;
+ return !tab?.serial&&tab?.status==='Connected'&&tab.sessionId&&tab.ws.readyState===WebSocket.OPEN?tab:null;
 }
 function closeFiles(){
  state.filesOpen=false;state.fileSession=null;state.browseSequence++;resetFilePane();$('uploadFile').value='';
@@ -28,12 +29,15 @@ function closeFiles(){
 function updateSelection(){
  const tab=connectedTab(),available=!!tab&&state.view==='terminal',filesAvailable=available&&hasCapability(tab.identity,'sftp:read');
  if(!filesAvailable||state.fileSession&&state.fileSession!==tab.sessionId){if(state.filesOpen||state.fileSession)closeFiles();}
+ const active=state.tabs.get(state.current);
+ $('workspace').classList.toggle('serial-selected',!!active?.serial);
+ $('toggleFiles').hidden=!!active?.serial;
  $('toggleFiles').disabled=!filesAvailable;
  updateFileControls();
  $('fileConnection').textContent=tab?.label||'No connected session';
- const active=state.tabs.get(state.current),i=state.identities.find(i=>i.id===active?.identity),h=i&&hostFor(i.host_id);
+ const i=state.identities.find(i=>i.id===active?.identity),h=i&&hostFor(i.host_id);
  $('sessionEndpoint').textContent=available&&h?h.address+':'+h.port:'';
- $('reconnect').hidden=!active||!['Failed','Disconnected'].includes(active.status);$('reconnect').disabled=!!active?.checkingAccess;updateConnectionDetails();updateTerminalPaste();updateTerminalKeys();updateRecovery();renderMetrics();
+ syncSerialAction();$('reconnect').hidden=!active||active.serial||!['Failed','Disconnected'].includes(active.status);$('reconnect').disabled=!!active?.checkingAccess;updateConnectionDetails();updateTerminalPaste();updateTerminalKeys();updateRecovery();renderMetrics();
 }
 $('toggleFiles').onclick=()=>{
  const tab=connectedTab();if(!tab||!hasCapability(tab.identity,'sftp:read'))return;
