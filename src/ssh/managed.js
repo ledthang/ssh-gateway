@@ -1,4 +1,5 @@
 'use strict';
+const {rollbackAndThrow}=require('../core/storage');
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {execFile}=require('node:child_process');
 const vault=require('./key-vault');
@@ -136,7 +137,7 @@ function install({db,DIR,one,many,exec,audit,webAuth,revokeIdentity,runCommand=r
    fail('SSH test failed. Check connectivity, sshd configuration and remote account access.',422);
   }finally{runtime?.cleanup();trust?.cleanup();}
  }
- function transaction(fn){db.exec('BEGIN IMMEDIATE');try{const v=fn();db.exec('COMMIT');return v;}catch(e){db.exec('ROLLBACK');throw e;}}
+ function transaction(fn){db.exec('BEGIN IMMEDIATE');try{const v=fn();db.exec('COMMIT');return v;}catch(e){rollbackAndThrow(db,e);}}
  function assertEnable(id){const r=one('SELECT status FROM managed_ssh WHERE identity_id=?',id);if(r&&r.status!=='active')fail('Complete managed SSH setup before enabling this account',409);}
  function metadata(){return many('SELECT m.identity_id,m.status,m.pending_key IS NOT NULL AS rotating FROM managed_ssh m JOIN identities i ON i.id=m.identity_id WHERE i.archived=0');}
  async function handle(route,data,actor){
