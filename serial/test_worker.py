@@ -10,6 +10,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import Mock
 
 from serial.worker import BUFFER_SIZE, Worker
 
@@ -25,6 +26,24 @@ def read_exact(read, size):
 
 
 class LocalBoundaries(unittest.TestCase):
+    def test_recv_timeout_returns_invalid_without_opening_device(self):
+        worker = Worker("/tmp/example-serial.sock", "/dev/null", "example", "115200", 1)
+        peer = Mock()
+        peer.recv.side_effect = [b"O", TimeoutError()]
+        worker.open_device = Mock()
+        worker.handle(None, peer)
+        peer.sendall.assert_called_once_with(b"INVALID\n")
+        worker.open_device.assert_not_called()
+
+    def test_disconnect_during_hello_does_not_open_device(self):
+        worker = Worker("/tmp/example-serial.sock", "/dev/null", "example", "115200", 1)
+        peer = Mock()
+        peer.recv.side_effect = ConnectionResetError()
+        worker.open_device = Mock()
+        worker.handle(None, peer)
+        peer.sendall.assert_not_called()
+        worker.open_device.assert_not_called()
+
     def test_private_directory_and_configuration(self):
         with tempfile.TemporaryDirectory() as directory:
             parent = Path(directory)

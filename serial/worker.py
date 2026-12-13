@@ -32,7 +32,11 @@ def receive_hello(peer):
         if remaining <= 0:
             break
         peer.settimeout(remaining)
-        char = peer.recv(1)
+        try:
+            char = peer.recv(1)
+        except TimeoutError:
+            # The same deadline can expire inside recv(), not just before it.
+            return None
         if not char:
             break
         line.extend(char)
