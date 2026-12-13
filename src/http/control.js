@@ -1,6 +1,6 @@
 'use strict';
 const statusRoutes=new Map([
- ['/api/state','web:read'],['/api/auth/logout',null],['/api/auth/me',null],['/api/auth/session',null],
+ ['/api/state','web:read'],['/api/workspace/state','web:read'],['/api/auth/logout',null],['/api/auth/me',null],['/api/auth/session',null],
  ['/api/console/cancel','ssh:connect'],['/api/jobs/cancel','agents:manage'],['/api/keys/revoke','users:manage'],['/api/leases/revoke','agents:manage'],['/api/toggle','hosts:manage'],['/api/users/update','users:manage'],['/api/users/reset','users:manage'],['/api/users/grant','users:manage'],['/api/hosts/share','web:read'],['/api/groups/member','users:manage'],['/api/managed-ssh/revoke','hosts:manage']
 ]);
 function reservedControl(pathname,req,auth){
