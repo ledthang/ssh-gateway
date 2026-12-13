@@ -3,6 +3,64 @@ import {state,notice,api,identity,hostFor} from './state.mjs';
 import {showView,closeFiles,updateSelection} from './shell.mjs';
 import {selectIdentity} from './explorer.mjs';
 import {renderMetrics,requestMetrics} from './telemetry.mjs';
+import {connectionFailure,nativeSshCommand} from './terminal-diagnostics.mjs';
+
+const diagnostics=$('connectionDiagnostics');
+let detailsTab=null;
+function detailsContext(){
+ const tab=state.tabs.get(state.current);
+ if(state.view!=='terminal'||!tab?.failure)return null;
+ const account=state.identities.find(({id})=>id===tab.identity);
+ if(!account?.enabled||!account.capabilities.includes('ssh:connect')||account.host_id!==tab.hostId)return null;
+ const host=hostFor(account.host_id);
+ if(!host?.enabled)return null;
+ const command=nativeSshCommand(account,host);
+ return {tab,command:tab.failure.stage!=='host_trust'&&command===tab.attemptCommand?command:null};
+}
+function clearDetails(){
+ $('connectionTarget').textContent='';
+ $('connectionFailure').value='';
+ $('nativeSshCommand').value='';
+ $('connectionCopyStatus').textContent='';
+ $('nativeSshDetails').hidden=true;
+}
+function updateConnectionDetails(){
+ const context=detailsContext();
+ $('connectionDetails').hidden=!context;
+ if(!diagnostics.open)return;
+ if(!context||context.tab!==detailsTab){clearDetails();diagnostics.close();return;}
+ const {tab,command}=context;
+ $('connectionTarget').textContent=tab.label;
+ $('connectionFailure').value=tab.failure.label+': '+tab.failure.message;
+ $('nativeSshDetails').hidden=!command;
+ $('nativeSshCommand').value=command||'';
+}
+diagnostics.addEventListener('close',()=>{if(!diagnostics.open){detailsTab=null;clearDetails();}});
+$('connectionDetails').onclick=()=>{
+ const context=detailsContext();if(!context||diagnostics.open)return;
+ detailsTab=context.tab;clearDetails();diagnostics.showModal();updateConnectionDetails();
+};
+async function copyDetails(field,command=false){
+ const context=detailsContext();
+ if(!diagnostics.open||!context||context.tab!==detailsTab||command&&!context.command){updateConnectionDetails();return;}
+ const input=$(field),value=command?context.command:context.tab.failure.label+': '+context.tab.failure.message;
+ try{
+  await navigator.clipboard.writeText(value);
+  if(diagnostics.open&&detailsTab===context.tab)$('connectionCopyStatus').textContent='Copied.';
+ }catch{
+  if(diagnostics.open&&detailsTab===context.tab){input.focus();input.select();$('connectionCopyStatus').textContent='Copy the selected text manually.';}
+ }
+}
+$('copyConnectionFailure').onclick=()=>void copyDetails('connectionFailure');
+$('copyNativeSsh').onclick=()=>void copyDetails('nativeSshCommand',true);
+
+function failTab(tab,stage,fromGateway=false){
+ if(!tab.failure||fromGateway&&!tab.failureFromGateway){
+  tab.failure=connectionFailure(stage);tab.failureFromGateway=fromGateway;
+  tab.terminal.writeln('\r\n\x1b[31m'+tab.failure.message+'\x1b[0m');
+ }
+ tab.status='Failed';renderTabs();
+}
 
 function makeTabLabel(id,label){
  const wrapper=node('div');wrapper.className='tab'+(state.current===id?' active':'');
@@ -34,28 +92,29 @@ async function createTab(){
   const terminal=new Terminal({cursorBlink:true,convertEol:false,scrollback:2000,
    theme:{background:'#101212',foreground:'#e4e7e5'},fontSize:13});
   const fit=new FitAddon.FitAddon();terminal.loadAddon(fit);terminal.open(area);
-  const tab={identity:user.id,label:host.name+' / '+user.username,status:'Connecting',container:area,terminal,fit,ws:{readyState:0,close:()=>{}}};
+  const tab={identity:user.id,hostId:host.id,attemptCommand:nativeSshCommand(user,host),label:host.name+' / '+user.username,status:'Connecting',container:area,terminal,fit,ws:{readyState:0,close:()=>{}}};
   state.tabs.set(id,tab);activate(id);terminal.writeln('\x1b[36mConnecting to '+host.name+'...\x1b[0m');
   const ticket=await api('/api/terminal/ticket',{identity_id:user.id,cols:terminal.cols,rows:terminal.rows});
   if(!state.tabs.has(id))return;
   const protocol=location.protocol==='https:'?'wss:':'ws:';
   const ws=new WebSocket(protocol+'//'+location.host+'/ws/terminal',['ssh-gateway','sgt.'+ticket.ticket]);
   tab.ws=ws;
-  ws.onopen=()=>resizeTab(tab);
+  let socketOpened=false;
+  ws.onopen=()=>{socketOpened=true;resizeTab(tab);};
   ws.onmessage=event=>{
    if(!state.tabs.has(id))return;
    try{const data=JSON.parse(event.data);
     if(data.type==='data')terminal.write(data.data);
     if(data.type==='ready'){tab.sessionId=data.session_id;tab.status='Connected';renderTabs();requestMetrics();terminal.writeln('\r\n\x1b[32mConnected.\x1b[0m');}
     if(data.type==='telemetry'){tab.telemetry=data.metrics||null;tab.telemetryReceived=Date.now();tab.telemetryUnavailable=!!data.unavailable;if(state.current===id)renderMetrics();}
-    if(data.type==='error'){tab.status='Failed';renderTabs();terminal.writeln('\r\n\x1b[31m'+data.message+'\x1b[0m');}
+    if(data.type==='error')failTab(tab,data.stage==='browser'?'unknown':data.stage,true);
    }catch{terminal.writeln('\r\nInvalid terminal event');}
   };
-  ws.onclose=()=>{if(!state.tabs.has(id))return;if(tab.status!=='Failed')tab.status='Disconnected';renderTabs();terminal.writeln('\r\n\x1b[33m[SSH disconnected]\x1b[0m');};
-  ws.onerror=()=>{if(!state.tabs.has(id))return;tab.status='Failed';renderTabs();terminal.writeln('\r\n\x1b[31m[WebSocket error]\x1b[0m');};
+  ws.onclose=()=>{if(!state.tabs.has(id))return;if(tab.status==='Connecting')failTab(tab,socketOpened?'unknown':'browser');else if(tab.status!=='Failed')tab.status='Disconnected';renderTabs();terminal.writeln('\r\n\x1b[33m[SSH disconnected]\x1b[0m');};
+  ws.onerror=()=>{if(!state.tabs.has(id))return;failTab(tab,socketOpened?'unknown':'browser');};
   terminal.onData(data=>{if(ws.readyState===WebSocket.OPEN)ws.send(JSON.stringify({type:'input',data}));});
   terminal.onResize(()=>resizeTab(tab));
- }catch(error){if(id&&state.tabs.has(id)){const tab=state.tabs.get(id);tab.status='Failed';renderTabs();tab.terminal.writeln('\r\nConnection failed: '+error.message);}notice(error.message,true);}
+ }catch(error){if(id&&state.tabs.has(id))failTab(state.tabs.get(id),'gateway');else if(!id)notice(error.message,true);}
 }
 function closeTab(id){
  const tab=state.tabs.get(id);if(!tab)return;
@@ -67,4 +126,4 @@ function closeTab(id){
 
 const terminalResize=new ResizeObserver(()=>{if(state.view!=='terminal')return;const tab=state.tabs.get(state.current);if(tab){tab.fit.fit();resizeTab(tab);}});terminalResize.observe($('terminalArea'));
 
-export {activate,createTab,closeTab,renderTabs};
+export {activate,createTab,closeTab,renderTabs,updateConnectionDetails};

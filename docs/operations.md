@@ -16,7 +16,7 @@ Restore to an empty private volume with original owner (UID 10001 in the image) 
 
 ## Terminal connection diagnostics
 
-A failed SSH terminal attempt reports a fixed message for a known stage: gateway admission/configuration, DNS, TCP connect, host trust, authentication or terminal startup/channel. Ambiguous handshake or socket failures remain unknown. These observations come from the gateway and do not establish reachability from your own client. Host-trust failures require normal fingerprint verification; do not bypass pinning. The terminal error frame does not include raw dependency errors or private paths.
+A failed SSH terminal attempt reports a fixed message for a known stage: gateway admission/configuration, DNS, TCP connect, host trust, authentication or terminal startup/channel. Ambiguous handshake or socket failures remain unknown. A WebSocket that never opens is reported separately as a browser-to-gateway failure. Device-to-host reachability is not tested. Open **Details** on the failed tab to copy the fixed diagnostic, which excludes gateway logs, private paths, and credentials. **Copy SSH command** is available for valid metadata on the authorized connection; use your own SSH credential and an independently reachable network. Host-trust failures withhold the command and require independent fingerprint verification. These controls never reconnect or probe the host.
 
 ## Upgrade and rollback
 
