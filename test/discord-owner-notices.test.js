@@ -42,3 +42,31 @@ test('owner-notice mode disables old settings and refuses external decisions aft
   assert.equal(service.authorizedDecision({revision:3,channel_id:channel,user_id:2,discord_id:person}),false);
  }finally{if(service)await service.shutdown();db.close();}
 });
+
+test('owner notice scan advances past a full ineligible page with tied timestamps',()=>{
+ const {DatabaseSync}=require('node:sqlite');
+ const db=new DatabaseSync(':memory:'),install=discord.install;let options;
+ discord.install=value=>{options=value;return {};};
+ try{
+  db.exec("CREATE TABLE jobs(id TEXT PRIMARY KEY,created INTEGER,expires INTEGER,status TEXT,agent_id INTEGER,identity_id INTEGER,request_binding TEXT); CREATE TABLE identities(id INTEGER PRIMARY KEY,host_id INTEGER); CREATE TABLE host_ownership(host_id INTEGER PRIMARY KEY,owner_id INTEGER); CREATE TABLE discord_deliveries(job_id TEXT PRIMARY KEY); INSERT INTO identities VALUES(1,1),(2,2); INSERT INTO host_ownership VALUES(1,2),(2,3)");
+  const created=Date.now()-5000,expires=Date.now()+60000;
+  const add=db.prepare("INSERT INTO jobs VALUES(?,?,?,'pending',?,?,'fixture-binding')");
+  for(let i=0;i<100;i++)add.run('a-'+String(i).padStart(3,'0'),created,expires,1,1);
+  add.run('b-delivered',created,expires,2,1);
+  add.run('b-foreign',created,expires,2,2);
+  add.run('b-eligible',created,expires,2,1);
+  db.exec("INSERT INTO discord_deliveries VALUES('b-delivered')");
+  let checked=0;
+  createDiscordBridge({one:(sql,...args)=>db.prepare(sql).get(...args),many:(sql,...args)=>db.prepare(sql).all(...args),humanAdmin:()=>true,allowed:()=>({mode:'temporary'}),validJob:()=>true,reviewOwner:agent=>{checked++;return agent===2;},err:()=>{throw Error('denied');}});
+  const config={enabled:true,revision:1,approvers:[{user_id:2}]};
+  assert.deepEqual(options.pendingJobs(config),[]);
+  assert.equal(checked,100);
+  assert.deepEqual(options.pendingJobs(config),[{id:'b-eligible'}]);
+  assert.equal(checked,101);
+  // The scan wraps rather than permanently skipping a job that later becomes eligible.
+  db.exec("UPDATE jobs SET agent_id=2 WHERE id='a-000'");
+  assert.deepEqual(options.pendingJobs(config),[{id:'a-000'}]);
+  // A settings change restarts the cursor from the new audience's beginning.
+  assert.deepEqual(options.pendingJobs({...config,revision:2,approvers:[{user_id:3}]}),[{id:'b-foreign'}]);
+ }finally{discord.install=install;db.close();}
+});
