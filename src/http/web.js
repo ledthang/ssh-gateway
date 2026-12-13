@@ -54,14 +54,14 @@ const server=configureListener(http.createServer(listenerOptions,async(req,res)=
    if(!webAuth.csrf(current,req))return send(res,403,{error:'Invalid CSRF token'});
    actor=current;
   }
-  if(pathname==='/api/auth/logout'){if(req.method!=='POST')return send(res,405,{error:'POST required'});getWebFeatures().revokeCredential(actor);audit(actorName(actor),'web.logout',actor.id);return send(res,200,webAuth.logout(res,actor));}
+  if(pathname==='/api/auth/logout'){if(req.method!=='POST')return send(res,405,{error:'POST required'});getWebFeatures().revokeCredential(actor);const result=webAuth.logout(res,actor);audit(actorName(actor),'web.logout',actor.id);return send(res,200,result);}
   if(pathname==='/api/auth/me')return send(res,200,webAuth.read(actor,pathname));
   if(pathname==='/api/auth/session'&&req.method==='GET')return send(res,200,webAuth.rotateCsrf(actor));
-  if(pathname==='/api/auth/password'){if(req.method!=='POST')return send(res,405,{error:'POST required'});const result=webAuth.api(actor,pathname,data,()=>audit(actorName(actor),'web.password.change',actor.id));getWebFeatures().revokeUserSessions(actor.id);return send(res,200,result);}
+  if(pathname==='/api/auth/password'){if(req.method!=='POST')return send(res,405,{error:'POST required'});const result=webAuth.api(actor,pathname,data,()=>audit(actorName(actor),'web.password.change',actor.id));getWebFeatures().revokeUserSessions(actor.id,actorName(actor));return send(res,200,result);}
   if(pathname==='/api/auth/mfa/start'||pathname==='/api/auth/mfa/confirm'){
    if(req.method!=='POST')return send(res,405,{error:'POST required'});
    const result=webAuth.api(actor,pathname,data);
-   if(pathname.endsWith('/confirm')){getWebFeatures().revokeUserSessions(actor.id);audit('user:'+actor.id,'web.mfa.enrolled',actor.id);}
+   if(pathname.endsWith('/confirm')){getWebFeatures().revokeUserSessions(actor.id,actorName(actor));audit('user:'+actor.id,'web.mfa.enrolled',actor.id);}
    return send(res,200,result);
   }
   if(webAuth.mfaRequired(actor.id))return send(res,403,{error:'Administrator authenticator enrollment required'});
@@ -70,9 +70,9 @@ const server=configureListener(http.createServer(listenerOptions,async(req,res)=
   if(pathname.startsWith('/api/users')||pathname.startsWith('/api/groups')||pathname.startsWith('/api/keys')){
    const result=req.method==='GET'?webAuth.read(actor,pathname+url.search):webAuth.api(actor,pathname,data,()=>audit(actorName(actor),'web.identity.'+pathname.slice(5),data.id??data.user_id??data.username??''));
    // Disabling an account or changing its privileges disconnects live SSH sessions.
-   if(req.method==='POST'&&pathname==='/api/keys/revoke')getWebFeatures().revokeCredential({source:'key',key_id:data.id});
-   if(req.method==='POST'&&['/api/users/update','/api/users/reset'].includes(pathname))getWebFeatures().revokeUserSessions(data.id);
-   if(req.method==='POST'&&['/api/users/grant','/api/groups/member'].includes(pathname))getWebFeatures().revokeUserSessions(null);
+   if(req.method==='POST'&&pathname==='/api/keys/revoke')getWebFeatures().revokeCredential({source:'key',key_id:data.id},actorName(actor));
+   if(req.method==='POST'&&['/api/users/update','/api/users/reset'].includes(pathname))getWebFeatures().revokeUserSessions(data.id,actorName(actor));
+   if(req.method==='POST'&&['/api/users/grant','/api/groups/member'].includes(pathname))getWebFeatures().revokeUserSessions(null,actorName(actor));
    return send(res,200,result);
   }
   const scope=pathname.startsWith('/api/sftp/')?(pathname==='/api/sftp/list'||pathname==='/api/sftp/stat'||pathname==='/api/sftp/download'?'sftp:read':'sftp:write'):

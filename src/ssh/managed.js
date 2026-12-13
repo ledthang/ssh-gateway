@@ -111,9 +111,9 @@ function install({db,DIR,one,many,exec,audit,webAuth,revokeIdentity,runCommand=r
    if(!host||typeof data.username!=='string'||!/^[a-z_][a-z0-9_-]{0,31}$/.test(data.username))fail('Choose a host and a valid SSH username');
    if(one('SELECT id FROM identities WHERE host_id=? AND username=?',host.id,data.username))fail('SSH account already exists; open its setup or rotation action',409);
    const key=generate();let id;
-   try{id=transaction(()=>{const id=Number(exec('INSERT INTO identities(host_id,username,key_path,enabled) VALUES(?,?,?,0)',host.id,data.username,privatePath(key)).lastInsertRowid);exec('INSERT INTO managed_ssh(identity_id,active_key) VALUES(?,?)',id,key);return id;});}
+   try{id=transaction(()=>{const id=Number(exec('INSERT INTO identities(host_id,username,key_path,enabled) VALUES(?,?,?,0)',host.id,data.username,privatePath(key)).lastInsertRowid);exec('INSERT INTO managed_ssh(identity_id,active_key) VALUES(?,?)',id,key);audit('user:'+actor.id,'ssh.key.generate',id);return id;});}
    catch(e){fs.rmSync(folder(key),{recursive:true,force:true});throw e;}
-   audit('user:'+actor.id,'ssh.key.generate',id);return keyDetails(state(id));
+   return keyDetails(state(id));
   }
   const id=data.id;if(!Number.isSafeInteger(id)||id<1)fail('Invalid account');
   if(locks.has(id)||locks.size>=4)fail('An SSH setup operation is in progress; retry shortly',409);
@@ -124,30 +124,30 @@ function install({db,DIR,one,many,exec,audit,webAuth,revokeIdentity,runCommand=r
    if(action==='rotate'){
     if(t.status!=='active'||t.pending_key)fail('Account must be active with no pending rotation',409);
     key=generate();
-    try{fs.copyFileSync(knownPath(t.active_key),knownPath(key),fs.constants.COPYFILE_EXCL);fs.chmodSync(knownPath(key),0o600);exec('UPDATE managed_ssh SET pending_key=?,verified=0 WHERE identity_id=?',key,id);}
+    try{fs.copyFileSync(knownPath(t.active_key),knownPath(key),fs.constants.COPYFILE_EXCL);fs.chmodSync(knownPath(key),0o600);transaction(()=>{exec('UPDATE managed_ssh SET pending_key=?,verified=0 WHERE identity_id=?',key,id);audit('user:'+actor.id,'ssh.key.rotate.begin',id);});}
     catch(e){fs.rmSync(folder(key),{recursive:true,force:true});throw e;}
-    audit('user:'+actor.id,'ssh.key.rotate.begin',id);return keyDetails(state(id));
+    return keyDetails(state(id));
    }
    if(action==='revoke'){
     if(t.status==='revoked')fail('Account already revoked',409);
     const old=publicKey(t.active_key),pending=t.pending_key?publicKey(t.pending_key):null;
-    transaction(()=>{exec('UPDATE identities SET enabled=0 WHERE id=?',id);exec("UPDATE managed_ssh SET status='revoked',verified=0,pending_key=NULL WHERE identity_id=?",id);});
-    revokeIdentity(id);removePrivate(t.active_key);removePrivate(t.pending_key);
-    audit('user:'+actor.id,'ssh.key.revoke',id);return {public_key:old,pending_public_key:pending};
+    transaction(()=>{exec('UPDATE identities SET enabled=0 WHERE id=?',id);exec("UPDATE managed_ssh SET status='revoked',verified=0,pending_key=NULL WHERE identity_id=?",id);revokeIdentity(id,'user:'+actor.id);audit('user:'+actor.id,'ssh.key.revoke',id);});
+    removePrivate(t.active_key);removePrivate(t.pending_key);
+    return {public_key:old,pending_public_key:pending};
    }
    if(action==='cancel-rotation'){
     if(!t.pending_key)fail('No pending rotation',409);
-    const old=publicKey(t.pending_key);exec('UPDATE managed_ssh SET pending_key=NULL,verified=0 WHERE identity_id=?',id);removePrivate(t.pending_key);
-    audit('user:'+actor.id,'ssh.key.rotate.cancel',id);return {public_key:old};
+    const old=publicKey(t.pending_key);transaction(()=>{exec('UPDATE managed_ssh SET pending_key=NULL,verified=0 WHERE identity_id=?',id);audit('user:'+actor.id,'ssh.key.rotate.cancel',id);});removePrivate(t.pending_key);
+    return {public_key:old};
    }
    if(action==='regenerate'){
     if(t.status!=='revoked')fail('Only revoked accounts can be regenerated',409);
     key=generate();
     try{transaction(()=>{
      exec('UPDATE identities SET key_path=?,enabled=0 WHERE id=?',privatePath(key),id);
-     exec("UPDATE managed_ssh SET active_key=?,pending_key=NULL,status='draft',verified=0 WHERE identity_id=?",key,id);
+     exec("UPDATE managed_ssh SET active_key=?,pending_key=NULL,status='draft',verified=0 WHERE identity_id=?",key,id);audit('user:'+actor.id,'ssh.key.regenerate',id);
     });}catch(e){fs.rmSync(folder(key),{recursive:true,force:true});throw e;}
-    audit('user:'+actor.id,'ssh.key.regenerate',id);return keyDetails(state(id));
+    return keyDetails(state(id));
    }
    if(t.status==='revoked')fail('Account has been revoked',409);
    if(t.status==='active'&&!t.pending_key)fail('Account already active; start rotation to change its key',409);
@@ -161,22 +161,23 @@ function install({db,DIR,one,many,exec,audit,webAuth,revokeIdentity,runCommand=r
     const match=rows.find(r=>r.fingerprint===data.fingerprint);
     if(!match)fail('Fingerprint does not match the host. Verify it through your existing trusted SSH session.',422);
     fs.writeFileSync(knownPath(key),lookup(t)+' '+match.type+' '+match.blob+'\n',{mode:0o600,flag:'wx'});
-    audit('user:'+actor.id,'ssh.host.pin',id);return keyDetails(state(id));
+    try{audit('user:'+actor.id,'ssh.host.pin',id);}catch(error){fs.rmSync(knownPath(key),{force:true});throw error;}return keyDetails(state(id));
    }
    if(action==='test'||action==='activate'){
     if(action==='activate'&&(!t.verified||Date.now()-t.verified>600000))fail('Run a successful connection test first',409);
     exec('UPDATE managed_ssh SET verified=0 WHERE identity_id=?',id);
     await test(t,key);ensureActor(actor);assertUnchanged(t,0);
-    if(action==='test'){exec('UPDATE managed_ssh SET verified=? WHERE identity_id=?',Date.now(),id);audit('user:'+actor.id,'ssh.key.test',id);return keyDetails(state(id));}
+    if(action==='test'){transaction(()=>{exec('UPDATE managed_ssh SET verified=? WHERE identity_id=?',Date.now(),id);audit('user:'+actor.id,'ssh.key.test',id);});return keyDetails(state(id));}
     const rotating=!!t.pending_key,old=rotating?publicKey(t.active_key):null;
     if(!rotating&&!t.host_enabled&&data.enable_host!==true)fail('Confirm enabling the host before activating its account',409);
     transaction(()=>{
      if(!rotating&&data.enable_host===true)exec('UPDATE hosts SET enabled=1 WHERE id=?',t.host_id);
      exec('UPDATE identities SET key_path=?,enabled=? WHERE id=?',privatePath(key),rotating?t.enabled:1,id);
      exec("UPDATE managed_ssh SET active_key=?,pending_key=NULL,status='active',verified=? WHERE identity_id=?",key,Date.now(),id);
+     if(rotating)revokeIdentity(id,'user:'+actor.id);
+     audit('user:'+actor.id,rotating?'ssh.key.rotate.finish':'ssh.key.activate',id);
     });
-    if(rotating){revokeIdentity(id);removePrivate(t.active_key);}
-    audit('user:'+actor.id,rotating?'ssh.key.rotate.finish':'ssh.key.activate',id);
+    if(rotating)removePrivate(t.active_key);
     return {id,active:true,retired_public_key:old};
    }
    fail('Unknown managed SSH action',404);
