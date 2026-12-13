@@ -534,7 +534,19 @@ test('one account/group grant authorizes multiple scoped keys without per-key gr
  for(const k of [k1,k2]){assert.equal(allowed(k.agent_id,i)?.mode,'temporary');assert.equal(leased(k.agent_id,i),false);adminAPI('POST','/api/leases',{agent_id:k.agent_id,identity_id:i,minutes:5});}
  assert.equal(db.prepare('SELECT COUNT(*) n FROM grants WHERE agent_id IN (?,?)').get(k1.agent_id,k2.agent_id).n,0);
  const job=request(k1.agent_id,i,'systemctl restart example.service');assert.equal(job.status,'pending_approval');
+ // Removing one grant source must not revoke authority provided by another.
+ const share=(enabled,capabilities)=>server.auth.api(adminAccount,'/api/users/grant',{subject_type:'user',subject_id:owner.id,identity_id:i,enabled,capabilities});
+ share(true,['mcp:call']);
  server.auth.api(adminAccount,'/api/groups/member',{user_id:owner.id,group_id:group.id,enabled:false});
+ for(const k of [k1,k2]){assert.equal(allowed(k.agent_id,i)?.mode,'temporary');assert.equal(leased(k.agent_id,i),true);}
+ assert.equal(tool({id:k1.agent_id},'get_job',{job_id:job.job_id}).status,'pending');
+ const scoped=server.auth.api(adminAccount,'/api/keys/create',{user_id:owner.id,name:'web-only',scopes:['web:read'],expires_days:1});
+ assert.equal(scoped.agent_id,null);
+ const principal={...server.auth.user(owner.id),source:'key',scopes:['web:read']};
+ assert.equal(server.auth.canIdentity(principal,i,'mcp:call'),false);
+ assert.equal(server.auth.canIdentity({...principal,scopes:['mcp:call']},i,'mcp:call'),true);
+ assert.equal(server.auth.canIdentity({...principal,scopes:['ssh:connect']},i,'ssh:connect'),false);
+ share(false);
  for(const k of [k1,k2]){assert.equal(allowed(k.agent_id,i),null);assert.equal(leased(k.agent_id,i),false);}
  assert.equal(tool({id:k1.agent_id},'get_job',{job_id:job.job_id}).status,'denied');
  server.auth.api(adminAccount,'/api/groups/member',{user_id:owner.id,group_id:group.id,enabled:true});
