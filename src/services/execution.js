@@ -109,13 +109,19 @@ function approvalReuseOptions(job,target,now=Date.now()){
 }
 function describeApproval(job){
  if(retention.failed()||job.result_revoked||job.status==='revoked'||!validJob(job,allowed(job.agent_id,job.identity_id),job.status!=='pending'))
-  return {phase:'unavailable',source:null};
+  return {phase:'unavailable',source:null,reason:'access_unavailable'};
+ if(job.status==='expired'||(job.status==='pending'&&job.expires<=Date.now()))
+  return {phase:'closed',source:null,reason:'expired'};
  if(job.status==='pending'){
-  if(job.expires<=Date.now())return {phase:'closed',source:null};
   const config=activeReviews.get(job.id);
-  return {phase:config&&reviewer.unchanged(config)?'reviewer_in_progress':'waiting_for_owner',source:null};
+  if(config&&reviewer.unchanged(config))return {phase:'reviewer_in_progress',source:null,reason:'reviewer_processing'};
+  const review=one('SELECT reason FROM command_reviews WHERE job_id=?',job.id);
+  const reason=!review?'owner_required':review.reason==='provider_unavailable'?'reviewer_unavailable':
+   review.reason==='policy_changed'?'reviewer_decision_stale':'reviewer_referred';
+  return {phase:'waiting_for_owner',source:null,reason};
  }
- return {phase:'closed',source:approvalSources.has(job.approval_source)?job.approval_source:'unknown'};
+ const known=approvalSources.has(job.approval_source);
+ return {phase:'closed',source:known?job.approval_source:'unknown',reason:known?'decision_recorded':'no_recorded_decision'};
 }
 function aiReview(id){return stopping?Promise.resolve():track(reviewJob(id));}
 async function reviewJob(id) {

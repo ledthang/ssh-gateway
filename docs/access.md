@@ -50,7 +50,7 @@ Use POST /mcp on the dedicated listener, with an account-owned `sgk_` key and Au
 | get_approval_status | Same job fields plus bounded approval metadata |
 | cancel_job | Cancel own pending/queued/running job |
 
-The `approval` object from `get_approval_status` reports a phase (`reviewer_in_progress`, `waiting_for_owner`, `closed` or `unavailable`) and, after a recorded decision, its source (`built_in`, `remembered`, `ai_reviewer` or `human_webui`). Older jobs with no recorded provenance use `unknown`. The object does not include approver identities, command text or provider output. Poll the existing job `status` to distinguish execution outcomes.
+The `approval` object from `get_approval_status` reports a phase (`reviewer_in_progress`, `waiting_for_owner`, `closed` or `unavailable`) and, after a recorded decision, its source (`built_in`, `remembered`, `ai_reviewer` or `human_webui`). Older jobs with no recorded provenance use `unknown`. The `reason` is a fixed code: `reviewer_processing`, `owner_required`, `reviewer_unavailable`, `reviewer_referred`, `reviewer_decision_stale`, `expired`, `decision_recorded`, `no_recorded_decision` or `access_unavailable`. Treat `reviewer_unavailable` as a request for human review, not a denial or permission to submit again. The object does not include approver identities, command text or provider output. Poll the existing job `status` to distinguish execution outcomes.
 
 ```sh
 curl -fsS http://127.0.0.1:3001/mcp \
