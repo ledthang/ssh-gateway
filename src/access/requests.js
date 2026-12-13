@@ -1,4 +1,5 @@
 'use strict';
+const {rollbackAndThrow}=require('../core/storage');
 
 const {randomUUID}=require('node:crypto');
 const {canResolveAccess}=require('../approval/owner-inbox');
@@ -21,7 +22,7 @@ function install({db,one,webAuth,exec,audit,allowed,admit=()=>{}}){
  function transaction(fn){
   db.exec('BEGIN IMMEDIATE');
   try{const value=fn();db.exec('COMMIT');return value;}
-  catch(e){db.exec('ROLLBACK');throw e;}
+  catch(e){rollbackAndThrow(db,e);}
  }
  function expire(now){exec("UPDATE access_requests SET status='expired' WHERE status='pending' AND expires<=?",now);}
  function view(row){return {request_id:row.id,identity_id:row.identity_id,minutes:row.minutes,purpose:row.purpose,status:row.status,created:row.created,expires:row.expires};}
