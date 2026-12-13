@@ -6,12 +6,20 @@ process.env.DATA_DIR=dir;
 // Hold dispatch at the queue boundary. Decisions, transactions and resumed
 // dispatch all run through production code, without sleeps or a real SSH host.
 const service=require('../src/services/execution'),create=service.createExecution;
-let dispatch;
-const waiting=[];
+let queue;
+function pause(){
+ for(let n=0;n<4;n++)queue.running.set('fixture-slot-'+n,{a:-1,i:-1});
+}
+function release(){
+ for(let n=0;n<4;n++)queue.running.delete('fixture-slot-'+n);
+}
+async function dispatch(id){
+ release();
+ try{await queue.execute(id);}finally{pause();}
+}
 service.createExecution=deps=>{
- const execution=create(deps);
- dispatch=execution.execute;
- return {...execution,start:()=>{},execute:id=>waiting.push(id)};
+ queue=create(deps);
+ return {...queue,start:pause};
 };
 const {server,db,adminAPI,request,allowed,leased}=require('../server');
 service.createExecution=create;
@@ -25,7 +33,7 @@ function session(id){
   headers:{cookie:'sg_session='+cookie,'X-Csrf-Token':csrf,'Content-Type':'application/json'}};
 }
 test('owner handoff serializes decisions and invalidates queued work without affecting another host',async t=>{
- t.after(async()=>{await server.shutdown();if(server.listening)await new Promise(resolve=>server.close(resolve));db.close();fs.rmSync(dir,{recursive:true,force:true});});
+ t.after(async()=>{release();await server.shutdown();if(server.listening)await new Promise(resolve=>server.close(resolve));db.close();fs.rmSync(dir,{recursive:true,force:true});});
  run('UPDATE web_users SET must_change=0 WHERE id=1');
  db.exec(`INSERT INTO web_users(id,username,kind,role) VALUES
  (2,'owner','human','operator'),(3,'successor','human','operator'),(4,'fixture-service','service','operator')`);
@@ -60,10 +68,10 @@ test('owner handoff serializes decisions and invalidates queued work without aff
  assert.equal(await approve(first.j,next),403);
  assert.equal(await approve(first.j),200);
  assert.equal(state(first.j).status,'queued');
- assert.ok(waiting.includes(first.j));
  assert.equal(cached(first.i),1);
  const reused=request(agent,first.i,'fixture-command');
  assert.equal(reused.status,'queued');
+ assert.equal(state(reused.job_id).status,'queued');
  assert.equal(await transfer(first.h),200);
  assert.equal(cached(first.i),0);
  assert.equal(leased(agent,first.i),false);
@@ -82,12 +90,12 @@ test('owner handoff serializes decisions and invalidates queued work without aff
  assert.equal(await transfer(second.h),200);
  assert.equal(await approve(second.j),404);
  assert.equal(await approve(second.j,next),404);
- assert.ok(!waiting.includes(second.j));
+ assert.equal(state(second.j).approval_user,null);
  const race=fixture('race');
  const [decision,moved]=await Promise.all([approve(race.j),transfer(race.h)]);
  assert.equal(moved,200);
  assert.ok([200,404].includes(decision));
- assert.equal(waiting.includes(race.j),decision===200);
+ assert.equal(state(race.j).approval_user,decision===200?2:null);
  await dispatch(race.j);
  assert.equal(state(race.j).status,'denied');
  assert.equal(state(race.j).result_revoked,1);
