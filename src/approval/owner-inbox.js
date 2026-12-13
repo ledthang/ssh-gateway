@@ -16,7 +16,7 @@ function canResolveAccess({one,webAuth},actor,id){
 }
 
 // Read-only projection. A listed request is never authority to decide or execute.
-function ownerInbox({many,webAuth,allowed,validJob,describeApproval},actor){
+function ownerInbox({many,webAuth,allowed,validJob,describeApproval,approvalReuseOptions},actor){
  if(!webAuth.liveHuman(actor))throw Object.assign(Error('Live human session required'),{status:403});
  const now=Date.now();
  const fields='r.id,r.agent_id,r.identity_id,r.created,r.expires,h.name AS host,i.username AS account,u.username AS requester';
@@ -28,7 +28,7 @@ function ownerInbox({many,webAuth,allowed,validJob,describeApproval},actor){
  }
  return {
   commands:jobs.filter(r=>r.request_binding&&validJob(r,allowed(r.agent_id,r.identity_id),false))
-   .map(r=>({...summary(r),command:r.command,address:r.address,port:r.port,key:r.key_name,mode:r.access_mode,approval_phase:describeApproval(r).phase})),
+   .map(r=>({...summary(r),command:r.command,address:r.address,port:r.port,key:r.key_name,mode:r.access_mode,approval_phase:describeApproval(r).phase,reuse_options:approvalReuseOptions(r,allowed(r.agent_id,r.identity_id),now)})),
   access_requests:requests.filter(r=>allowed(r.agent_id,r.identity_id)?.mode==='temporary')
    .map(r=>({...summary(r),minutes:r.minutes,purpose:r.purpose}))
  };

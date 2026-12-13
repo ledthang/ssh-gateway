@@ -71,12 +71,21 @@ async function refreshRequests(payload){
     row.approval_phase==='waiting_for_owner'?'Waiting for host owner':'Review status unavailable';
    section.append(node('strong',row.account+'@'+row.host),node('p',phase),node('p',row.address+' port '+row.port),
     node('p',row.requester+' via '+row.key+' ('+row.mode+'). Expires '+new Date(row.expires).toLocaleString()+'.'),command);
-   for(const [label,approve] of [['Approve once',true],['Deny',false]]){
+   const actions=[{label:'Approve once',approve:true}];
+   if(row.reuse_options)actions.push(
+    {label:'Allow for 15 minutes',approve:true,reuse:'fifteen_minutes'},
+    {label:'Allow until lease ends',approve:true,reuse:'lease_end'}
+   );
+   actions.push({label:'Deny',approve:false});
+   for(const {label,approve,reuse} of actions){
     const button=node('button',label);button.type='button';
     button.onclick=async()=>{
      if(current!==generation||!requests.open)return;
-     if(approve&&!await UI.confirm('Run this command once?',row.account+'@'+row.host+' — '+row.command))return;
-     if(current===generation&&requests.open)void refreshRequests({job_id:row.id,approve});
+     const target=row.account+'@'+row.host+' — '+row.command;
+     const reuse_expires=reuse?row.reuse_options[reuse]:null;
+     const details=reuse?'Allow this exact command for the same key, SSH account and lease until '+new Date(reuse_expires).toLocaleString()+'. Target and command: '+target:target;
+     if(approve&&!await UI.confirm(reuse?label+'?':'Run this command once?',details))return;
+     if(current===generation&&requests.open)void refreshRequests({job_id:row.id,approve,...(reuse?{reuse,reuse_expires}:{})});
     };
     section.append(button,document.createTextNode(' '));
    }

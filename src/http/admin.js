@@ -1,7 +1,7 @@
 'use strict';
 const path=require('node:path');
 const {createHostLifecycle}=require('../services/host-lifecycle');
-function createAdminAPI({one,many,exec,audit,transaction,uuid,hash,err,str,num,webAuth,managed,target,activeAgent,allowed,humanAdmin,reviewOwner,destinationBinding,validJob,executionPolicies,clearStanding,revoke,revokeLease,invalidCommand,hardDenied,manualApproval,running,terminate,execute,cancelJob,revokeConsole,getWebFeatures,retention}){
+function createAdminAPI({one,many,exec,audit,transaction,uuid,hash,err,str,num,webAuth,managed,target,activeAgent,allowed,humanAdmin,reviewOwner,destinationBinding,validJob,executionPolicies,clearStanding,revoke,revokeLease,invalidCommand,hardDenied,manualApproval,approvalReuseOptions,running,terminate,execute,cancelJob,revokeConsole,getWebFeatures,retention}){
 const lifecycle=createHostLifecycle({one,many,exec,audit,transaction,str,num,err,managed,clearStanding,revoke,revokeConsole,getWebFeatures});
 const atomicRoutes=new Set(['/api/hosts','/api/hosts/transfer','/api/identities','/api/grants','/api/toggle','/api/leases','/api/leases/revoke']);
 function adminAPI(method,route,d,actor='admin',source=null){
@@ -165,14 +165,27 @@ function dispatch(method,route,d,actor,source){
   const approver=uid&&Number(uid[1]);
   if(!j.request_binding||!validJob(j,t,false)||!reviewOwner(j.agent_id,j.identity_id,approver,j.created))err('Independent host owner required',403);
   if(status==='queued'&&hardDenied(j.agent_id,j.identity_id,j.command))err('Command denied by policy',403);
-  if(status==='queued'&&j.access_mode==='standing'&&d.minutes!==undefined)err('Standing access approvals are one-shot');
+  const explicitReuse=d.reuse!==undefined||d.reuse_expires!==undefined;
+  if(explicitReuse&&(status!=='queued'||d.minutes!==undefined||!['fifteen_minutes','lease_end'].includes(d.reuse)||!Number.isSafeInteger(d.reuse_expires)))
+   err('Invalid approval duration');
+  const now=Date.now();
+  let reuseExpires=null;
+  if(status==='queued'&&(explicitReuse||d.minutes!==undefined)){
+   if(j.access_mode==='standing')err('Standing access approvals are one-shot');
+   if(t.username==='root')err('Root approvals are one-shot');
+   if(manualApproval(j.agent_id,j.identity_id))err('Manual policy requires a separate approval for each job',409);
+   const options=approvalReuseOptions(j,t,now);
+   if(!options)err('Approval cannot be reused',409);
+   if(explicitReuse){
+    if(d.reuse_expires<=now||d.reuse_expires>options[d.reuse]||(d.reuse==='lease_end'&&d.reuse_expires!==options.lease_end))
+     err('Approval expiry changed or passed; refresh and retry',409);
+    reuseExpires=d.reuse_expires;
+   }else reuseExpires=Math.min(now+num(d.minutes,1,240)*60000,options.lease_end);
+  }
    const changed=exec("UPDATE jobs SET status=?,standing_approver=?,approval_user=?,approval_source='human_webui' WHERE id=? AND status='pending' AND expires>?",status,j.access_mode==='standing'?approver:null,approver,id,Date.now());
    if(changed.changes!==1)err('Pending request not found or expired',409);
-   if(status==='queued'&&d.minutes!==undefined){
-    if(t.username==='root')err('Root approvals are one-shot');
-    if(manualApproval(j.agent_id,j.identity_id))err('Manual policy requires a separate approval for each job',409);
-    const minutes=num(d.minutes,1,240);
-    exec('INSERT INTO command_grants(agent_id,identity_id,command_hash,expires,lease_id,approval_user,destination_binding) VALUES(?,?,?,?,?,?,?) ON CONFLICT(agent_id,identity_id,command_hash) DO UPDATE SET expires=excluded.expires,lease_id=excluded.lease_id,approval_user=excluded.approval_user,destination_binding=excluded.destination_binding',j.agent_id,j.identity_id,hash(j.command),Math.min(Date.now()+minutes*60000,one('SELECT expires FROM leases WHERE id=?',j.lease_id).expires),j.lease_id,approver,destinationBinding(j.agent_id,t));
+   if(reuseExpires!==null){
+    exec('INSERT INTO command_grants(agent_id,identity_id,command_hash,expires,lease_id,approval_user,destination_binding) VALUES(?,?,?,?,?,?,?) ON CONFLICT(agent_id,identity_id,command_hash) DO UPDATE SET expires=excluded.expires,lease_id=excluded.lease_id,approval_user=excluded.approval_user,destination_binding=excluded.destination_binding',j.agent_id,j.identity_id,hash(j.command),reuseExpires,j.lease_id,approver,destinationBinding(j.agent_id,t));
    }
    audit(actor,'approval.'+status,id);
   });
