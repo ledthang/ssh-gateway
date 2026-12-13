@@ -3,7 +3,7 @@ const test=require('node:test'),assert=require('node:assert/strict');
 const {reservedControl,isGrowth}=require('../src/http/control');
 test('reserved capacity requires authenticated scoped administrator and CSRF',()=>{
  let actor=null,scope=true,csrf=true;
- const auth={authenticate:(_req,touch)=>{assert.equal(touch,false);return actor;},stillActive:()=>true,scope:()=>scope,csrf:()=>csrf};
+ const auth={authenticate:(_req,touch)=>{assert.equal(touch,false);return actor;},stillActive:()=>true,scope:()=>scope,csrf:()=>csrf,hasOwnedHost:()=>false};
  const req={method:'POST'};
  assert.equal(reservedControl('/api/auth/login',req,auth),false);
  assert.equal(reservedControl('/api/toggle',req,auth),false);
@@ -373,4 +373,56 @@ test('workspace inventory exposes owned and explicitly shared hosts without glob
   auth.api(admin,'/api/users/grant',{identity_id:i,subject_type:'user',subject_id:shared,enabled:false});
   assert.deepEqual((await state(sharedHeaders)).hosts,[]);
  }finally{if(app)await app.close();fs.rmSync(dir,{recursive:true,force:true});}
+});
+
+test('owner control survives ordinary HTTP saturation without consuming the final admin reserve',{timeout:20000},async()=>{
+ const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),http=require('node:http'),crypto=require('node:crypto');
+ const {createApplication}=require('../src/application'),{loadConfig}=require('../src/config');
+ const DIR=fs.mkdtempSync(path.join(os.tmpdir(),'owner-control-fixture-'));
+ const held=[];let app;
+ try{
+  app=createApplication(loadConfig({DATA_DIR:DIR}));const {server,db,adminAPI}=app;
+  db.exec("UPDATE web_users SET must_change=0 WHERE id=1; INSERT INTO web_users(username,kind,role,must_change) VALUES('fixture-owner','human','operator',0),('fixture-other','human','operator',0)");
+  const digest=value=>crypto.createHash('sha256').update(value).digest('hex');
+  const session=id=>{
+   const token=crypto.randomBytes(32).toString('base64url'),csrf=digest('ssh-gateway/csrf/v2:'+token);
+   db.prepare('INSERT INTO web_sessions VALUES(?,?,?,?)').run(digest(token),id,digest(csrf),Date.now()+60000);
+   return {cookie:'sg_session='+token,'x-csrf-token':csrf,'content-type':'application/json'};
+  };
+  const admin=session(1),owner=session(2),other=session(3);
+  const host=adminAPI('POST','/api/hosts',{name:'owner-fixture',address:'example.com'},'user:2').id;
+  const identity=adminAPI('POST','/api/identities',{host_id:host,username:'operator',key_path:'/fixture/key'}).id;
+  const foreignHost=adminAPI('POST','/api/hosts',{name:'foreign-fixture',address:'other.example.com'},'user:1').id;
+  const foreign=adminAPI('POST','/api/identities',{host_id:foreignHost,username:'operator',key_path:'/fixture/key'}).id;
+  const grant={identity_id:identity,subject_type:'user',subject_id:3,enabled:true,capabilities:['ssh:connect']};
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  const base='http://127.0.0.1:'+server.address().port;
+  const post=(route,headers,body)=>fetch(base+route,{method:'POST',headers,body:JSON.stringify(body)});
+  assert.equal((await post('/api/hosts/share',owner,grant)).status,200);
+  // Hold incomplete, bounded request bodies until the real listener reaches its ceiling.
+  async function saturate(count,route,headers={}){
+   let seen=0,listener;
+   const observed=new Promise(resolve=>{
+    listener=req=>{if(req.headers['x-fixture-hold']==='yes'&&++seen===count)resolve();};
+    server.on('request',listener);
+   });
+   try{
+    for(let i=0;i<count;i++){
+     const req=http.request(base+route,{method:'POST',agent:false,headers:{...headers,'content-type':'application/json','content-length':2,'x-fixture-hold':'yes'}},res=>res.resume());
+     req.on('error',()=>{});held.push(req);req.write('{');
+    }
+    await observed;
+   }finally{server.off('request',listener);}
+  }
+  await saturate(24,'/api/auth/login');
+  assert.equal((await fetch(base+'/api/workspace/state',{headers:other})).status,429);
+  assert.equal((await fetch(base+'/api/owner/inbox',{headers:owner})).status,200);
+  assert.equal((await post('/api/hosts/share',owner,{...grant,identity_id:foreign,enabled:false})).status,403);
+  assert.equal((await post('/api/hosts/share',{...owner,'x-csrf-token':'invalid'},{...grant,enabled:false})).status,429);
+  assert.equal((await post('/api/hosts/share',owner,{...grant,enabled:false})).status,200);
+  assert.equal(server.auth.hasIdentityPermission(3,identity,'ssh:connect'),false);
+  await saturate(4,'/api/hosts/share',owner);
+  assert.equal((await fetch(base+'/api/owner/inbox',{headers:owner})).status,429);
+  assert.equal((await fetch(base+'/api/state',{headers:admin})).status,200);
+ }finally{for(const req of held)req.destroy();if(app)await app.close();fs.rmSync(DIR,{recursive:true,force:true});}
 });
