@@ -8,6 +8,7 @@ const {createExecution}=require('./services/execution');
 const {createConsole}=require('./services/console');
 const {createAdminAPI}=require('./http/admin');
 const {createMcp}=require('./http/mcp');
+const {createSerialWeb}=require('./http/serial');
 const {createSerialAccess}=require('./services/serial-access');
 const {createRecovery}=require('./services/recovery');
 const {createWeb}=require('./http/web');
@@ -37,15 +38,16 @@ function createApplication(config=loadConfig()){
  const handleSettings=createSettingsHandler(shared);
  const recovery=createRecovery(shared);
  const serialAccess=createSerialAccess(shared);
- const server=createWeb({...shared,recovery,adminAPI,handleSettings,describeApproval:execution.describeApproval,approvalReuseOptions:execution.approvalReuseOptions,consoleAPI:consoleService.consoleAPI});
- webFeatures=require('./ssh/workspace').installWebFeatures(server,{managed,db,DIR,one,many,exec,audit,webAuth,retention,transaction:storage.transaction});
+ const serialWeb=createSerialWeb({...shared,serialAccess});
+ const server=createWeb({...shared,recovery,serialWeb,adminAPI,handleSettings,describeApproval:execution.describeApproval,approvalReuseOptions:execution.approvalReuseOptions,consoleAPI:consoleService.consoleAPI});
+ webFeatures=require('./ssh/workspace').installWebFeatures(server,{managed,db,DIR,one,many,exec,audit,webAuth,retention,serialWeb,transaction:storage.transaction});
  server.webFeatures=webFeatures;server.auth=webAuth;
  discord=createDiscordBridge({...shared,...execution,adminAPI});
  retention.start();execution.start();
  let shutdownPromise,closePromise;
  const closeListener=listener=>listener.listening?new Promise((resolve,reject)=>listener.close(error=>error?reject(error):resolve())):Promise.resolve();
  server.shutdown=()=>shutdownPromise??=(async()=>{
-  retention.stop();execution.stop();
+  serialWeb.shutdown();retention.stop();execution.stop();
   const mcpClosed=closeListener(mcpServer);
   await Promise.all([mcpClosed,discord.shutdown(),webFeatures.shutdown(),execution.shutdown(),consoleService.shutdownConsole()]);
  })();

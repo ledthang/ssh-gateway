@@ -76,7 +76,9 @@ function installWebFeatures(server, deps) {
   server.on('upgrade', (req, socket, head) => {
     try {
       if(shuttingDown)return socket.destroy();
-      if (new URL(req.url, 'http://localhost').pathname !== '/ws/terminal') return socket.destroy();
+      const pathname=new URL(req.url,'http://localhost').pathname;
+      if(pathname==='/ws/serial'&&deps.serialWeb)return deps.serialWeb.upgrade(req,socket,head);
+      if(pathname!=='/ws/terminal')return socket.destroy();
       const origin = req.headers.origin;
       if (!origin || new URL(origin).host !== req.headers.host) return socket.destroy();
       const protocols = String(req.headers['sec-websocket-protocol'] || '').split(',').map(s => s.trim());
