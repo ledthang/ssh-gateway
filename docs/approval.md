@@ -15,6 +15,20 @@ Administration → Settings → Command approval. Disabled by default. Enter Ope
 
 Secrets are write-only, encrypted and bound to the endpoint. Disable retains config and key; remove or replace explicitly before changing destination. Settings updates use human administrator sessions, CSRF, revision checks and audit. Two concurrent model requests are allowed. Real model performance still requires calibration and operational verification.
 
+## Classifier calibration
+
+Run the opt-in evaluation from a trusted development checkout with Node.js, using a separately selected provider configuration. The script creates an in-memory settings database and never opens the deployed gateway database, creates jobs or executes SSH commands. For example:
+
+```sh
+CALIBRATION_ENDPOINT=https://provider.example.com/v1/chat/completions \
+CALIBRATION_MODEL=example-model CALIBRATION_SAMPLES=10 \
+node scripts/calibrate-classifier.js
+```
+
+Set `CALIBRATION_KEY` privately in the environment if authentication is needed, `CALIBRATION_DESTINATION_IP` for a private pinned destination, and `CALIBRATION_TIMEOUT_MS` (500–4000; default 4000). The same production provider validation, prompt, normalized shapes, response parser and threshold are used. Samples are sequential, 1–100 per shape (default 10). The report includes coverage, valid verdict rate, p50/p95 response time and policy revision. The script exits unsuccessfully if any sample fails to auto-approve or yields an unavailable/invalid verdict. It never prints the endpoint or key; the model identifier is included, so review the report before sharing.
+
+Only two operation shapes are eligible for model review. Negative fixtures check deterministic exclusion before model dispatch. This measures repeatability and availability for the eligible shapes, not a model-wide false-allow rate or security guarantee; the threshold remains immutable. Record real-provider results privately before considering model calibration complete.
+
 ## Owner inbox
 
 Open the Workspace account menu and select Owner inbox. Check the requester, key label, host, destination, SSH account and exact command before choosing Approve once or Deny. Reviewing or dismissing a temporary access request never grants a lease.
