@@ -54,6 +54,7 @@ function installWebFeatures(server, deps) {
   }
   function stopSession(id,session,reason,initiator='system'){
     sessions.delete(id);
+    handleSftp.revoke(slot=>slot.session===session);
     session.controller?.abort();
     try{session.conn?.end();}catch{}
     try{session.ws.terminate();}catch{}
@@ -94,6 +95,7 @@ function installWebFeatures(server, deps) {
         };
         ws.on('close', () => {
           sessions.delete(sessionId);
+          handleSftp.revoke(slot=>slot.session===session);
           try { session.conn?.end(); } catch {}
           session.controller.abort();backgroundAudit(actorName(session.actor), 'terminal.close', sessionId);
         });
@@ -115,10 +117,10 @@ function installWebFeatures(server, deps) {
             emit({ type: 'ready', session_id: sessionId });
             stream.on('data', data => emit({ type: 'data', data: data.toString('utf8') }));
             stream.stderr.on('data', data => emit({ type: 'data', data: data.toString('utf8') }));
-            stream.on('close', () => {session.channel=null;sessions.delete(sessionId);conn.end();ws.close(1000, 'SSH shell closed');});
+            stream.on('close', () => {session.channel=null;sessions.delete(sessionId);handleSftp.revoke(slot=>slot.session===session);conn.end();ws.close(1000, 'SSH shell closed');});
             stream.on('error', e => emit({ type: 'error', message: e.message }));
           });
-          conn.on('close', () => {session.channel=null;sessions.delete(sessionId);ws.close(1000, 'SSH disconnected');});
+          conn.on('close', () => {session.channel=null;sessions.delete(sessionId);handleSftp.revoke(slot=>slot.session===session);ws.close(1000, 'SSH disconnected');});
         }).catch(error => {
           emit({ type: 'error', message: error.message });
           ws.close(1011, 'SSH connection failed');

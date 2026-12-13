@@ -212,3 +212,15 @@ test('late SFTP channel after timeout never dispatches work or closes live PTY t
  openCallback(null,{mkdir(){writes++;},end(){channelCloses++;}});await new Promise(r=>setImmediate(r));
  assert.equal(writes,0);assert.equal(channelCloses,1);assert.equal(connectionCloses,0);
 });
+
+test('closing one PTY immediately aborts only the SFTP operation bound to it',async()=>{
+ const actor={id:1,source:'session',sessionHash:'fixture-session'},callbacks=[],ended=[];
+ const sessions=new Map();
+ for(const id of ['a','b'])sessions.set(id,{actor,identity:1,ws:{readyState:1},channel:{},conn:{sftp(cb){cb(null,{mkdir(_p,done){callbacks.push(done);},end(){ended.push(id);}});},end(){assert.fail('SFTP must not close healthy transport');}}});
+ const handler=createSftp({DIR:'/fixture',knownHosts:'/fixture',getTarget:()=>({id:1}),exec:()=>{},sessions,authorized:()=>true,webAuth:{stillActive:()=>true,scope:()=>true,canIdentity:()=>true},required:id=>id,safeAudit:()=>{}});
+ const request=id=>handler('/api/sftp/mkdir',{identity_id:1,session_id:id,path:'/fixture'},actor);
+ const first=request('a'),second=request('b');await new Promise(r=>setImmediate(r));
+ const a=sessions.get('a');sessions.delete('a');handler.revoke(slot=>slot.session===a);
+ await assert.rejects(first,{status:403});assert.ok(ended.includes('a'));assert.ok(!ended.includes('b'));
+ callbacks[1]();assert.deepEqual(await second,{ok:true});callbacks[0]();
+});
