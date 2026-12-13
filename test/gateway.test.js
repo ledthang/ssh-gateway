@@ -71,7 +71,7 @@ test('default deny, per-agent grants, expiring leases, approvals and revocation'
  const j=tool({id:a1.id},'get_job',{job_id:review.job_id});
  assert.equal(j.status,'pending');
  const detail=(job,actor=a1)=>tool({id:actor.id},'get_approval_status',{job_id:job.job_id}).approval;
- assert.deepEqual(detail(review),{phase:'waiting_for_owner',source:null});
+ assert.deepEqual(detail(review),{phase:'waiting_for_owner',source:null,reason:'owner_required'});
  assert.equal(j.approval,undefined);
  assert.throws(()=>detail(review,a2),/not found/);
  assert.throws(()=>tool({id:a2.id},'get_job',{job_id:review.job_id}),/not found/);
@@ -79,16 +79,16 @@ test('default deny, per-agent grants, expiring leases, approvals and revocation'
  assert.equal(approved.status,'queued');
  const repeated=request(a1.id,identity,'systemctl restart sshd');
  assert.equal(repeated.status,'queued');
- assert.deepEqual(detail(review),{phase:'closed',source:'human_webui'});
- assert.deepEqual(detail(repeated),{phase:'closed',source:'remembered'});
+ assert.deepEqual(detail(review),{phase:'closed',source:'human_webui',reason:'decision_recorded'});
+ assert.deepEqual(detail(repeated),{phase:'closed',source:'remembered',reason:'decision_recorded'});
  const safe=request(a1.id,identity,'uptime');
- assert.deepEqual(detail(safe),{phase:'closed',source:'built_in'});
+ assert.deepEqual(detail(safe),{phase:'closed',source:'built_in',reason:'decision_recorded'});
  db.prepare('UPDATE jobs SET approval_source=NULL WHERE id=?').run(safe.job_id);
- assert.deepEqual(detail(safe),{phase:'closed',source:'unknown'});
+ assert.deepEqual(detail(safe),{phase:'closed',source:'unknown',reason:'no_recorded_decision'});
  const newCommand=request(a1.id,identity,'systemctl stop sshd');
  assert.equal(newCommand.status,'pending_approval');
  fixtureGrant({agent_id:a1.id,identity_id:identity,enabled:false});
- assert.deepEqual(detail(repeated),{phase:'unavailable',source:null});
+ assert.deepEqual(detail(repeated),{phase:'unavailable',source:null,reason:'access_unavailable'});
  assert.equal(allowed(a1.id,identity),null);
  assert.equal(leased(a1.id,identity),false);
  assert.throws(()=>request(a1.id,identity,'uptime'),/Permission/);
@@ -136,7 +136,7 @@ test('explicit reuse is bounded by confirmed expiry and original agent, identity
  const now=Date.now;
  try{
   Date.now=()=>expires;
-  assert.deepEqual(tool({id:a.id},'get_approval_status',{job_id:expired.job_id}).approval,{phase:'closed',source:null});
+  assert.deepEqual(tool({id:a.id},'get_approval_status',{job_id:expired.job_id}).approval,{phase:'closed',source:null,reason:'expired'});
  }finally{Date.now=now;}
 });
 test('Web and MCP listeners reject cross-surface requests and use separate credentials',async()=>{
@@ -174,6 +174,7 @@ test('AI auto-approval is scoped to exact bounded read-only commands',async()=>{
   const chunks=[];for await(const chunk of req)chunks.push(chunk);
   const input=JSON.parse(Buffer.concat(chunks)).messages[1].content;
   assert.ok(!input.includes('sshd.service'),'provider receives operation shape only');
+  if(decision==='failure'){res.writeHead(503);res.end();return;}
   res.writeHead(200,{'content-type':'application/json'});
   res.end(JSON.stringify({choices:[{finish_reason:'stop',message:{role:'assistant',content:JSON.stringify(decision==='allow'?{classification:'safe',risk_score:10,reason:'read_only'}:{classification:'unknown',risk_score:100,reason:'uncertain'})}}]}));
  });
@@ -189,14 +190,14 @@ test('AI auto-approval is scoped to exact bounded read-only commands',async()=>{
   adminAPI('POST','/api/leases',{agent_id:a.id,identity_id:i,minutes:5});
   const candidate=request(a.id,i,'systemctl is-enabled sshd.service');
   const approvalFor=job=>tool({id:a.id},'get_approval_status',{job_id:job.job_id}).approval;
-  assert.deepEqual(approvalFor(candidate),{phase:'reviewer_in_progress',source:null});
+  assert.deepEqual(approvalFor(candidate),{phase:'reviewer_in_progress',source:null,reason:'reviewer_processing'});
   for(let n=0;n<30;n++){
    const status=tool({id:a.id},'get_job',{job_id:candidate.job_id}).status;
    if(status!=='pending')break;
    await new Promise(resolve=>setTimeout(resolve,20));
   }
   assert.notEqual(tool({id:a.id},'get_job',{job_id:candidate.job_id}).status,'pending');
-  assert.deepEqual(approvalFor(candidate),{phase:'closed',source:'ai_reviewer'});
+  assert.deepEqual(approvalFor(candidate),{phase:'closed',source:'ai_reviewer',reason:'decision_recorded'});
   decision='review';
   const conservative=request(a.id,i,'systemctl show sshd.service --property=ActiveState,SubState --no-pager');
   const verdict=()=>db.prepare('SELECT actor,action,target FROM audit WHERE actor=? AND action=? AND target=?').get('ai-reviewer','approval.review',conservative.job_id);
@@ -205,7 +206,11 @@ test('AI auto-approval is scoped to exact bounded read-only commands',async()=>{
   const record=db.prepare('SELECT classification,risk_score,reason,policy_revision FROM command_reviews WHERE job_id=?').get(conservative.job_id);
   assert.equal(record.risk_score,100);assert.equal(record.classification,'unknown');assert.match(record.policy_revision,/^v1-/);
   assert.equal(tool({id:a.id},'get_job',{job_id:conservative.job_id}).status,'pending');
-  assert.deepEqual(approvalFor(conservative),{phase:'waiting_for_owner',source:null});
+  assert.deepEqual(approvalFor(conservative),{phase:'waiting_for_owner',source:null,reason:'reviewer_referred'});
+  decision='failure';
+  const failed=request(a.id,i,'systemctl is-enabled example.service');
+  for(let n=0;n<30&&approvalFor(failed).phase==='reviewer_in_progress';n++)await new Promise(resolve=>setTimeout(resolve,20));
+  assert.deepEqual(approvalFor(failed),{phase:'waiting_for_owner',source:null,reason:'reviewer_unavailable'});
   const priorCalls=providerCalls;
   const sensitive=request(a.id,i,'journalctl -u sshd.service -n 10 --no-pager');
   const harmful=request(a.id,i,'systemctl restart sshd.service');
