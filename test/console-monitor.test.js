@@ -18,6 +18,7 @@ test('monitor prioritizes running jobs and scans only bounded history metadata w
   });
   monitor();assert.equal(seen[0],'running-fixture');assert.deepEqual(revoked,['running-fixture','orphan-fixture']);assert.equal(seen.filter(id=>id.startsWith('history-')).length,BATCH);
   monitor();monitor();assert.ok(revoked.includes('history-0128'));assert.equal(new Set(seen.filter(id=>id.startsWith('history-'))).size,BATCH*3);
+  monitor(); // The exact-size last page is followed by an empty page, which resets the cursor.
   monitor();assert.equal(seen.filter(id=>id==='history-0000').length,2);
   assert.ok(queries.every(sql=>!sql.includes('SELECT *')&&!/stdout|stderr|command/.test(sql)));
  }finally{db.close();}
