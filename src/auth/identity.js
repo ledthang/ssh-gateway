@@ -83,7 +83,7 @@ function install(db,log=console.log,revokeRunning=()=>{},onAccessRemoved=()=>{},
  const cookie=(res,v,clear)=>res.setHeader('Set-Cookie','sg_session='+v+'; HttpOnly; SameSite=Strict; Path=/; '+(secure?'Secure; ':'')+(clear?'Max-Age=0; ':''));
  let windowStart=0,windowCount=0;
  const rateLimit=()=>{if(N()-windowStart>=60000){windowStart=N();windowCount=0;}if(++windowCount>120)fail('Too many authentication attempts',429);};
- const login=(req,res,b)=>{
+ const login=(req,res,b,onSuccess=()=>{})=>{
   rateLimit();
   const name=str(b.username,'username').toLowerCase();
   const attempts=get('SELECT * FROM web_attempts WHERE username=?',name);
@@ -93,13 +93,19 @@ function install(db,log=console.log,revokeRunning=()=>{},onAccessRemoved=()=>{},
    if(row)run('INSERT INTO web_attempts(username,count,since) VALUES(?,1,?) ON CONFLICT(username) DO UPDATE SET count=CASE WHEN since<? THEN 1 ELSE count+1 END,since=excluded.since',name,N(),N()-900000);
    fail('Invalid username, password or authenticator code',401);
   }
-  run('DELETE FROM web_attempts WHERE username=?',name);
-  run('DELETE FROM web_sessions WHERE expires<=?',N());
-  if(get('SELECT COUNT(*) n FROM web_sessions WHERE user_id=?',row.id).n>=32||get('SELECT COUNT(*) n FROM web_sessions').n>=2048)fail('Session capacity reached; sign out an existing session',429);
-  const id=random(),c=csrfFor(id);
-  run('INSERT INTO web_sessions(hash,user_id,csrf,expires) VALUES(?,?,?,?)',digest(id),row.id,digest(c),N()+12*3600000);
+  const id=random(),c=csrfFor(id),expires=N()+12*3600000;
+  let outcome;
+  db.exec('BEGIN IMMEDIATE');
+  try{
+   run('DELETE FROM web_attempts WHERE username=?',name);
+   run('DELETE FROM web_sessions WHERE expires<=?',N());
+   if(get('SELECT COUNT(*) n FROM web_sessions WHERE user_id=?',row.id).n>=32||get('SELECT COUNT(*) n FROM web_sessions').n>=2048)fail('Session capacity reached; sign out an existing session',429);
+   run('INSERT INTO web_sessions(hash,user_id,csrf,expires) VALUES(?,?,?,?)',digest(id),row.id,digest(c),expires);
+   outcome={user:user(row.id),csrf:c,expires};onSuccess(outcome);
+   db.exec('COMMIT');
+  }catch(error){db.exec('ROLLBACK');throw error;}
   cookie(res,id,false);
-  return {user:user(row.id),csrf:c,expires:N()+12*3600000};
+  return outcome;
  };
  const logout=(res,a)=>{if(a.source==='session')run('DELETE FROM web_sessions WHERE hash=?',a.sessionHash);cookie(res,'',true);return{ok:true}};
  const rotateCsrf=a=>{

@@ -28,7 +28,7 @@ function validateIdentity(value) {
 }
 
 function installWebFeatures(server, deps) {
-  const { db, DIR, one, many, exec, audit, webAuth, retention } = deps;
+  const { db, DIR, one, many, exec, audit, webAuth, retention, transaction } = deps;
   ensureSchema(db);
   const knownHosts = process.env.SSH_KNOWN_HOSTS || path.resolve(DIR, 'known_hosts');
   const getTarget = id => retention?.failed()?null:one(
@@ -182,12 +182,13 @@ function installWebFeatures(server, deps) {
       if (tickets.size >= 100 || sessions.size >= MAX_SESSIONS)
         throw Object.assign(new Error('Terminal session limit exceeded'), { status: 429 });
       const token = crypto.randomBytes(32).toString('base64url');
-      tickets.set(keyHash(token), {
+      const ticket={
         identity, actor: {...actor}, expires: Date.now() + TICKET_TTL_MS,
         cols: Math.max(10, Math.min(500, requestNumber(body.cols || 100))),
         rows: Math.max(5, Math.min(250, requestNumber(body.rows || 30)))
-      });
+      };
       safeAudit(actorName(actor), 'terminal.ticket', identity);
+      tickets.set(keyHash(token),ticket);
       return { ticket: token, expires_in: 30 };
     }
     if (pathname === '/api/hosts/organize') {
@@ -197,8 +198,7 @@ function installWebFeatures(server, deps) {
       if (folder.length > 80 || /[\0\r\n]/.test(folder))
         throw Object.assign(new Error('Invalid folder name'), { status: 400 });
       const favorite = body.favorite === true ? 1 : 0;
-      exec('UPDATE hosts SET folder=?,favorite=? WHERE id=?', folder, favorite, id);
-      safeAudit(actorName(actor), 'host.organize', id);
+      transaction(()=>{exec('UPDATE hosts SET folder=?,favorite=? WHERE id=?', folder, favorite, id);safeAudit(actorName(actor), 'host.organize', id);});
       return { ok: true };
     }
     return handleSftp(pathname,body,actor);

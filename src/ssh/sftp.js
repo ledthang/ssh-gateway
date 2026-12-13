@@ -11,7 +11,7 @@ function validateRemotePath(value) {
   return value;
 }
 
-function createSftp({DIR,knownHosts,getTarget,exec,sessions,authorized,webAuth,required,safeAudit,connect=promiseSSH}){
+function createSftp({DIR,knownHosts,getTarget,exec,sessions,authorized,webAuth,required,safeAudit,connect=promiseSSH,timeoutMs=30000}){
  const independent=new Set(),operations=new Set();
  const rawCall=(sftp,method,...args)=>new Promise((resolve,reject)=>sftp[method](...args,(error,...values)=>error?reject(error):resolve(values.length<2?values[0]:values)));
  async function handleSftp(pathname,body,actor){
@@ -49,9 +49,9 @@ function createSftp({DIR,knownHosts,getTarget,exec,sessions,authorized,webAuth,r
          return result;
         })(),
         new Promise((_,reject)=>{
-         const abort=(message,status)=>{ended=true;controller.abort();try{conn?.end();}catch{}reject(fail(message,status));};
+         const abort=(message,status)=>{ended=true;controller.abort();close();reject(fail(message,status));};
          slot.abort=()=>abort('SSH access revoked or disconnected',403);
-         timer=setTimeout(()=>abort('File operation timed out',504),30000);
+         timer=setTimeout(()=>abort('File operation timed out',504),timeoutMs);
          monitor=setInterval(()=>{if(!live())abort('SSH access revoked or disconnected',403);},250);
         })
        ]);

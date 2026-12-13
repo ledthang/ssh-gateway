@@ -193,3 +193,22 @@ test('explicit SFTP revocation cancels a pending handshake even if authority is 
  handler.revoke(entry=>entry.identity===1);assert.equal(signal.aborted,true);await assert.rejects(pending,{status:403});
  finish({conn:{end(){closed++;},sftp(){opened++;}},t:{host_id:1}});await new Promise(resolve=>setImmediate(resolve));assert.equal(opened,0);assert.ok(closed>0);
 });
+
+test('browser SFTP timeout closes only its own channel, leaving terminal usable',async()=>{
+ const actor={id:1,source:'session',sessionHash:'fixture-session'};let connectionCloses=0,channelCloses=0,lateCallback;
+ const hung={mkdir(_p,cb){lateCallback=cb;},end(){channelCloses++;}};
+ const healthy={mkdir(_p,cb){cb();},end(){channelCloses++;}};
+ let opens=0;const session={actor,identity:1,ws:{readyState:1},channel:{},conn:{sftp(cb){cb(null,opens++?healthy:hung);},end(){connectionCloses++;}}};
+ const handler=createSftp({DIR:'/fixture',knownHosts:'/fixture',getTarget:()=>({id:1}),exec:()=>{},sessions:new Map([['fixture',session]]),authorized:()=>true,webAuth:{stillActive:()=>true,scope:()=>true,canIdentity:()=>true},required:id=>id,safeAudit:()=>{},timeoutMs:20});
+ const request=()=>handler('/api/sftp/mkdir',{identity_id:1,session_id:'fixture',path:'/fixture'},actor);
+ await assert.rejects(request(),{status:504});assert.equal(connectionCloses,0);assert.equal(session.fileBusy,false);
+ lateCallback();assert.deepEqual(await request(),{ok:true});assert.equal(connectionCloses,0);assert.ok(channelCloses>=2);
+});
+test('late SFTP channel after timeout never dispatches work or closes live PTY transport',async()=>{
+ const actor={id:1,source:'session',sessionHash:'fixture-session'};let openCallback,connectionCloses=0,channelCloses=0,writes=0;
+ const session={actor,identity:1,ws:{readyState:1},channel:{},conn:{sftp(cb){openCallback=cb;},end(){connectionCloses++;}}};
+ const handler=createSftp({DIR:'/fixture',knownHosts:'/fixture',getTarget:()=>({id:1}),exec:()=>{},sessions:new Map([['fixture',session]]),authorized:()=>true,webAuth:{stillActive:()=>true,scope:()=>true,canIdentity:()=>true},required:id=>id,safeAudit:()=>{},timeoutMs:20});
+ await assert.rejects(handler('/api/sftp/mkdir',{identity_id:1,session_id:'fixture',path:'/fixture'},actor),{status:504});
+ openCallback(null,{mkdir(){writes++;},end(){channelCloses++;}});await new Promise(r=>setImmediate(r));
+ assert.equal(writes,0);assert.equal(channelCloses,1);assert.equal(connectionCloses,0);
+});

@@ -25,3 +25,16 @@ test('audited host mutation rolls back on a synthetic audit write failure',async
   assert.equal(app.db.prepare('SELECT COUNT(*) n FROM hosts').get().n,0);
  }finally{if(app)await app.close();fs.rmSync(dir,{recursive:true,force:true});}
 });
+
+test('login audit failure rolls back new session and never issues a session cookie',async()=>{
+ const fs=require('node:fs'),os=require('node:os'),path=require('node:path');const {createApplication}=require('../src/application'),{loadConfig}=require('../src/config'),{hashPassword}=require('../src/auth/identity');
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'login-audit-fixture-'));let app;
+ try{
+  app=createApplication(loadConfig({DATA_DIR:dir}));const password='Synthetic_fixture_password_1234';app.db.prepare('UPDATE web_users SET password=?,must_change=0 WHERE id=1').run(hashPassword(password));
+  app.db.exec("CREATE TEMP TRIGGER fail_login_audit BEFORE INSERT ON audit WHEN NEW.action='web.login' BEGIN SELECT RAISE(ABORT,'fixture audit failure'); END");
+  await new Promise(r=>app.server.listen(0,'127.0.0.1',r));const url='http://127.0.0.1:'+app.server.address().port+'/api/auth/login';
+  const login=()=>fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:'admin',password})});
+  const failed=await login();assert.equal(failed.status,500);assert.equal(failed.headers.get('set-cookie'),null);assert.equal(app.db.prepare('SELECT COUNT(*) n FROM web_sessions').get().n,0);
+  app.db.exec('DROP TRIGGER fail_login_audit');const ok=await login();assert.equal(ok.status,200);assert.ok(ok.headers.get('set-cookie'));assert.equal(app.db.prepare('SELECT COUNT(*) n FROM web_sessions').get().n,1);
+ }finally{if(app)await app.close();fs.rmSync(dir,{recursive:true,force:true});}
+});

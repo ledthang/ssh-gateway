@@ -39,8 +39,7 @@ const server=configureListener(http.createServer(listenerOptions,async(req,res)=
   if(pathname==='/api/auth/login'){
    if(req.method!=='POST')return send(res,405,{error:'POST required'});
    const data=await readWithLimit(req,4096);
-   const outcome=webAuth.login(req,res,data);
-   audit('user:'+outcome.user.id,'web.login',outcome.user.username);
+   const outcome=webAuth.login(req,res,data,outcome=>audit('user:'+outcome.user.id,'web.login',outcome.user.username));
    return send(res,200,outcome);
   }
   let actor=webAuth.authenticate(req);
