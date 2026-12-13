@@ -114,7 +114,7 @@ function revokeConsole(identityId=null){
 }
  function revokeLostConsoleAccess(userId,identityId,initiator='system'){
   const rows=identityId===null?many('SELECT id,identity_id FROM console_jobs WHERE owner_id=? AND result_revoked=0',userId):many('SELECT id,identity_id FROM console_jobs WHERE owner_id=? AND identity_id=? AND result_revoked=0',userId,identityId);
-  for(const job of rows)if(!webAuth.hasIdentityPermission(userId,job.identity_id))revokeJob(job.id,initiator);
+  for(const job of rows)if(!webAuth.hasIdentityPermission(userId,job.identity_id,'ssh:connect'))revokeJob(job.id,initiator);
  }
  async function shutdownConsole(){
   stopping=true;clearInterval(monitor);
