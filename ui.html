@@ -108,9 +108,11 @@
  <label class="field">Approvers (Discord user ID = gateway username, one per line)<textarea id="discordApprovers" rows="3" maxlength="2500" spellcheck="false"></textarea></label>
  <label class="discord-option"><input type="checkbox" id="discordDM"> Allow one-time decisions in host owner DMs</label>
  <label class="discord-option"><input type="checkbox" id="discordDestination"> Include the exact SSH destination in eligible DMs</label>
- <p class="description">Default is reminders only. Action buttons require an exact listed command and destination. Command details never go to the shared channel. Delivered DM copies cannot be recalled.</p>
+ <label class="field">Command decisions<select id="discordCommandMode"><option value="none">Notification only</option><option value="selected">Selected commands</option><option value="all">All eligible commands</option></select></label>
+ <label class="discord-option"><input type="checkbox" id="discordLease"> Allow temporary lease decisions in host owner DMs</label>
+ <p class="description">Action buttons require a paired owner and exact destination. All eligible commands may disclose full command text to Discord, including confidential values. Unclear or recognizable sensitive text stays in WebUI. Shared channel messages never include request details. Delivered copies cannot be recalled.</p>
  <label class="field">Exact commands allowed to appear in Discord (one per line)<textarea id="discordDisclose" rows="3" maxlength="4000" spellcheck="false" placeholder="systemctl restart example.service"></textarea></label>
- <p class="description">Use a private text channel with @everyone View Channel denied. Only trusted channel members should have access. Disclosure supports fixed basic diagnostics and exact bounded systemctl operations; never enter secrets.</p>
+ <p class="description">Use a private text channel with @everyone View Channel denied. Only trusted channel members should have access. Selected disclosure supports fixed basic diagnostics and exact bounded systemctl operations. Never enter secrets.</p>
  </fieldset>
  <div class="line wide"><button type="submit" class="primary">Save user approval</button><button type="button" id="discordTest">Test Discord connection</button><button type="button" id="discordRemove" hidden>Remove bot token</button></div></form>
  <p id="discordCleanup" class="description" role="status"></p><p id="discordStatus" class="description" role="status" aria-live="polite"></p></div>
