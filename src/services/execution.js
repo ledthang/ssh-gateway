@@ -1,6 +1,7 @@
 'use strict';
 const path=require('node:path');
 const {spawn}=require('node:child_process');
+const {performance}=require('node:perf_hooks');
 const approval=require('../approval/policy');
 const {prepareCommand}=require('../ssh/connection');
 function createExecution({one,many,exec,audit,transaction,uuid,hash,err,str,num,DIR,webAuth,reviewer,accessRequests,retention,getDiscord,target,activeAgent,allowed,reviewOwner,destinationBinding,requestBinding,validJob,activeLease,leaseValid}){
@@ -135,10 +136,12 @@ async function reviewJob(id) {
   const shape=approval.candidateShape(j.command,t.username),binding=reviewBinding(j,t);
   if(!shape||!binding)return;
   activeReviews.set(id,config);
+  const reviewStarted=performance.now();
   const verdict=await reviewer.query(config,[
    {role:'system',content:approval.prompt},
    {role:'user',content:JSON.stringify({operation:shape})}
   ]);
+  const latency=Math.max(0,Math.round(performance.now()-reviewStarted));
   if(stopping)return;
   // Compare exact immutable job/principal/destination snapshot and live policy.
   const queued=transaction(()=>{
@@ -146,10 +149,11 @@ async function reviewJob(id) {
    if(!live)return false;
    const current=allowed(live.agent_id,live.identity_id);
    if(!reviewer.unchanged(config)||live.access_mode!=='temporary'||!validJob(live,current)||hardDenied(live.agent_id,live.identity_id,live.command)||manualApproval(live.agent_id,live.identity_id)||!aiCandidate(live.command,current.username)||reviewBinding(live,current)!==binding)return false;
-   const auto=approval.autoAllow(verdict);
-   exec('INSERT INTO command_reviews(job_id,policy_revision,settings_revision,binding,classification,risk_score,reason,auto_approved) VALUES(?,?,?,?,?,?,?,?)',id,approval.revision,config.revision,binding,verdict?.classification??'unknown',verdict?.risk_score??null,verdict?.reason??'provider_unavailable',auto?1:0);
+   const wouldApprove=approval.autoAllow(verdict,config.protocol),auto=config.review_mode==='enforce'&&wouldApprove;
+   const revision=approval.revisionFor(config.protocol);
+   exec('INSERT INTO command_reviews(job_id,policy_revision,settings_revision,binding,classification,risk_score,reason,auto_approved) VALUES(?,?,?,?,?,?,?,?)',id,revision,config.revision,binding,verdict?.classification??'unknown',verdict?.risk_score??null,verdict?.reason??'provider_unavailable',auto?1:0);
    audit('ai-reviewer',auto?'approval.allow':'approval.review',id);
-   audit('ai-reviewer','approval.classifier',JSON.stringify({job:id,policy:approval.revision,settings:config.revision,classification:verdict?.classification??'unknown',score:verdict?.risk_score??null,reason:verdict?.reason??'provider_unavailable'}));
+   audit('ai-reviewer','approval.classifier',JSON.stringify({job:id,policy:revision,settings:config.revision,protocol:config.protocol,mode:config.review_mode,model:config.model,classification:verdict?.classification??'unknown',score:verdict?.risk_score??null,reason:verdict?.reason??'provider_unavailable',would_approve:wouldApprove,latency_ms:latency,...(config.protocol==='systemone'&&verdict?.signals?{signals:verdict.signals}:{})}));
    if(!auto)return false;
    return exec("UPDATE jobs SET status='queued',approval_source='ai_reviewer' WHERE id=? AND status='pending'",id).changes===1;
   });
@@ -200,7 +204,7 @@ async function executeJob(id){
   transaction(()=>{exec("UPDATE jobs SET status='pending',standing_approver=NULL,approval_user=NULL,approval_source=NULL WHERE id=?",id);exec('DELETE FROM discord_decisions WHERE job_id=?',id);audit('system','approval.discord.stale',id);});return;
  }
  const review=one('SELECT * FROM command_reviews WHERE job_id=? AND auto_approved=1',id);
- if(review){const config=reviewer.settings();if(!config.enabled||review.settings_revision!==config.revision||review.policy_revision!==approval.revision||review.binding!==reviewBinding(j,t)||manualApproval(j.agent_id,j.identity_id)||!aiCandidate(j.command,t.username)){
+ if(review){const config=reviewer.settings();if(!config.enabled||config.review_mode!=='enforce'||review.settings_revision!==config.revision||review.policy_revision!==approval.revisionFor(config.protocol)||review.binding!==reviewBinding(j,t)||manualApproval(j.agent_id,j.identity_id)||!aiCandidate(j.command,t.username)){
   transaction(()=>{exec("UPDATE jobs SET status='pending',approval_source=NULL WHERE id=?",id);exec("UPDATE command_reviews SET auto_approved=0,reason='policy_changed' WHERE job_id=?",id);audit('ai-reviewer','approval.stale',id);});return;
  }}
  let prepared;try{prepared=prepareCommand(DIR,t,j.command);}catch{/* Missing or invalid credentials fail closed. */}
