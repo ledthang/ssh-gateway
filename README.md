@@ -10,8 +10,10 @@ before deploying against privileged systems.
 
 ## Features
 
-- Host-first workspace with terminal tabs, reconnect, favorites and Linux telemetry.
-- Session-bound SFTP with breadcrumbs, filtering, sorting and bounded multi-selection.
+- Host-first workspace with independent terminal tabs per SSH account, reconnect,
+  favorites and Linux telemetry.
+- Session-bound SFTP with breadcrumbs, sorting, bounded multi-selection and
+  on-demand navigation to the terminal-reported directory.
 - Managed SSH credentials with encryption at rest, host-key pinning and rotation.
 - Human and service accounts, groups, scoped API keys, administrator TOTP MFA.
 - Optional MCP command access with leases, deterministic authorization, manual
