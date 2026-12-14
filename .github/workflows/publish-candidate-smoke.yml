@@ -83,17 +83,23 @@ jobs:
           index_digest = 'sha256:' + hashlib.sha256((root / 'index.json').read_bytes()).hexdigest()
           assert digest == index_digest or any(x['digest'] == digest for x in index['manifests'])
 
-          def images(index):
+          def images(index, visited):
               for descriptor in index['manifests']:
-                  manifest = blob(descriptor['digest'])
+                  digest = descriptor['digest']
+                  # One OCI index may have several tag descriptors for the
+                  # same content. Different digests still count separately.
+                  if digest in visited:
+                      continue
+                  visited.add(digest)
+                  manifest = blob(digest)
                   if 'manifests' in manifest:
-                      yield from images(manifest)
+                      yield from images(manifest, visited)
                   else:
                       yield descriptor, manifest
 
           platforms = {}
           attestations = {}
-          for descriptor, manifest in images(index):
+          for descriptor, manifest in images(index, set()):
               annotations = descriptor.get('annotations', {})
               if annotations.get('vnd.docker.reference.type') == 'attestation-manifest':
                   target = annotations['vnd.docker.reference.digest']
