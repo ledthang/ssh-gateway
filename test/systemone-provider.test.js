@@ -16,10 +16,10 @@ function response(allow=true){
 function fixture(t,fetcher){
  const db=new DatabaseSync(':memory:');t.after(()=>db.close());
  const reviewer=install(db,{},fetcher);
- return {reviewer,save:data=>reviewer.save({revision:reviewer.summary().revision,...data})};
+ return {reviewer,db,save:data=>reviewer.save({revision:reviewer.summary().revision,...data})};
 }
 test('System One endpoint and shadow defaults are explicit and fail closed on changes',t=>{
- const {reviewer,save}=fixture(t);
+ const {reviewer,db,save}=fixture(t);
  assert.throws(()=>save({...config,review_mode:'enforce'}),/shadow mode/);
  assert.throws(()=>save({...config,protocol:'chat-completions'}),/URL/);
  assert.throws(()=>save({...config,endpoint:'https://review.example.com/v1/chat/completions'}),/URL/);
@@ -27,6 +27,7 @@ test('System One endpoint and shadow defaults are explicit and fail closed on ch
  assert.throws(()=>save({...config,review_mode:'unknown'}),/review mode/);
  const shadow=save(config);
  assert.equal(shadow.enabled,true);assert.equal(shadow.protocol,'systemone');assert.equal(shadow.review_mode,'shadow');
+ assert.equal(db.prepare('SELECT mode FROM ai_review_settings').get().mode,'shadow','older readers must not enable shadow settings');
  assert.equal(shadow.max_auto_risk,null);assert.equal(shadow.policy_revision,policy.revisionFor('systemone'));
  const old=reviewer.settings();
  assert.equal(save({...config,review_mode:'enforce'}).review_mode,'enforce');

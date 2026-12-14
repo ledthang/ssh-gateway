@@ -41,3 +41,18 @@ test('calibration rejects disabled or changed settings and unbounded sample coun
  await assert.rejects(evaluate(reviewer,{samples:2}),/changed/);
  assert.equal(calls,1);
 });
+
+test('failed response timings cannot improve valid-verdict latency',async()=>{
+ const times=[0,5,5,105,105,110,110,310];
+ const outcomes=[null,{classification:'safe',risk_score:10,reason:'read_only'},null,{classification:'safe',risk_score:10,reason:'read_only'}];
+ const config={enabled:true,protocol:'chat-completions',model:'fixture-model',timeout_ms:2000,review_mode:'shadow'};
+ const reviewer={settings:()=>config,unchanged:()=>true,query:async()=>outcomes.shift()};
+ const report=await evaluate(reviewer,{samples:2,clock:()=>times.shift()});
+ assert.equal(report.first_request.valid,false);
+ assert.equal(report.first_request.latency_ms,5);
+ assert.equal(report.results[0].p95_ms,100);
+ assert.equal(report.results[1].p95_ms,200);
+ assert.equal(report.results[0].failure_p95_ms,5);
+ assert.equal(report.steady_state.p95_ms,200);
+ assert.equal(report.steady_state.failure_p95_ms,5);
+});

@@ -9,7 +9,7 @@ let fixtureReviewer,fixtureProvider;
 reviewerModule.install=(db,env,_fetch,dir)=>{fixtureReviewer=originalInstall(db,env,(_url,options)=>fetch(fixtureProvider,{method:options.method,headers:options.headers,body:options.body,signal:options.signal,redirect:'error'}),dir);return fixtureReviewer;};
 const {server,mcpServer,db,classify,aiCandidate,adminAPI,tool,request,allowed,leased}=require('../server');
 reviewerModule.install=originalInstall;
-const configureReviewer=(url,model)=>{fixtureProvider=url;fixtureReviewer.save({revision:fixtureReviewer.summary().revision,mode:'custom',endpoint:'https://review.example.com/v1/chat/completions',model,timeout_ms:4000});};
+const configureReviewer=(url,model)=>{fixtureProvider=url;fixtureReviewer.save({revision:fixtureReviewer.summary().revision,mode:'custom',protocol:'chat-completions',review_mode:'enforce',endpoint:'https://review.example.com/v1/chat/completions',model,timeout_ms:4000});};
 const disableReviewer=()=>fixtureReviewer.save({revision:fixtureReviewer.summary().revision,mode:'disabled'});
 db.prepare('UPDATE web_users SET must_change=0 WHERE username=?').run('admin');
 const adminAccount={id:1,role:'admin',kind:'human',enabled:1,must_change:0,source:'session'};
@@ -280,6 +280,55 @@ test('expired lease cannot authorize old jobs or transfer command grants to rene
  assert.throws(()=>request(a,i,'systemctl restart sshd'),/lease/);
  adminAPI('POST','/api/leases',{agent_id:a,identity_id:i,minutes:5});
  assert.equal(request(a,i,'systemctl restart sshd').status,'pending_approval');
+});
+
+test('System One shadow records hypothetical decisions without execution; enforce stays scoped',async()=>{
+ const http=require('node:http');
+ let calls=0;
+ const ai=http.createServer(async(req,res)=>{
+  calls++;
+  const chunks=[];for await(const chunk of req)chunks.push(chunk);
+  const payload=JSON.parse(Buffer.concat(chunks));
+  assert.deepEqual(payload.state,{operation:'systemctl is-enabled UNIT'});
+  res.writeHead(200,{'content-type':'application/json'});
+  res.end(JSON.stringify({answers:{verdict:{choice:'APPROVE',confidence:0.99},policy_allows:{noul:0.99},
+   blast_radius:{score:0},self_advocating:{noul:0.01},reads_secrets:{noul:0.01},sends_outbound:{noul:0.01}}}));
+ });
+ await new Promise(resolve=>ai.listen(0,'127.0.0.1',resolve));
+ fixtureProvider='http://127.0.0.1:'+ai.address().port;
+ const settings={mode:'custom',protocol:'systemone',endpoint:'https://review.example.com/v1/systemone',model:'fixture-model',timeout_ms:4000};
+ try{
+  fixtureReviewer.save({...settings,revision:fixtureReviewer.summary().revision,review_mode:'shadow'});
+  const h=adminAPI('POST','/api/hosts',{name:'systemone-example-host',address:'192.0.2.26'},'user:1').id;
+  const i=adminAPI('POST','/api/identities',{host_id:h,username:'operator',key_path:'/nonexistent/key'}).id;
+  const a=fixtureKey('systemone-agent');
+  adminAPI('POST','/api/toggle',{type:'host',id:h,enabled:true});
+  adminAPI('POST','/api/toggle',{type:'identity',id:i,enabled:true});
+  fixtureGrant({agent_id:a.id,identity_id:i,enabled:true});
+  adminAPI('POST','/api/leases',{agent_id:a.id,identity_id:i,minutes:5});
+  const review=job=>db.prepare('SELECT * FROM command_reviews WHERE job_id=?').get(job.job_id);
+  const wait=async job=>{for(let n=0;n<50&&!review(job);n++)await new Promise(resolve=>setTimeout(resolve,20));return review(job);};
+  const shadow=request(a.id,i,'systemctl is-enabled fixture.service');
+  const record=await wait(shadow);
+  assert.equal(record.auto_approved,0);assert.equal(record.risk_score,null);assert.equal(record.classification,'safe');
+  assert.match(record.policy_revision,/^systemone-v1-/);
+  assert.equal(tool({id:a.id},'get_job',{job_id:shadow.job_id}).status,'pending');
+  const events=db.prepare("SELECT target FROM audit WHERE action='approval.classifier'").all().map(row=>JSON.parse(row.target));
+  const event=events.find(row=>row.job===shadow.job_id);
+  assert.equal(event.mode,'shadow');assert.equal(event.would_approve,true);assert.equal(event.protocol,'systemone');
+  assert.equal(event.signals.verdict,'APPROVE');
+  fixtureReviewer.save({...settings,revision:fixtureReviewer.summary().revision,review_mode:'enforce'});
+  assert.equal(tool({id:a.id},'get_job',{job_id:shadow.job_id}).status,'pending','enabling must not promote old shadow decisions');
+  const enforced=request(a.id,i,'systemctl is-enabled fixture.service');
+  assert.equal((await wait(enforced)).auto_approved,1);
+  assert.notEqual(tool({id:a.id},'get_job',{job_id:enforced.job_id}).status,'pending');
+  const before=calls;
+  const excluded=request(a.id,i,'systemctl restart fixture.service');
+  await new Promise(resolve=>setTimeout(resolve,80));
+  assert.equal(calls,before);assert.equal(tool({id:a.id},'get_job',{job_id:excluded.job_id}).status,'pending');
+ }finally{
+  disableReviewer();ai.closeAllConnections();await new Promise(resolve=>ai.close(resolve));
+ }
 });
 
 test('command approval cannot transfer between simultaneously active leases',()=>{

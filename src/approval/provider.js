@@ -7,7 +7,7 @@ const systemone=require('./systemone');
 const fs=require('node:fs'),path=require('node:path'),net=require('node:net'),http=require('node:http'),https=require('node:https');
 const {Resolver}=require('node:dns/promises'),{Readable}=require('node:stream');
 
-const MAX_TIMEOUT_MS=4000, MAX_CONCURRENT=2;
+const MAX_TIMEOUT_MS=4000, DEFAULT_TIMEOUT_MS=2000, MAX_CONCURRENT=2;
 const protocols=new Set(['chat-completions','systemone']),reviewModes=new Set(['shadow','enforce']);
 const endpointOf=(value,protocol='chat-completions')=>{
  if(!protocols.has(protocol))return null;
@@ -126,13 +126,13 @@ function install(db,env=process.env,fetcher=providerRequest,dir=env.DATA_DIR){
  const key=()=>storageKey(env,dir);
  const settings=()=>{
   const saved=row.get();
-  if(!saved)return {revision:0,mode:'disabled',protocol:'chat-completions',review_mode:'enforce',enabled:false,timeout_ms:MAX_TIMEOUT_MS,has_secret:false,migration_pending:false};
+  if(!saved)return {revision:0,mode:'disabled',protocol:'chat-completions',review_mode:'enforce',enabled:false,timeout_ms:DEFAULT_TIMEOUT_MS,has_secret:false,migration_pending:false};
   const secret=saved.secret_box?unseal(saved.secret_box,saved.endpoint,key()):'';
   let valid=false;
   try{if(endpointOf(saved.endpoint,saved.protocol)&&modelOf(saved.model)&&reviewModes.has(saved.review_mode)){destination(saved.endpoint,saved.destination_ip);valid=(!saved.secret_box||saved.endpoint.startsWith('https:'))&&Number.isInteger(saved.timeout_ms)&&saved.timeout_ms>=500&&saved.timeout_ms<=MAX_TIMEOUT_MS;}}catch{/* Invalid or retired destinations remain disabled. */}
-  return {revision:saved.revision,mode:saved.mode==='custom'?'custom':'disabled',endpoint:saved.endpoint,model:saved.model,protocol:saved.protocol,review_mode:saved.review_mode,
-   destination_ip:saved.destination_ip,timeout_ms:saved.timeout_ms||MAX_TIMEOUT_MS,secret,
-   enabled:saved.mode==='custom'&&!saved.migration_pending&&valid&&secret!==null,has_secret:!!saved.secret_box,migration_pending:!!saved.migration_pending};
+  return {revision:saved.revision,mode:['custom','shadow'].includes(saved.mode)?'custom':'disabled',endpoint:saved.endpoint,model:saved.model,protocol:saved.protocol,review_mode:saved.review_mode,
+   destination_ip:saved.destination_ip,timeout_ms:saved.timeout_ms||DEFAULT_TIMEOUT_MS,secret,
+   enabled:((saved.mode==='custom'&&saved.review_mode==='enforce')||(saved.mode==='shadow'&&saved.review_mode==='shadow'))&&!saved.migration_pending&&valid&&secret!==null,has_secret:!!saved.secret_box,migration_pending:!!saved.migration_pending};
  };
  function summary(){
   const {secret,...state}=settings();
@@ -161,7 +161,7 @@ function install(db,env=process.env,fetcher=providerRequest,dir=env.DATA_DIR){
   if(!Number.isInteger(timeout)||timeout<500||timeout>MAX_TIMEOUT_MS)bad('Timeout must be 500–4000 ms');
   // A new or materially changed System One configuration must start in shadow.
   if(protocol==='systemone'&&reviewMode==='enforce'&&(
-   previous?.mode!=='custom'||previous.protocol!==protocol||previous.endpoint!==endpoint||previous.model!==model||
+   !['custom','shadow'].includes(previous?.mode)||previous.protocol!==protocol||previous.endpoint!==endpoint||previous.model!==model||
    previous.destination_ip!==pin||Object.hasOwn(data,'secret')||
    (previous.review_mode!=='enforce'&&data.review_mode!=='enforce')
   ))bad('Save the System One configuration in shadow mode before enabling automatic approval');
@@ -178,7 +178,9 @@ function install(db,env=process.env,fetcher=providerRequest,dir=env.DATA_DIR){
    if(!endpoint.startsWith('https:')||!unseal(previous.secret_box,endpoint,key()))bad('Remove or replace the unavailable saved key');
    box=previous.secret_box;
   }
-  write.run('custom',endpoint,model,timeout,box,pin,protocol,reviewMode);
+  // An older version recognizes only persisted "custom" as enabled.
+  // Persist shadow separately so a rollback cannot turn it into auto-approval.
+  write.run(reviewMode==='shadow'?'shadow':'custom',endpoint,model,timeout,box,pin,protocol,reviewMode);
   return summary();
  }
  let inFlight=0;

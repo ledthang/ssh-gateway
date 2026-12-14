@@ -11,8 +11,8 @@ async function main(){
  try{
   // Never open the deployed gateway database or persist provider credentials.
   const reviewer=install(db,{AI_REVIEW_SETTINGS_KEY:randomBytes(32).toString('base64')});
-  reviewer.save({revision:0,mode:'custom',endpoint:env.CALIBRATION_ENDPOINT,model:env.CALIBRATION_MODEL,
-   destination_ip:env.CALIBRATION_DESTINATION_IP||null,timeout_ms:Number(env.CALIBRATION_TIMEOUT_MS||4000),
+  reviewer.save({revision:0,mode:'custom',protocol:env.CALIBRATION_PROTOCOL||'chat-completions',review_mode:'shadow',endpoint:env.CALIBRATION_ENDPOINT,model:env.CALIBRATION_MODEL,
+   destination_ip:env.CALIBRATION_DESTINATION_IP||null,timeout_ms:Number(env.CALIBRATION_TIMEOUT_MS||2000),
    ...(env.CALIBRATION_KEY?{secret:env.CALIBRATION_KEY}:{})});
   const report=await evaluate(reviewer,{samples:Number(env.CALIBRATION_SAMPLES||10)});
   console.log(JSON.stringify(report,null,2));
