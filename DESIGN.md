@@ -32,7 +32,7 @@ The footer samples the active connected Linux host using a separate bounded SSH 
 
 Host Settings exposes managed SSH keys only to the owner. Key setup requires independent host fingerprint verification and a connection test before activation. Show retired public keys for remote removal. Keep the selected SSH account and recipient after sharing changes while both remain available.
 
-Recovery belongs to an individual host. Place a compact action next to Settings and offer the configured card in failed connection details. List only approved console actions and plain-text notes. An explicitly mapped Serial action requires the separate live MFA serial grant and opens the named tab without connecting. Distinguish no configuration from unavailable access without claiming connectivity.
+Recovery belongs to an individual host. Place a compact action next to Settings and offer the configured card in failed connection details. List only approved console actions and plain-text notes. An explicitly mapped Serial action requires the separate live MFA serial grant and opens the named tab without connecting. Distinguish no configuration from unavailable access without claiming connectivity. Collapsing SSH accounts leaves Settings and Recovery available in the host heading.
 
 For delegated enrollment, User Overview displays the pending Add server permission with its exact account and destination. The Workspace action appears only for a live recipient. Naming the server opens its disabled draft in Host Settings, with the approved SSH username fixed.
 

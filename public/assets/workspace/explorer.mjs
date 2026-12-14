@@ -170,12 +170,12 @@ function renderHosts(){
     const title=node('strong',h.name),address=node('span',h.address+':'+h.port);address.className='muted';header.append(title,address);
     if(multi)header.setAttribute('aria-label',h.name+' SSH accounts');
     hostGroup.append(header);details.append(hostGroup);
-    const actions=node('div');actions.className='host-group-actions';
+    const actions=node('span');actions.className='host-group-actions';
     if(h.can_manage){const settings=hostAction('Host Settings',h.name,'M1 5h3m4 0h7M1 11h7m4 0h3M4 3h4v4H4zM8 9h4v4H8z');settings.onclick=()=>void openHostSettings(h.id,load);actions.append(settings);}
     if(h.can_manage||h.enabled&&!h.suspended&&state.identities.some(account=>account.host_id===h.id&&account.enabled&&account.capabilities.includes('ssh:connect'))){
      const recovery=hostAction('Recovery',h.name,'M15 8a7 7 0 1 1-14 0 7 7 0 1 1 14 0M11 8a3 3 0 1 1-6 0 3 3 0 1 1 6 0M3 3l3 3m4 4 3 3M3 13l3-3m4-4 3-3');recovery.onclick=()=>void openRecovery(h.id);actions.append(recovery);
     }
-    if(actions.childElementCount)hostGroup.append(actions);
+    if(actions.childElementCount)header.append(actions);
    }
    if(!i){const empty=node('p','No matching SSH accounts');empty.className='muted host-empty';hostGroup.append(empty);continue;}
    const row=node('div');row.className='host-row'+(state.selected===i.id?' selected':'');row.dataset.identity=String(i.id);
