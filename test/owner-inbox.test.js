@@ -46,7 +46,7 @@ test('owner inbox filters by live ownership, key provenance, effective access an
  assert.deepEqual(inbox(other),empty);
  assert.throws(()=>inbox({...owner,source:'key'}),{status:403});
  const expected={host:'fixture',account:'operator',requester:'worker',created:now,expires:end};
- const full={commands:[{...expected,id:'job',command:'fixture',address:'example.com',port:22,key:'fixture',mode:'temporary',approval_phase:'waiting_for_owner',reuse_options:null}],access_requests:[{...expected,id:'request',minutes:5,purpose:'other'}]};
+ const full={commands:[{...expected,id:'job',command:'fixture',address:'example.com',port:22,key:'fixture',mode:'temporary',approval_phase:'waiting_for_owner',reuse_options:null}],access_requests:[{...expected,id:'request',minutes:5,purpose:'other',key:'fixture',address:'example.com',port:22}]};
  assert.deepEqual(inbox(owner),full);
  // A human owner may review a service key they issued, but not a human key they issued.
  exec('UPDATE review_key_issuers SET issuer_id=? WHERE key_id=?',owner.id,key.id);
@@ -82,7 +82,7 @@ test('owner inbox filters by live ownership, key provenance, effective access an
  const ownKey=webAuth.api(admin,'/api/keys/create',{user_id:2,name:'owner-key',scopes:['mcp:call']});
  exec("INSERT INTO web_permissions VALUES(1,'user',2,8)");
  exec("INSERT INTO access_requests(id,agent_id,identity_id,minutes,purpose,created,expires,status) VALUES('self',?,1,5,'other',?,?,'pending')",ownKey.agent_id,now,end);
- const both=[...full.access_requests,{...expected,requester:'owner',id:'self',minutes:5,purpose:'other'}];
+ const both=[...full.access_requests,{...expected,requester:'owner',id:'self',minutes:5,purpose:'other',key:'owner-key',address:'example.com',port:22}];
  assert.deepEqual(inbox(owner),{commands:full.commands,access_requests:both});
  assert.equal(auth.reviewOwner(ownKey.agent_id,1,owner.id,now),false);
  db.exec('DELETE FROM review_key_issuers');
