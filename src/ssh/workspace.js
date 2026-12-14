@@ -4,6 +4,7 @@
 // remain separate: browser sessions require an independently authenticated admin.
 const path = require('node:path');
 const crypto = require('node:crypto');
+const {StringDecoder}=require('node:string_decoder');
 const { WebSocketServer, WebSocket } = require('ws');
 const telemetry=require('./telemetry');
 const {actorName}=require('../core/principal');
@@ -121,9 +122,13 @@ function installWebFeatures(server, deps) {
             try{exec('UPDATE hosts SET last_connected=? WHERE id=?', Date.now(), t.host_id);}catch{retention?.fault();stopSession(sessionId,session,'storage');return;}
             try{safeAudit(actorName(session.actor), 'terminal.open', sessionId);}catch{retention?.fault();stopSession(sessionId,session,'audit');return;}
             emit({ type: 'ready', session_id: sessionId });
-            stream.on('data', data => emit({ type: 'data', data: data.toString('utf8') }));
-            stream.stderr.on('data', data => emit({ type: 'data', data: data.toString('utf8') }));
-            stream.on('close', () => {session.channel=null;sessions.delete(sessionId);handleSftp.revoke(slot=>slot.session===session);conn.end();ws.close(1000, 'SSH shell closed');});
+            const stdout=new StringDecoder('utf8'),stderr=new StringDecoder('utf8');
+            const sendText=text=>{if(text)emit({type:'data',data:text});};
+            stream.on('data', data => sendText(stdout.write(data)));
+            stream.stderr.on('data', data => sendText(stderr.write(data)));
+            stream.on('close', () => {
+              if(sessions.get(sessionId)===session&&authorized(session)&&ws.readyState===WebSocket.OPEN){sendText(stdout.end());if(sessions.get(sessionId)===session&&authorized(session)&&ws.readyState===WebSocket.OPEN)sendText(stderr.end());}
+              session.channel=null;sessions.delete(sessionId);handleSftp.revoke(slot=>slot.session===session);conn.end();ws.close(1000, 'SSH shell closed');});
             stream.on('error', () => emit(terminalFailureFrame('terminal_io')));
           });
           conn.on('close', () => {session.channel=null;sessions.delete(sessionId);handleSftp.revoke(slot=>slot.session===session);ws.close(1000, 'SSH disconnected');});
