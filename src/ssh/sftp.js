@@ -3,7 +3,7 @@ const path=require('node:path');
 const {WebSocket}=require('ws');
 const {promiseSSH}=require('./connection');
 const {actorName}=require('../core/principal');
-const {uploadNewFile}=require('./upload');
+const {uploadNewFile,unknownPublication}=require('./upload');
 const {previewText}=require('./preview');
 const MAX_FILE=8*1024*1024,MAX_ENTRIES=10000,MAX_LIST_BYTES=4*1024*1024;
 const fail=(message,status)=>Object.assign(Error(message),{status});
@@ -78,7 +78,7 @@ function createSftp({DIR,knownHosts,getTarget,exec,sessions,authorized,webAuth,r
          return result;
         })(),
         new Promise((_,reject)=>{
-         const abort=(message,status)=>{slot.abort=null;ended=true;controller.abort();close();reject(fail(message,status));};
+         const abort=(message,status)=>{slot.abort=null;ended=true;controller.abort();close();reject(action==='upload'&&slot.progress.phase==='publishing'?unknownPublication(status):fail(message,status));};
          slot.abort=(message='SSH access revoked or disconnected',status=403)=>abort(message,status);
          timer=setTimeout(()=>abort('File operation timed out',504),timeoutMs);
          monitor=setInterval(()=>{if(!live())abort('SSH access revoked or disconnected',403);},250);

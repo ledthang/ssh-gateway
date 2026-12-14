@@ -212,22 +212,25 @@ $('uploadFile').addEventListener('change',async()=>{
  }
  uploadResult();
  preparing={context,label:'Preparing '+file.name+'…'};
+ let dispatched=false;
  updateFileControls();
  try{
   const arr=new Uint8Array(await file.arrayBuffer());let binary='';
   for(let i=0;i<arr.length;i+=8192)binary+=String.fromCharCode(...arr.subarray(i,i+8192));
   if(!currentContext(context))return notice('Connection or directory changed; retry the upload.',true);
-  preparing=null;
+  preparing=null;dispatched=true;
   const result=await sftp('upload',{path:remoteJoin(context.dir,file.name),data:btoa(binary)});
   if(!currentContext(context))return;
+  if(result?.ok!==true)throw Error('Upload acknowledgement missing');
   if(result.cleanup_pending===true){
    await browse('Uploaded successfully. Staging file cleanup is pending. Check the destination before removing any temporary file. Do not upload again. File: '+file.name,true);
   }else await browse('Uploaded '+file.name+' ('+fileSize(file.size)+')');
  }catch(e){
   if(currentContext(context)){
    const cancelled=e.message==='File transfer cancelled';
-   const message=cancelled?e.message:'Upload failed: '+e.message;
-   uploadResult(message,!cancelled);notice(message,!cancelled);
+   const uncertain=dispatched&&(!e.status||e.message.startsWith('Upload outcome unknown.')||/^HTTP (?:5\d\d)$/.test(e.message)||e.message==='Internal server error');
+   const message=uncertain?'Upload outcome unknown. Refresh and inspect the destination before retrying. File: '+file.name:cancelled?e.message:'Upload failed: '+e.message;
+   uploadResult(message,!cancelled&&!uncertain,uncertain);notice(message,!cancelled);
   }
  }finally{
   if(preparing?.context===context){preparing=null;updateFileControls();}
