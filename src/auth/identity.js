@@ -94,12 +94,14 @@ function install(db,log=console.log,revokeRunning=()=>{},onAccessRemoved=()=>{},
  const requireId=id=>{if(!Number.isSafeInteger(id)||id<1)fail('Invalid ID');return id};
  const str=(v,name,max=64)=>{if(typeof v!=='string'||!v.trim()||v.length>max)fail('Invalid '+name);return v.trim()};
  const user=id=>{const row=get('SELECT id,username,kind,role,enabled,must_change FROM web_users WHERE id=?',id);return row?{...row,mfa_enabled:mfa.enabled(id),mfa_required:mfaRequired(id)}:null;};
+ // Usage is advisory, never part of the authentication decision.
+ const touchKey=id=>{try{const now=N();run('UPDATE web_keys SET last_used=? WHERE id=? AND (last_used IS NULL OR last_used<?)',now,id,now-60000);}catch{/* Metadata is best effort. */}};
  const auth=(req,touch=true)=>{
   const bearer=req.headers.authorization?.match(/^Bearer (sgk_[A-Za-z0-9_-]{20,})$/)?.[1];
   if(bearer){
    const row=get('SELECT k.id key_id,k.scopes,u.* FROM web_keys k JOIN web_users u ON u.id=k.user_id WHERE k.hash=? AND k.revoked=0 AND k.expires>? AND u.enabled=1',digest(bearer),N());
    if(!row||mfaRequired(row.id))return null;
-   if(touch)try{run('UPDATE web_keys SET last_used=? WHERE id=? AND (last_used IS NULL OR last_used<?)',N(),row.key_id,N()-60000);}catch{/* Advisory usage timestamp is not authorization. */}
+   if(touch)touchKey(row.key_id);
    return {...row,source:'key',scopes:JSON.parse(row.scopes)};
   }
   const cookie=(req.headers.cookie||'').match(/(?:^|;\s*)sg_session=([A-Za-z0-9_-]{32,})/);
@@ -419,6 +421,6 @@ function install(db,log=console.log,revokeRunning=()=>{},onAccessRemoved=()=>{},
   if(actor.source==='key')return !mfaRequired(actor.id)&&!!get('SELECT id FROM web_keys WHERE id=? AND user_id=? AND revoked=0 AND expires>?',actor.key_id,actor.id,N());
   return false;
  };
- return {authenticate:auth,scope,canIdentity,visibleIdentity,identityCapabilities,hasIdentityPermission,liveHuman,liveMfaHuman,hasOwnedHost,ownsHost,ownsIdentity,hostSettings,csrf,sameOrigin,login,logout,api,apiHTTP,read,user,stillActive,rotateCsrf,mfaRequired};
+ return {authenticate:auth,touchKey,scope,canIdentity,visibleIdentity,identityCapabilities,hasIdentityPermission,liveHuman,liveMfaHuman,hasOwnedHost,ownsHost,ownsIdentity,hostSettings,csrf,sameOrigin,login,logout,api,apiHTTP,read,user,stillActive,rotateCsrf,mfaRequired};
 }
 module.exports={install,hashPassword,verifyPassword};
