@@ -3,15 +3,18 @@ const {rollbackAndThrow}=require('../core/storage');
 const {createCipheriv,createDecipheriv,randomBytes}=require('node:crypto');
 const {readReviewDecision}=require('./response');
 const approval=require('./policy');
+const systemone=require('./systemone');
 const fs=require('node:fs'),path=require('node:path'),net=require('node:net'),http=require('node:http'),https=require('node:https');
 const {Resolver}=require('node:dns/promises'),{Readable}=require('node:stream');
 
-const MAX_TIMEOUT_MS=4000, MAX_CONCURRENT=2;
-const endpointOf=value=>{
+const MAX_TIMEOUT_MS=4000, DEFAULT_TIMEOUT_MS=2000, MAX_CONCURRENT=2;
+const protocols=new Set(['chat-completions','systemone']),reviewModes=new Set(['shadow','enforce']);
+const endpointOf=(value,protocol='chat-completions')=>{
+ if(!protocols.has(protocol))return null;
  if(typeof value!=='string'||value.length>1024||/[\u0000-\u0020\u007f]/.test(value))return null;
  try{
   const u=new URL(value);
-  if(!['https:','http:'].includes(u.protocol)||u.username||u.password||value.includes('?')||value.includes('#')||!u.pathname.endsWith('/chat/completions')||u.hostname.endsWith('.')||u.hostname.includes(':'))return null;
+  if(!['https:','http:'].includes(u.protocol)||u.username||u.password||value.includes('?')||value.includes('#')||!u.pathname.endsWith(protocol==='systemone'?'/systemone':'/chat/completions')||u.hostname.endsWith('.')||u.hostname.includes(':'))return null;
   return u.href;
  }catch{return null;}
 };
@@ -110,27 +113,30 @@ function install(db,env=process.env,fetcher=providerRequest,dir=env.DATA_DIR){
    db.exec("ALTER TABLE ai_review_settings ADD COLUMN destination_ip TEXT; ALTER TABLE ai_review_settings ADD COLUMN migration_pending INTEGER NOT NULL DEFAULT 0;");
    db.exec("UPDATE ai_review_settings SET mode='disabled',revision=revision+1,migration_pending=1");
   }
+  const columns=db.prepare('PRAGMA table_info(ai_review_settings)').all().map(c=>c.name);
+  if(!columns.includes('protocol'))db.exec("ALTER TABLE ai_review_settings ADD COLUMN protocol TEXT NOT NULL DEFAULT 'chat-completions'");
+  if(!columns.includes('review_mode'))db.exec("ALTER TABLE ai_review_settings ADD COLUMN review_mode TEXT NOT NULL DEFAULT 'enforce'");
   if(!row.get()&&legacyEnv)db.exec("INSERT INTO ai_review_settings(id,revision,mode,migration_pending) VALUES(1,1,'disabled',1)");
   db.exec('COMMIT');
  }catch(error){rollbackAndThrow(db,error);}
- const write=db.prepare(`INSERT INTO ai_review_settings(id,revision,mode,endpoint,model,timeout_ms,secret_box,destination_ip,migration_pending)
- VALUES(1,1,?,?,?,?,?,?,0) ON CONFLICT(id) DO UPDATE SET revision=revision+1,mode=excluded.mode,
+ const write=db.prepare(`INSERT INTO ai_review_settings(id,revision,mode,endpoint,model,timeout_ms,secret_box,destination_ip,migration_pending,protocol,review_mode)
+ VALUES(1,1,?,?,?,?,?,?,0,?,?) ON CONFLICT(id) DO UPDATE SET revision=revision+1,mode=excluded.mode,
  endpoint=excluded.endpoint,model=excluded.model,timeout_ms=excluded.timeout_ms,secret_box=excluded.secret_box,
- destination_ip=excluded.destination_ip,migration_pending=0`);
+ destination_ip=excluded.destination_ip,migration_pending=0,protocol=excluded.protocol,review_mode=excluded.review_mode`);
  const key=()=>storageKey(env,dir);
  const settings=()=>{
   const saved=row.get();
-  if(!saved)return {revision:0,mode:'disabled',enabled:false,timeout_ms:MAX_TIMEOUT_MS,has_secret:false,migration_pending:false};
+  if(!saved)return {revision:0,mode:'disabled',protocol:'chat-completions',review_mode:'enforce',enabled:false,timeout_ms:DEFAULT_TIMEOUT_MS,has_secret:false,migration_pending:false};
   const secret=saved.secret_box?unseal(saved.secret_box,saved.endpoint,key()):'';
   let valid=false;
-  try{if(endpointOf(saved.endpoint)&&modelOf(saved.model)){destination(saved.endpoint,saved.destination_ip);valid=(!saved.secret_box||saved.endpoint.startsWith('https:'))&&Number.isInteger(saved.timeout_ms)&&saved.timeout_ms>=500&&saved.timeout_ms<=MAX_TIMEOUT_MS;}}catch{/* Invalid or retired destinations remain disabled. */}
-  return {revision:saved.revision,mode:saved.mode==='custom'?'custom':'disabled',endpoint:saved.endpoint,model:saved.model,
-   destination_ip:saved.destination_ip,timeout_ms:saved.timeout_ms||MAX_TIMEOUT_MS,secret,
-   enabled:saved.mode==='custom'&&!saved.migration_pending&&valid&&secret!==null,has_secret:!!saved.secret_box,migration_pending:!!saved.migration_pending};
+  try{if(endpointOf(saved.endpoint,saved.protocol)&&modelOf(saved.model)&&reviewModes.has(saved.review_mode)){destination(saved.endpoint,saved.destination_ip);valid=(!saved.secret_box||saved.endpoint.startsWith('https:'))&&Number.isInteger(saved.timeout_ms)&&saved.timeout_ms>=500&&saved.timeout_ms<=MAX_TIMEOUT_MS;}}catch{/* Invalid or retired destinations remain disabled. */}
+  return {revision:saved.revision,mode:['custom','shadow'].includes(saved.mode)?'custom':'disabled',endpoint:saved.endpoint,model:saved.model,protocol:saved.protocol,review_mode:saved.review_mode,
+   destination_ip:saved.destination_ip,timeout_ms:saved.timeout_ms||DEFAULT_TIMEOUT_MS,secret,
+   enabled:((saved.mode==='custom'&&saved.review_mode==='enforce')||(saved.mode==='shadow'&&saved.review_mode==='shadow'))&&!saved.migration_pending&&valid&&secret!==null,has_secret:!!saved.secret_box,migration_pending:!!saved.migration_pending};
  };
  function summary(){
   const {secret,...state}=settings();
-  return {...state,can_store_secret:!!key(),secret_unavailable:state.has_secret&&secret===null,policy_revision:approval.revision,max_auto_risk:approval.MAX_AUTO_RISK};
+  return {...state,can_store_secret:!!key(),secret_unavailable:state.has_secret&&secret===null,policy_revision:approval.revisionFor(state.protocol),max_auto_risk:state.protocol==='chat-completions'?approval.MAX_AUTO_RISK:null,systemone_limits:state.protocol==='systemone'?systemone.THRESHOLDS:null};
  }
  function save(data){
   if(!data||typeof data!=='object'||Array.isArray(data))bad('Invalid command approval settings');
@@ -139,16 +145,26 @@ function install(db,env=process.env,fetcher=providerRequest,dir=env.DATA_DIR){
   if(!['disabled','custom'].includes(data.mode))bad('Invalid command approval mode');
   if(data.mode==='disabled'){
    if(Object.hasOwn(data,'secret')&&data.secret!==null)bad('Only removal is supported when disabled');
-   write.run('disabled',previous?.endpoint??null,previous?.model??null,previous?.timeout_ms??null,data.secret===null?null:previous?.secret_box??null,previous?.destination_ip??null);
+   write.run('disabled',previous?.endpoint??null,previous?.model??null,previous?.timeout_ms??null,data.secret===null?null:previous?.secret_box??null,previous?.destination_ip??null,previous?.protocol??'chat-completions',previous?.review_mode??'enforce');
    return summary();
   }
-  const endpoint=endpointOf(data.endpoint),model=modelOf(data.model),timeout=data.timeout_ms;
-  if(!endpoint)bad('Enter an HTTP(S) chat completions URL without credentials, query or fragment');
+  const protocol=data.protocol??previous?.protocol??'chat-completions';
+  if(!protocols.has(protocol))bad('Invalid reviewer protocol');
+  const reviewMode=data.review_mode??(previous?.protocol===protocol?previous.review_mode:protocol==='systemone'?'shadow':'enforce');
+  if(!reviewModes.has(reviewMode))bad('Invalid review mode');
+  const endpoint=endpointOf(data.endpoint,protocol),model=modelOf(data.model),timeout=data.timeout_ms;
+  if(!endpoint)bad('Enter an HTTP(S) URL matching the selected reviewer protocol without credentials, query or fragment');
   if(data.destination_ip!=null&&typeof data.destination_ip!=='string')bad('Invalid destination IP');
   const pin=data.destination_ip||null;
   destination(endpoint,pin);
   if(!model)bad('Invalid model identifier');
   if(!Number.isInteger(timeout)||timeout<500||timeout>MAX_TIMEOUT_MS)bad('Timeout must be 500–4000 ms');
+  // A new or materially changed System One configuration must start in shadow.
+  if(protocol==='systemone'&&reviewMode==='enforce'&&(
+   !['custom','shadow'].includes(previous?.mode)||previous.protocol!==protocol||previous.endpoint!==endpoint||previous.model!==model||
+   previous.destination_ip!==pin||Object.hasOwn(data,'secret')||
+   (previous.review_mode!=='enforce'&&data.review_mode!=='enforce')
+  ))bad('Save the System One configuration in shadow mode before enabling automatic approval');
   let box=null;
   if(Object.hasOwn(data,'secret')){
    if(data.secret!==null){
@@ -162,30 +178,48 @@ function install(db,env=process.env,fetcher=providerRequest,dir=env.DATA_DIR){
    if(!endpoint.startsWith('https:')||!unseal(previous.secret_box,endpoint,key()))bad('Remove or replace the unavailable saved key');
    box=previous.secret_box;
   }
-  write.run('custom',endpoint,model,timeout,box,pin);
+  // An older version recognizes only persisted "custom" as enabled.
+  // Persist shadow separately so a rollback cannot turn it into auto-approval.
+  write.run(reviewMode==='shadow'?'shadow':'custom',endpoint,model,timeout,box,pin,protocol,reviewMode);
   return summary();
  }
  let inFlight=0;
- async function query(config,messages){
+ async function perform(config,payload,parser){
   if(!config.enabled||!unchanged(config)||inFlight>=MAX_CONCURRENT)return null;
   inFlight++;
   try{
    const response=await fetcher(config.endpoint,{method:'POST',redirect:'error',destination_ip:config.destination_ip,isCurrent:()=>unchanged(config),signal:AbortSignal.timeout(config.timeout_ms),
-    headers:{'Content-Type':'application/json',...(config.secret?{'Authorization':'Bearer '+config.secret}:{})},
-    body:JSON.stringify({model:config.model,messages,temperature:0,max_tokens:96})});
-   return await readReviewDecision(response);
+    headers:{'Content-Type':'application/json','Accept':'application/json','User-Agent':'SSH-Gateway-Approval/1.0',...(config.secret?{'Authorization':'Bearer '+config.secret}:{})},
+    body:JSON.stringify(payload)});
+   const decision=await readReviewDecision(response,parser);
+   return unchanged(config)?decision:null;
   }catch{return null;}finally{inFlight--;}
+ }
+ async function query(config,messages){
+  if(config.protocol==='chat-completions')return perform(config,{model:config.model,messages,temperature:0,max_tokens:96});
+  if(config.protocol!=='systemone')return null;
+  try{
+   if(!Array.isArray(messages)||messages.length!==2||messages[0]?.role!=='system'||messages[0]?.content!==approval.prompt||messages[1]?.role!=='user')return null;
+   const shape=JSON.parse(messages[1].content).operation;
+   if(messages[1].content!==JSON.stringify({operation:shape}))return null;
+   return perform(config,systemone.createRequest(config.model,shape,approval.prompt),systemone.decisionFromPayload);
+  }catch{return null;}
  }
  async function test(){
   const config=settings();
   if(!config.enabled)return {ok:false,error:'Reviewer is not ready. Check the saved configuration.'};
+  if(config.protocol==='systemone'){
+   const decision=await perform(config,systemone.createRequest(config.model,systemone.TEST_OPERATION,approval.prompt,{connectionTest:true}),systemone.decisionFromPayload);
+   return decision&&decision.signals.verdict!=='APPROVE'&&decision.signals.policy_allows<systemone.THRESHOLDS.policy_allows_min
+    ?{ok:true}:{ok:false,error:'Provider did not return the expected bounded test response.'};
+  }
   const decision=await query(config,[{role:'system',content:approval.prompt},{role:'user',content:'Connection test. Return exactly {"classification":"unknown","risk_score":100,"reason":"uncertain"}.'}]);
   return decision?.classification==='unknown'&&decision.risk_score===100&&decision.reason==='uncertain'?{ok:true}:{ok:false,error:'Provider did not return the expected bounded test response.'};
  }
  function unchanged(config){
   const current=settings();
   return current.enabled&&current.revision===config.revision&&current.endpoint===config.endpoint&&
-   current.model===config.model&&current.secret===config.secret&&current.timeout_ms===config.timeout_ms&&current.destination_ip===config.destination_ip;
+   current.model===config.model&&current.secret===config.secret&&current.timeout_ms===config.timeout_ms&&current.destination_ip===config.destination_ip&&current.protocol===config.protocol&&current.review_mode===config.review_mode;
  }
  return {settings,summary,save,query,test,unchanged};
 }

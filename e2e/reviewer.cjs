@@ -12,7 +12,11 @@ const {chromium}=require('playwright');
  process.env.DATA_DIR=dir;
   let bootstrap='',simulateFailure=false;
  const log=console.log,settingsModule=require('../src/approval/provider'),originalInstall=settingsModule.install;
- settingsModule.install=(db,env,_fetch,dir)=>originalInstall(db,env,async url=>{
+ settingsModule.install=(db,env,_fetch,dir)=>originalInstall(db,env,async (url,options)=>{
+  if(url==='https://review.example.com/v1/systemone'){
+   assert.deepEqual(JSON.parse(options.body).state,{operation:'unsupported connection test'});
+   return Response.json({answers:{verdict:{choice:'ESCALATE',confidence:0.99},policy_allows:{noul:0.01},blast_radius:{score:0},self_advocating:{noul:0.01},reads_secrets:{noul:0.01},sends_outbound:{noul:0.01}}});
+  }
   assert.equal(url,endpoint);
   if(simulateFailure)return new Response(null,{status:503});
   return Response.json({choices:[{finish_reason:'stop',message:{role:'assistant',content:'{"classification":"unknown","risk_score":100,"reason":"uncertain"}'}}]});
@@ -98,6 +102,26 @@ const {chromium}=require('playwright');
   await page.getByRole('button',{name:'Confirm',exact:true}).click();
   await page.getByText('Saved key removed.',{exact:true}).waitFor();
   assert.equal(db.prepare('SELECT secret_box FROM ai_review_settings').get().secret_box,null);
+  await page.locator('#reviewerMode').selectOption('custom');
+  await page.locator('#reviewerProtocol').selectOption('systemone');
+  assert.equal(await page.locator('#reviewerDecisionMode').inputValue(),'shadow');
+  await page.locator('#reviewerEndpoint').fill('https://review.example.com/v1/systemone');
+  await page.getByRole('button',{name:'Save settings'}).click();
+  await page.getByText('Settings saved.',{exact:true}).waitFor();
+  assert.equal(db.prepare('SELECT mode FROM ai_review_settings').get().mode,'shadow');
+  assert.match(await page.locator('#reviewerPolicyVersion').innerText(),/System One|All signals must pass/);
+  await page.getByRole('button',{name:'Test saved connection'}).click();
+  await page.getByText('Saved connection and model test passed.',{exact:true}).waitFor();
+  await page.screenshot({path:path.join(screenshots,'reviewer-systemone-mobile.png'),fullPage:true});
+  await page.locator('#reviewerDecisionMode').selectOption('enforce');
+  await page.getByRole('button',{name:'Save settings'}).click();
+  await page.getByText('Settings saved.',{exact:true}).waitFor();
+  assert.equal(db.prepare('SELECT review_mode FROM ai_review_settings').get().review_mode,'enforce');
+  await page.setViewportSize({width:1280,height:800});
+  await page.screenshot({path:path.join(screenshots,'reviewer-systemone-desktop.png'),fullPage:true});
+  await page.locator('#reviewerMode').selectOption('disabled');
+  await page.getByRole('button',{name:'Save settings'}).click();
+  await page.getByText('Settings saved.',{exact:true}).waitFor();
   await page.locator('#discordMode').selectOption('disabled');
   await page.getByRole('button',{name:'Save user approval',exact:true}).click();
   await page.getByText('User approval saved.',{exact:true}).waitFor();

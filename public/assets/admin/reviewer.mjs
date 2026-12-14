@@ -6,6 +6,7 @@ let reviewerState=null,reviewerBusy=false;
 function updateReviewerForm(){
  const enabled=!!reviewerState&&!reviewerBusy,custom=$('reviewerMode').value==='custom',replacement=$('reviewerKeyAction').value==='replace';
  $('reviewerMode').disabled=!enabled;
+ $('reviewerEndpoint').placeholder=$('reviewerProtocol').value==='systemone'?'https://review.example.com/v1/systemone':'https://review.example.com/v1/chat/completions';
  $('reviewerFields').hidden=!custom;$('reviewerFields').disabled=!enabled||!custom;
  $('reviewerKeyField').hidden=!replacement;$('reviewerKey').disabled=!replacement||!reviewerState?.can_store_secret;
  $('reviewerKey').required=replacement&&!!reviewerState?.can_store_secret;
@@ -18,8 +19,13 @@ function updateReviewerForm(){
 }
 function showReviewer(state){
  reviewerState=state;
- $('reviewerPolicyVersion').textContent='Policy '+state.policy_revision+' · maximum auto-approval risk '+state.max_auto_risk+'/100 (fixed security limit)';
+ const limits=state.systemone_limits;
+ $('reviewerPolicyVersion').textContent='Policy '+state.policy_revision+' · '+(limits?
+  'All signals must pass: APPROVE, confidence ≥ '+limits.confidence_min+', policy allowance ≥ '+limits.policy_allows_min+', blast radius ≤ '+limits.blast_radius_max+', injection, secrets and outbound each < '+limits.other_signal_max+' (fixed security limits)':
+  'maximum auto-approval risk '+state.max_auto_risk+'/100 (fixed security limit)');
  $('reviewerMode').value=state.mode;
+ $('reviewerProtocol').value=state.protocol||'chat-completions';
+ $('reviewerDecisionMode').value=state.review_mode||'enforce';
  $('reviewerEndpoint').value=state.endpoint||'';
  $('reviewerDestination').value=state.destination_ip||'';
  $('reviewerMigration').hidden=!state.migration_pending;
@@ -39,9 +45,15 @@ async function reviewerTask(fn,message){
 }
 function loadReviewer(){
  return reviewerTask(async()=>{showReviewer(await api('/api/settings/reviewer'));
-  return reviewerState.enabled?'Reviewer ready.':'Reviewer inactive. Requests that need review remain pending.';},'Loading reviewer settings…');
+  return reviewerState.enabled?(reviewerState.review_mode==='shadow'?'Shadow reviewer ready. Decisions never authorize commands.':'Reviewer ready.'):'Reviewer inactive. Requests that need review remain pending.';},'Loading reviewer settings…');
 }
-$('reviewerMode').addEventListener('change',()=>updateReviewerForm());
+$('reviewerMode').addEventListener('change',()=>{
+ if($('reviewerMode').value==='custom'&&reviewerState?.mode==='disabled'&&$('reviewerProtocol').value==='systemone')$('reviewerDecisionMode').value='shadow';
+ updateReviewerForm();
+});
+$('reviewerProtocol').addEventListener('change',()=>{
+ $('reviewerDecisionMode').value='shadow';updateReviewerForm();
+});
 $('reviewerKeyAction').addEventListener('change',()=>{$('reviewerKey').value='';updateReviewerForm();});
 $('reviewerForm').addEventListener('submit',e=>{
  e.preventDefault();
@@ -49,6 +61,7 @@ $('reviewerForm').addEventListener('submit',e=>{
  if(mode==='custom'){
   data.endpoint=$('reviewerEndpoint').value;data.model=$('reviewerModel').value;data.destination_ip=$('reviewerDestination').value.trim()||null;
   data.timeout_ms=Number($('reviewerTimeout').value);
+  data.protocol=$('reviewerProtocol').value;data.review_mode=$('reviewerDecisionMode').value;
   if($('reviewerKeyAction').value==='replace')data.secret=$('reviewerKey').value;
   if($('reviewerKeyAction').value==='remove')data.secret=null;
  }

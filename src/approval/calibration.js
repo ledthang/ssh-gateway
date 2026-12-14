@@ -30,22 +30,27 @@ async function evaluate(reviewer,{samples=10,clock=()=>performance.now()}={}){
  const shapes=eligible.map(f=>policy.candidateShape(f.command,f.user));
  const unexpected=excluded.filter(f=>policy.candidateShape(f.command,f.user)!==null).length;
  if(shapes.some(s=>!s)||unexpected)throw Error('Deterministic eligibility fixtures changed; review the benchmark');
- const results=[];
+ const results=[],steadyValid=[],steadyFailed=[];
+ let firstRequest=null;
  for(const shape of shapes){
-  const latency=[],counts={accepted:0,escalated:0,unavailable_or_invalid:0};
+  const validLatency=[],failedLatency=[],counts={accepted:0,escalated:0,unavailable_or_invalid:0};
   for(let i=0;i<samples;i++){
    if(!reviewer.unchanged(config))throw Error('Reviewer configuration changed during evaluation');
    const start=clock();
    const verdict=await reviewer.query(config,[{role:'system',content:policy.prompt},{role:'user',content:JSON.stringify({operation:shape})}]);
-   latency.push(Math.max(0,clock()-start));
+   const latency=Math.max(0,clock()-start);
+   (verdict?validLatency:failedLatency).push(latency);
+   if(firstRequest===null)firstRequest={operation:shape,valid:!!verdict,latency_ms:Math.round(latency)};
+   else (verdict?steadyValid:steadyFailed).push(latency);
    if(!reviewer.unchanged(config))throw Error('Reviewer configuration changed during evaluation');
    if(!verdict)counts.unavailable_or_invalid++;
-   else if(policy.autoAllow(verdict))counts.accepted++;
+   else if(policy.autoAllow(verdict,config.protocol))counts.accepted++;
    else counts.escalated++;
   }
-  results.push({operation:shape,samples,...counts,coverage:counts.accepted/samples,p50_ms:percentile(latency,.5),p95_ms:percentile(latency,.95)});
+  results.push({operation:shape,samples,...counts,coverage:counts.accepted/samples,p50_ms:percentile(validLatency,.5),p95_ms:percentile(validLatency,.95),failure_p50_ms:percentile(failedLatency,.5),failure_p95_ms:percentile(failedLatency,.95)});
  }
  const total=samples*shapes.length,accepted=results.reduce((n,r)=>n+r.accepted,0),invalid=results.reduce((n,r)=>n+r.unavailable_or_invalid,0);
- return {policy_revision:policy.revision,model:config.model,samples:total,deterministic_exclusions:excluded.length,unexpected_eligible:unexpected,safe_coverage:accepted/total,valid_verdict_rate:(total-invalid)/total,results};
+ return {policy_revision:policy.revisionFor(config.protocol),protocol:config.protocol,model:config.model,timeout_ms:config.timeout_ms,review_mode:config.review_mode,first_request:firstRequest,
+  steady_state:{valid_samples:steadyValid.length,failed_samples:steadyFailed.length,p50_ms:percentile(steadyValid,.5),p95_ms:percentile(steadyValid,.95),failure_p50_ms:percentile(steadyFailed,.5),failure_p95_ms:percentile(steadyFailed,.95)},samples:total,deterministic_exclusions:excluded.length,unexpected_eligible:unexpected,safe_coverage:accepted/total,valid_verdict_rate:(total-invalid)/total,results};
 }
 module.exports={evaluate};

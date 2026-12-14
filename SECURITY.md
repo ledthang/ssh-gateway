@@ -86,7 +86,7 @@ Only authenticated human administrators can configure the provider; saved creden
 
 ## Versioned classifier
 
-`COMMAND_APPROVAL.md` is loaded from the shipped application, hashed into a policy revision, and cannot override deterministic eligibility. Only normalized service enablement and two-property state query shapes are submitted. The model's integer score is not a security boundary; logs, raw service names and arbitrary commands are never sent. Exact request, principal, lease and SSH destination are bound locally to the verdict; queued model approvals are rechecked against the current configuration and policy before dispatch. No actual provider calibration or remote shell sandbox is implied by fixture tests.
+`COMMAND_APPROVAL.md` is loaded from the shipped application, hashed into a policy revision, and cannot override deterministic eligibility. Only normalized service enablement and two-property state query shapes are submitted. Neither the Chat Completions integer score nor System One confidence/typed signals are independent security boundaries. System One requires a versioned, bounded all-pass rule; missing, malformed, duplicate-key, out-of-range or non-passing responses do not authorize a job. Shadow decisions never dispatch and cannot be promoted retroactively. New or materially changed System One configurations start in shadow. A successful connection test is not calibration. Logs, raw service names and arbitrary commands are never sent. Exact request, principal, lease and SSH destination are bound locally to the verdict; queued model approvals are rechecked against the current configuration and policy before dispatch. No actual provider calibration or remote shell sandbox is implied by fixture tests.
 
 ## Discord user approval
 
