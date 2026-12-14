@@ -1,4 +1,4 @@
-import {$,text} from '../shared/dom.mjs';
+import {stateLabel,$,text,capabilityLabels} from '../shared/dom.mjs';
 import {UI} from '../shared/dialog.mjs';
 import {adminState,notify,api} from './state.mjs';
 import {userDetail,groupDetail,updatePage} from './navigation.mjs';
@@ -10,21 +10,24 @@ import {action,refresh} from './resources.mjs';
 function accountName(id){const i=adminState.latestState.identities.find(i=>i.id===id);return i?identityLabel(i):'Unknown account';}
 function renderPermissions(root,type,id){
  const target=section(root,'SSH access','permissionRows');
- target.before(text('p','Host owners manage sharing in Workspace under Host Settings. Administrators also need explicit SSH access.'));
+ const help=text('p','Manage sharing in the host’s Workspace settings. Each row shows one direct or group assignment.');
+ help.className='description';target.before(help);
  const items=adminState.latestGrants.filter(g=>g.subject_type===type&&g.subject_id===id).map(g=>({...g,account:accountName(g.identity_id),source:'Direct',direct:true}));
  if(type==='user'){const memberships=adminState.latestMembers.filter(m=>m.user_id===id);items.push(...adminState.latestGrants.filter(g=>g.subject_type==='group'&&memberships.some(m=>m.group_id===g.subject_id)).map(g=>({...g,account:accountName(g.identity_id),source:adminState.latestGroups.find(x=>x.id===g.subject_id)?.name||'Group',direct:false})));}
- createTable('permissionRows',items,['account','source']);
+ for(const item of items){
+  item.permissions=capabilityLabels.filter(([, ,bit])=>item.capabilities&bit).map(([,label])=>label).join(', ')||'None';
+ }
+ createTable('permissionRows',items,['account','source','permissions']);
 }
 function renderKeyAccess(root,agent){
  if(!agent)return;
  const owner=adminState.latestUsers.find(u=>u.id===agent.user_id);
  const allowed=!!owner?.enabled&&!owner.must_change&&owner.role!=='viewer'&&agent.enabled&&!agent.key_revoked&&agent.key_expires>Date.now();
  const matching=adminState.latestState.grants.filter(g=>g.agent_id===agent.id);
- const temporary=matching.filter(g=>g.effective_mode==='temporary');
- const leaseButton=button('Create lease',()=>openEditor('leaseForm',{agent_id:agent.id,...(temporary.length===1?{identity_id:temporary[0].identity_id}:{})}));leaseButton.disabled=!allowed||!temporary.length;
+ const leases=adminState.latestState.leases.filter(l=>l.agent_id===agent.id);
  section(root,'Execution policy','keyPermissions');
  const rows=matching.map(g=>{
-  const lease=adminState.latestState.leases.filter(l=>l.agent_id===agent.id&&l.identity_id===g.identity_id).sort((a,b)=>b.expires-a.expires)[0];
+  const lease=leases.filter(l=>l.identity_id===g.identity_id).sort((a,b)=>b.expires-a.expires)[0];
   const rootAccount=adminState.latestState.identities.some(i=>i.id===g.identity_id&&i.username==='root');
   let access=g.mode==='denied'?'Denied':g.mode==='standing'?'Standing':'Temporary';
   if(g.effective_mode==='denied'&&g.mode!=='denied')access+=' · unavailable';
@@ -50,13 +53,16 @@ function renderKeyAccess(root,agent){
    }
   }
  });
- section(root,'Active leases','keyLeases',temporary.length>1?[leaseButton]:[]);
- createTable('keyLeases',adminState.latestState.leases.filter(l=>l.agent_id===agent.id).map(l=>({...l,account:accountName(l.identity_id)})),['account','expires'],(l,td)=>td.append(button('Revoke',()=>action('/api/leases/revoke',{id:l.id}))));
+ if(!leases.length)return;
+ section(root,'Active leases','keyLeases');
+ createTable('keyLeases',leases.map(l=>({...l,account:accountName(l.identity_id)})),['account','expires'],(l,td)=>td.append(button('Revoke',async()=>{
+  if(await UI.confirm('Revoke lease for '+l.account+'?', 'This ends temporary access for '+agent.key_name+' on this account.'))await action('/api/leases/revoke',{id:l.id});
+ })));
 }
 function renderUserMcpAccess(root,user){
  const keys=adminState.latestState.agents.filter(a=>a.key_id&&a.user_id===user.id&&!a.key_revoked);
- if(!keys.length){const note=text('p','No MCP API keys. Create a key with MCP access in API keys to configure execution policy.');note.className='description';root.append(note);return;}
- const selected=keys.find(a=>a.key_id===adminState.selectedKeyId)||keys[0];
+ if(!keys.length)return;
+ const selected=keys.find(a=>a.key_id===adminState.selectedKeyId)||keys.find(a=>a.key_expires>Date.now())||keys[0];
  const holder=document.createElement('div');holder.className='mcp-permission-context';
  const field=document.createElement('label');field.className='field';field.textContent='MCP API key';
  const selector=document.createElement('select');selector.setAttribute('aria-label','MCP API key');
@@ -115,12 +121,12 @@ function renderAccess(){
   if(adminState.keysLoadedFor!==u.id){$('keysList').append(text('p','Loading keys…'));return;}
   createTable('keysList',adminState.userKeys.map(k=>({...k,key_status:k.revoked?'Revoked':k.expires<=Date.now()?'Expired':'Active'})),['name','scopes','expires','key_status'],(k,td)=>{
    
-   if(!k.revoked)td.append(button('Revoke',async()=>{if(await UI.confirm('Revoke API key?','Applications using this key will lose access.'))await action('/api/keys/revoke',{id:k.id});}));
+   if(!k.revoked)td.append(button('Revoke',async()=>{if(await UI.confirm('Revoke '+k.name+'?', 'Applications using this key for '+u.username+' will lose access.'))await action('/api/keys/revoke',{id:k.id});}));
   });
   return;
  }
  const overview=section(root,'Account','userOverview');overview.className='account-properties';
- const property=(label,value,control)=>{const row=document.createElement('div');row.className='account-property';row.append(text('span',label),text('strong',value));if(control)row.append(control);overview.append(row);};
+ const property=(label,value,control)=>{const row=document.createElement('div');row.className='account-property';row.append(text('span',label),stateLabel(value));if(control)row.append(control);overview.append(row);};
  property('Type',accountType(u.kind,u.role));
  const status=button(u.enabled?'Disable':'Enable',async()=>{if(await UI.confirm((u.enabled?'Disable ':'Enable ')+u.username+'?',u.enabled?'Sessions and API keys will be revoked.':'Revoked keys stay revoked.'))await action('/api/users/update',{id:u.id,enabled:!u.enabled});});status.disabled=u.id===adminState.currentAdminUserId;
  property('Status',u.enabled?'Active':'Disabled',status);

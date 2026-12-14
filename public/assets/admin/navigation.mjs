@@ -38,12 +38,12 @@ function updatePage(){
  let title=views[adminState.adminView]?.title||'Users',desc=views[adminState.adminView]?.description||'',actions=[],tabs=[];
  const add=(label,fn,primary=false)=>{const b=button(label,fn);if(primary)b.className='primary';actions.push(b);};
  if(adminState.adminView==='hosts'){
-  if(adminState.selectedHostId){title=h?.name||'Host';desc=h?(h.address+':'+h.port+' · '+(h.folder||'Ungrouped')):'';tabs.push(makeTab('All hosts',false,()=>navigate('hosts')));if(h&&h.owner_id!=null&&h.owner_id===adminState.currentAdminUserId){add('Edit host',async()=>{const d=await UI.fields('Edit host','Changing a destination with existing accounts requires a new host.',[{name:'name',label:'Name',value:h.name},{name:'address',label:'Address',value:h.address},{name:'port',label:'Port',type:'number',value:h.port},{name:'folder',label:'Group',value:h.folder,required:false}]);if(d)await action('/api/hosts/update',{id:h.id,...d});});if(!h.enabled)add('Archive host',async()=>{if(await UI.confirm('Archive '+h.name+'?','Disable all accounts and revoke managed keys first. Access is removed permanently; history is retained.')){const result=await action('/api/hosts/archive',{id:h.id,confirm:true});if(result)navigate('hosts');}});add('Move to group',async()=>{const folder=await UI.input('Move host','Enter a group name. Leave empty for Ungrouped.',h.folder||'');if(folder!==null)await action('/api/hosts/organize',{id:h.id,folder,favorite:!!h.favorite});});add('Add SSH account',()=>openEditor('identityForm',{host_id:h.id}),true);}}
+  if(adminState.selectedHostId){title=h?.name||'Host';desc=h?(h.address+':'+h.port):'';tabs.push(makeTab('All hosts',false,()=>navigate('hosts')));if(h&&h.owner_id!=null&&h.owner_id===adminState.currentAdminUserId){add('Edit host',async()=>{const d=await UI.fields('Edit host','Changing a destination with existing accounts requires a new host.',[{name:'name',label:'Name',value:h.name},{name:'address',label:'Address',value:h.address},{name:'port',label:'Port',type:'number',value:h.port},{name:'folder',label:'Group',value:h.folder,required:false}]);if(d)await action('/api/hosts/update',{id:h.id,...d});});if(!h.enabled)add('Archive host',async()=>{if(await UI.confirm('Archive '+h.name+'?','Disable all accounts and revoke managed keys first. Access is removed permanently; history is retained.')){const result=await action('/api/hosts/archive',{id:h.id,confirm:true});if(result)navigate('hosts');}});add('Add SSH account',()=>openEditor('identityForm',{host_id:h.id}),true);}}
   else add('Add host',()=>openEditor('hostForm'),true);
  }else if(['users','groups'].includes(adminState.adminView)){
   tabs=[makeTab('Users',adminState.adminView==='users'&&!adminState.selectedUserId,()=>navigate('users')),makeTab('Groups',adminState.adminView==='groups'&&!adminState.selectedGroupId,()=>navigate('groups'))];
   if(adminState.selectedUserId){
-   title=u?.username||'User';desc=u?accountType(u.kind,u.role)+(u.enabled?' · Active':' · Disabled'):'';
+   title=u?.username||'User';desc=u&&adminState.detailTab!=='overview'?accountType(u.kind,u.role)+(u.enabled?' · Active':' · Disabled'):'';
    tabs=[makeTab('All users',false,()=>navigate('users')), ...['overview','permissions','keys'].map(t=>makeTab(t==='overview'?'Overview':t==='permissions'?'Access':'API keys',adminState.detailTab===t,()=>userDetail(adminState.selectedUserId,t)))];
    if(u&&adminState.detailTab!=='permissions'){if(adminState.detailTab==='keys')add('Create API key',()=>openEditor('apiKeyForm',{user_id:u.id}),true);
     else add('Add group',()=>openEditor('membershipForm',{user_id:u.id,enabled:'true'}));}
@@ -56,8 +56,9 @@ function updatePage(){
  }
  $('adminTitle').textContent=title;$('adminDescription').textContent=desc;$('pageActions').replaceChildren(...actions);
  $('operationTabs').replaceChildren(...tabs);$('operationTabs').hidden=!tabs.length;
- $('listToolbar').hidden=['console','reviewer'].includes(adminState.adminView);$('folderFilter').hidden=adminState.adminView!=='hosts'||!!adminState.selectedHostId;
+ $('folderFilter').hidden=adminState.adminView!=='hosts'||!!adminState.selectedHostId;
  document.querySelectorAll('section[data-admin-pane]').forEach(p=>p.hidden=p.dataset.adminPane!==adminState.adminView);
+ applyFilter();
  if(adminState.adminView==='console')document.querySelector('section[data-admin-pane=console]').hidden=false;
 }
 function navigate(view){history.pushState(null,'','#'+view);showAdmin(view);$('adminTitle').focus({preventScroll:true});}
@@ -69,6 +70,8 @@ function applyFilter(){
  for(const row of document.querySelectorAll('[data-admin-pane]:not([hidden]) tr[data-search]')){
   const match=!q||row.dataset.search.includes(q);row.hidden=!match;total++;if(match)count++;
  }
+ const detail=adminState.selectedHostId||adminState.selectedUserId||adminState.selectedGroupId;
+ $('listToolbar').hidden=['console','reviewer'].includes(adminState.adminView)||!!(detail&&!q&&total<6);
  $('resultCount').textContent=count===total?count+' '+(count===1?'entry':'entries'):count+' of '+total+' entries';
  $('resultCount').hidden=adminState.adminView==='console';
 }

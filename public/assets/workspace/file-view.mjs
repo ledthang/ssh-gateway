@@ -22,7 +22,7 @@ export function renderFileCrumbs(dir,navigate){
 
 export function renderFileSelection(chosen){
  const file=chosen.size===1?[...chosen.values()][0]:null;
- $('fileOpen').textContent=file&&!file.is_dir?'Download':'Open';
+ $('fileOpen').textContent=file&&!file.is_dir?'Download':'Open folder';
  $('fileDelete').textContent=chosen.size>1?'Delete ('+chosen.size+')':'Delete';
  $('fileSelection').textContent=chosen.size>1?chosen.size+' selected':file
   ?file.name+(file.is_dir?' · Folder':' · '+fileSize(file.size)):'No file selected';

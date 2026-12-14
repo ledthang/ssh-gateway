@@ -4,12 +4,13 @@ A dense, terminal-first remote-access client for operators. MCP is an optional a
 
 ## Connection and inventory layout
 
-Keep search visible in the rail. Filters discloses folder and favorite controls and reports active filter count. The idle terminal searches all eligible SSH accounts independently of rail filters, with favorites first. The plus button opens the same search with open sessions first. Arrow keys navigate results and Enter in search selects a sole match. Switching to an existing tab never retries a failed connection. Use the same session activation path as the explorer. Show the session footer only with an open tab. On narrow screens, arrange host inventory rows over multiple lines. Keep routine storage information below administration content and blocked admission warnings above it.
+Keep search visible in the rail. Filters discloses folder and favorite controls and reports active filter count. The idle terminal searches all eligible SSH accounts independently of rail filters, with favorites first. The plus button opens the same search with open sessions first. Arrow keys navigate results and Enter in search selects a sole match. Switching to an existing tab never retries a failed connection. Use the same session activation path as the explorer. Show the session footer only with an open tab. On narrow screens, arrange host inventory rows over multiple lines. Keep routine storage information under Storage details below administration content and blocked admission warnings above it.
 
 ## Visual system
-- Canvas #171919, panels #202323, controls #292d2d, dividers #3a4140.
-- Text #e6e9e7, muted #a7afac, selected/focus #9cc2d8 / #2e4149.
-- Terminal #101212. Green #87bca1 indicates enabled/ready; red #e9a39e indicates errors.
+- Settings rows pair a current value with a trailing action. Transfer ownership opens a separate dialog with no recipient preselected. Keep short detail lists free of search controls. Routine storage metrics are expandable, while blocked admission stays visible.
+- Canvas #14191f, panels #1b232c, controls #25313d, dividers #354452.
+- Text #e6edf4, muted #a7b6c6, selected/focus #8ccaff / #203e56.
+- Terminal #101212. Green #70d7ac indicates enabled/ready; red #ff9993 indicates inactive or error states, and amber #efc178 identifies pending work.
 - System UI typography, 14px UI / 12px secondary; monospace for terminal and credentials. Radius 4px; 8–12px working gaps.
 - Flat surfaces, real labels, visible focus, contextual toolbars. No decorative gradients, cards, remote assets or editorial styling. Preserve consistent tokens across login, workspace and administration.
 
@@ -68,3 +69,9 @@ Page markup lives in `login.html`, `app.html` and `ui.html`. Shared auth, dialog
 ## Authentication and settings
 
 Show a password-only sign-in form first. A native modal asks enrolled users for an authenticator code, with an explicit switch to recovery. Optional enrollment starts under My account. Keep mandatory administrator setup gated. Offer a local QR code with a manual fallback, then a one-time numbered list of recovery codes. Separate account security from API keys. Show readable permission names with their scope strings. Host owners see existing grants before opening Manage access. Keep the approval policy summary visible above the expandable rules.
+
+## Contextual actions
+
+Show saved reviewer and Discord states before revealing either editor. Closing an editor discards its unsaved fields. Keep delivery warnings, migration notices and the active policy visible. Owner inbox shows one-time actions first. Longer approval windows require expanding Allow repeated use and confirming the exact scope.
+
+List permissions separately for each direct and inherited assignment. Show leases only when present. Label narrow table fields. File actions follow selection and write permissions. On narrow screens the explorer folds while files are open and is restored unless the operator changes it.

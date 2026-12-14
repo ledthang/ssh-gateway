@@ -1,16 +1,20 @@
-import {$} from '../shared/dom.mjs';
+import {$,settingsEditor,stateLabel} from '../shared/dom.mjs';
 import {UI} from '../shared/dialog.mjs';
 import {api} from './state.mjs';
 
+const closeSettings=settingsEditor('configureDiscord',()=>showDiscord(discordState));
 let discordState=null,discordBusy=false;
 function discordControls(){
  const enabled=$('discordMode').value==='enabled',active=!!discordState&&!discordBusy;
  $('discordMode').disabled=!active;$('discordFields').hidden=!enabled;$('discordFields').disabled=!active||!enabled;
+ $('configureDiscord').disabled=discordBusy||!discordState;
  $('discordForm').querySelector('[type=submit]').disabled=!active;
  $('discordTest').disabled=!active||!discordState?.enabled;
  $('discordRemove').hidden=enabled||!discordState?.has_token;$('discordRemove').disabled=!active;
 }
 function showDiscord(state){
+ const mode=state.enabled?'Enabled':state.configured?'Unavailable':'Disabled';
+ $('discordSummary').replaceChildren(stateLabel(mode,'span'));
  discordState=state;$('discordMode').value=state.configured?'enabled':'disabled';
  $('discordGuild').value=state.guild_id;$('discordChannel').value=state.channel_id;$('discordWeb').value=state.web_url;
  $('discordApprovers').value=state.approvers.map(a=>a.discord_id+' = '+a.username).join('\n');
@@ -23,7 +27,7 @@ async function discordTask(fn){
  if(discordBusy)return;discordBusy=true;discordControls();const status=$('discordStatus');status.classList.remove('error');status.textContent='Working…';
  try{status.textContent=await fn();}catch(error){status.classList.add('error');status.textContent=error.message;}finally{discordBusy=false;discordControls();}
 }
-function loadDiscord(){return discordTask(async()=>{showDiscord(await api('/api/settings/discord'));return discordState.enabled?discordState.status:'WebUI only';});}
+function loadDiscord(){closeSettings();return discordTask(async()=>{showDiscord(await api('/api/settings/discord'));return discordState.enabled?discordState.status:'WebUI only';});}
 $('discordMode').onchange=discordControls;
 $('discordForm').onsubmit=e=>{
  e.preventDefault();if(!discordState)return;

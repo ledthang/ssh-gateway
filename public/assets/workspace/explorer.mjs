@@ -187,7 +187,6 @@ function renderHosts(){
 }
 function updateFolderButton(){const groups=[...$('hostList').querySelectorAll('.folder')];$('toggleFolders').textContent=groups.some(g=>g.open)?'Collapse all':'Expand all';}
 $('toggleFolders').onclick=()=>{const groups=[...$('hostList').querySelectorAll('.folder')],open=!groups.some(g=>g.open);for(const group of groups){group.open=open;if(open)state.collapsed.delete(group.dataset.folder);else state.collapsed.add(group.dataset.folder);}updateFolderButton();};
-$('toggleExplorer').onclick=()=>{const app=document.querySelector('.app'),hidden=app.classList.toggle('explorer-hidden');$('toggleExplorer').setAttribute('aria-label',hidden?'Show connections':'Hide connections');$('toggleExplorer').setAttribute('aria-expanded',String(!hidden));};
 async function organize(host,favorite,folder){
  try{await api('/api/hosts/organize',{id:host.id,favorite,folder});await load();notice('Host organization saved.')}
  catch(error){notice(error.message,true);}

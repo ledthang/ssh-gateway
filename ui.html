@@ -11,7 +11,7 @@
  </nav><main class="admin-content">
  <div class="page-heading"><div><h2 id="adminTitle" tabindex="-1">Hosts</h2><p id="adminDescription" class="description"></p></div><div class="line"><button id="refresh" type="button" class="quiet">Refresh</button><div id="pageActions" class="line"></div></div></div>
  <div id="operationTabs" class="operation-tabs" hidden></div><div id="notice" class="notice" role="status" aria-live="polite"></div>
-<p id="storagePressure" class="description" role="status" hidden></p>
+
  <div id="listToolbar" class="list-toolbar"><label class="search-label"><span class="sr-only">Search this list</span><input type="search" id="resourceSearch" placeholder="Search this list"></label><label id="folderFilter" class="line" hidden>Group <select id="hostFolderFilter" aria-label="Host group"><option value="">All groups</option></select></label><span class="muted" id="resultCount"></span></div>
 <section data-admin-pane="console" hidden>
 <h2>SSH Command Console <small>(non-interactive, experimental)</small></h2>
@@ -68,7 +68,11 @@
 
 
 <section data-admin-pane="reviewer" hidden>
- <form id="reviewerForm" class="form-grid">
+ <div class="setting-heading">
+  <h3>Automated review</h3><span id="reviewerSummary"></span>
+  <button id="configureReviewer" aria-expanded="false" aria-controls="reviewerForm" type="button" disabled>Configure reviewer</button>
+ </div>
+ <form id="reviewerForm" class="form-grid" hidden>
   <label class="field">Mode<select id="reviewerMode"><option value="disabled">Disabled (human review only)</option><option value="custom">Enabled</option></select></label>
   <fieldset id="reviewerFields" class="wide" hidden>
    <legend>Command approval provider</legend>
@@ -83,13 +87,18 @@
    <label id="reviewerKeyField" class="field" hidden>New API key<input id="reviewerKey" type="password" autocomplete="new-password" maxlength="2048" disabled></label>
    <p id="reviewerKeyHint" class="description"></p>
   </fieldset>
-  <p class="description">Disabling approval retains the saved settings and encrypted key. Remove the key explicitly when no longer needed.</p><p id="reviewerMigration" class="notice" hidden>Previous deployment settings were disabled during upgrade. Review the destination and re-enter or remove the credential before enabling.</p>
+  <p class="description">Disabling approval retains the saved settings and encrypted key. Remove the key explicitly when no longer needed.</p>
   <div class="line wide"><button type="submit" class="primary">Save settings</button><button type="button" id="reviewerTest">Test saved connection</button><button type="button" id="reviewerRemoveKey" hidden>Remove saved key</button></div>
  </form>
+ <p id="reviewerMigration" class="notice" hidden>Previous deployment settings were disabled during upgrade. Review the destination and re-enter or remove the credential before enabling.</p>
  <p id="reviewerStatus" class="description" role="status" aria-live="polite"></p>
  <div class="approval-policy"><h3>Approval policy</h3><p id="reviewerPolicyVersion" class="description"></p><p>Only eligible read-only checks can be approved automatically. Root and standing access require human approval.</p><details><summary>View all approval rules</summary><dl><dt>Eligible read-only commands</dt><dd>Service enablement and bounded runtime-state queries only. Only an eligible operation with a passing verdict in automatic approval mode may auto-approve.</dd><dt>Sensitive reads</dt><dd>Logs, environment, configuration and credential reads require human review unless explicitly approved.</dd><dt>Risky or unknown commands</dt><dd>Require human approval unless already covered by an applicable explicit approval.</dd><dt>Provider unavailable</dt><dd>Requests requiring review remain pending for a human decision.</dd><dt>Root and standing access</dt><dd>Always require one-shot human approval. Root also requires a temporary lease.</dd><dt>Hard denials</dt><dd>Cannot be overridden by the model or an approval.</dd></dl><p class="description">These rules are enforced by the gateway. Manage pending requests in Jobs &amp; approvals.</p></details></div>
- <div class="approval-policy"><h3>User approval</h3><p class="description">WebUI is always available. Discord is optional and uses an outbound bot connection. Eligible requests can be approved once or denied in the host owner’s bot DM. Other requests stay in the WebUI.</p>
- <form id="discordForm" class="form-grid">
+ <div class="approval-policy">
+ <div class="setting-heading">
+  <h3>User approval</h3><span id="discordSummary"></span>
+  <button id="configureDiscord" type="button" aria-expanded="false" aria-controls="discordForm" disabled>Configure Discord</button>
+ </div><p class="description">WebUI is always available. Discord is optional and uses an outbound bot connection. Eligible requests can be approved once or denied in the host owner’s bot DM. Other requests stay in the WebUI.</p>
+ <form id="discordForm" class="form-grid" hidden>
  <label class="field">Discord delivery<select id="discordMode"><option value="disabled">Disabled — WebUI only</option><option value="enabled">Enabled</option></select></label>
  <fieldset id="discordFields" class="wide" hidden><legend>Discord bot</legend>
  <label class="field">Server ID<input id="discordGuild" inputmode="numeric" maxlength="20"></label>
@@ -107,9 +116,19 @@
  <p id="discordCleanup" class="description" role="status"></p><p id="discordStatus" class="description" role="status" aria-live="polite"></p></div>
 </section>
 
-<div id="tables"></div><div id="identityTables"></div><datalist id="hostFolders"></datalist></main></div>
+<div id="tables"></div><div id="identityTables"></div><datalist id="hostFolders"></datalist><details id="storageDetails" hidden><summary>Storage details</summary><p id="storagePressure" class="description" role="status" hidden></p></details></main></div>
 <dialog id="editorDialog" class="admin-editor" aria-labelledby="editorTitle"><div class="dialog-heading"><h2 id="editorTitle"></h2><button type="button" id="editorClose" class="quiet" aria-label="Close editor">Close</button></div><p id="editorDescription" class="description"></p><p id="editorError" role="alert" class="notice error" hidden></p><div id="editorBody"></div></dialog>
 <dialog id="setupDialog" class="admin-setup-dialog" aria-labelledby="setupTitle"></dialog>
 <dialog id="rowDialog" class="admin-editor" aria-labelledby="rowTitle"><div class="dialog-heading"><h2 id="rowTitle">Manage</h2><button id="rowClose" type="button" class="quiet">Close</button></div><div id="rowBody" class="row-action-list"></div></dialog>
 <div id="formStore" hidden></div>
-<script type="module" src="/assets/admin/main.mjs"></script></body></html>
+<script type="module" src="/assets/admin/main.mjs"></script><dialog id="transferDialog" aria-labelledby="transferTitle" aria-describedby="transferWarning">
+ <form method="dialog">
+  <h2 id="transferTitle">Transfer ownership</h2>
+  <dl><dt>Host</dt><dd id="transferHost"></dd><dt>Current owner</dt><dd id="transferOwner"></dd></dl>
+  <label class="field">New host owner<select id="transferTarget" required></select></label>
+  <p id="transferEmpty" hidden>No other active human accounts are eligible. The new owner must complete password setup first.</p>
+  <p id="transferWarning">Transferring removes all shares and invalidates sessions, leases, approvals and pending execution. The new owner must grant access again.</p>
+  <div class="actions"><button value="cancel" formnovalidate>Cancel</button><button id="confirmTransfer" value="transfer" disabled>Transfer ownership</button></div>
+ </form>
+</dialog>
+</body></html>
