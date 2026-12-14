@@ -12,7 +12,7 @@ function target(agent,identity){
 // Use the same live credential check for request admission and the job lifecycle.
 function activeAgent(by,value){
  const column=by==='hash'?'k.hash':'a.id';
- const principal=one(`SELECT a.id,a.name,k.user_id FROM agents a
+ const principal=one(`SELECT a.id,a.name,k.user_id,k.id AS key_id FROM agents a
   JOIN web_keys k ON k.agent_id=a.id
   JOIN web_users u ON u.id=k.user_id
   WHERE ${column}=? AND a.enabled=1 AND

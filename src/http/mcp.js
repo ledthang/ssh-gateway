@@ -60,6 +60,7 @@ const mcpServer=configureListener(http.createServer(listenerOptions,async(req,re
   if(!agent)return send(res,401,{error:'MCP API key required'});
    if(data.method==='notifications/initialized'){res.writeHead(202);return res.end();}
    if(!['initialize','ping','tools/list','tools/call'].includes(data.method))return send(res,200,{jsonrpc:'2.0',id:data.id,error:{code:-32601,message:'Method not found'}});
+   webAuth.touchKey(agent.key_id);
    let result;
    if(data.method==='initialize')result={protocolVersion:'2025-03-26',serverInfo:{name:'ssh-gateway-mcp',version:buildVersion},capabilities:{tools:{}}};
    else if(data.method==='tools/list')result={tools:defs};

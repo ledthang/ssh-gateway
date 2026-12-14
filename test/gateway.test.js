@@ -152,17 +152,30 @@ test('Web and MCP listeners reject cross-surface requests and use separate crede
   const bad=await fetch(mcpBase+'/mcp',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/list'})});
   assert.equal(bad.status,401);
   const agent=fixtureKey('http-test');
+  const lastUsed=()=>db.prepare('SELECT last_used FROM web_keys WHERE id=?').get(agent.keyId).last_used;
+  assert.equal(lastUsed(),null);
   const payload=JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/list'});
   const agentHeaders={'content-type':'application/json',Authorization:'Bearer '+agent.token};
   assert.equal((await fetch(base+'/mcp',{method:'POST',headers:agentHeaders,body:payload})).status,404);
   for(const route of ['/','/login','/admin','/assets/styles/main.css','/api/state','/ws/terminal'])assert.equal((await fetch(mcpBase+route,{headers:{Authorization:'Bearer '+process.env.TEST_ADMIN_API_KEY},redirect:'manual'})).status,404,route);
   assert.equal((await fetch(mcpBase+'/api/auth/login',{method:'POST',headers:agentHeaders,body:'{}'})).status,404);
   assert.equal((await fetch(mcpBase+'/healthz')).status,200);
+  assert.equal(lastUsed(),null,'unauthenticated or cross-surface calls do not update usage');
   const ok=await fetch(mcpBase+'/mcp',{method:'POST',headers:{'content-type':'application/json',Authorization:'Bearer '+agent.token},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/list'})});
   assert.equal(ok.status,200);
   const json=await ok.json();
   assert.ok(json.result.tools.some(t=>t.name==='execute'));
   assert.equal(json.result.tools.some(t=>t.name==='admin'),false);
+  assert.ok(lastUsed()>0,'MCP tools/list records usage');
+  const firstUse=lastUsed();
+  const ping=()=>fetch(mcpBase+'/mcp',{method:'POST',headers:agentHeaders,body:JSON.stringify({jsonrpc:'2.0',id:2,method:'ping'})});
+  assert.equal((await ping()).status,200);assert.equal(lastUsed(),firstUse,'bounded metadata updates');
+  db.prepare('UPDATE web_keys SET last_used=? WHERE id=?').run(firstUse-120000,agent.keyId);
+  db.exec("CREATE TEMP TRIGGER fixture_usage_failure BEFORE UPDATE OF last_used ON web_keys BEGIN SELECT RAISE(ABORT,'fixture metadata failure'); END");
+  try{assert.equal((await ping()).status,200);assert.equal(lastUsed(),firstUse-120000);}finally{db.exec('DROP TRIGGER fixture_usage_failure');}
+  assert.equal((await ping()).status,200);assert.ok(lastUsed()>=firstUse);
+  db.prepare('UPDATE web_keys SET expires=? WHERE id=?').run(Date.now()-1,agent.keyId);
+  const expiredUse=lastUsed();assert.equal((await ping()).status,401);assert.equal(lastUsed(),expiredUse);
  }finally{if(mcpServer.listening)await new Promise(resolve=>mcpServer.close(resolve));if(server.listening)await new Promise(resolve=>server.close(resolve));}
 });
 
