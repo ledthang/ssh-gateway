@@ -172,3 +172,4 @@ dialog textarea[aria-label="Audit event details"]{height:min(52dvh,460px)}
  header .brand h1{font-size:15px}
  header .account-menu summary{padding-inline:5px}
 }
+dialog textarea[aria-label="Bash directory hook"]{height:min(32dvh,190px)}

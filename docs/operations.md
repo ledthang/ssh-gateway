@@ -111,13 +111,15 @@ Explicit host suspension, identity disable, ownership transfer, archive, credent
 
 **Go to terminal directory** beside Refresh opens the last OSC 7 directory reported by this SSH tab. Clear any selection first. Reconnecting clears the report. Any remote program can report a misleading or stale path, so check the resulting breadcrumb before making changes. SFTP permissions still apply and chroot paths may differ. Use Edit remote path if the shell does not report a directory.
 
-For Bash with Python 3, try this in the remote shell to report the physical directory at each prompt. This example assumes a scalar or unset PROMPT_COMMAND. Zsh users can call the same function from a precmd hook. The gateway never installs hooks or sends shell input. Use an empty URI host as below or the exact configured SSH address.
+If no report is available, choose **Copy** in the setup dialog. Run the block in the remote Bash session (5.1+ with Python 3), then retry sync. For future sessions, add the block once to the remote user's ~/.bashrc. Copying alone never sends input or edits files. Zsh users can call the function from a precmd hook instead of using PROMPT_COMMAND. Use an empty URI host as below or the exact configured SSH address.
 
 ~~~bash
-report_directory() {
-  python3 -c 'import os, urllib.parse; print("\033]7;file://" + urllib.parse.quote(os.getcwd()) + "\007", end="")'
+__gateway_osc7() {
+  python3 -c 'import os, urllib.parse; print("\033]7;file://" + urllib.parse.quote_from_bytes(os.getcwdb()) + "\007", end="")'
 }
-PROMPT_COMMAND="report_directory${PROMPT_COMMAND:+; $PROMPT_COMMAND}"
+if [[ " ${PROMPT_COMMAND[*]} " != *" __gateway_osc7 "* ]]; then
+  PROMPT_COMMAND+=(__gateway_osc7)
+fi
 ~~~
 
 In Files, select a regular file and choose **Preview** to read at most 64 KiB of UTF-8 text. The preview requires the same live terminal and SFTP read permission, renders text without interpreting markup, and clears when the pane, session or selection changes. Unsupported text encodings, binary or larger files remain download-only.

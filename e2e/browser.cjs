@@ -494,6 +494,14 @@ const {chromium}=require('playwright');
   await page.locator('#sftpHome').click();await hiddenFixture.waitFor();
   assert.equal(await page.locator('#remoteDir').inputValue(),'.');
   const syncDirectory=page.locator('#sftpSync');
+  await syncDirectory.press('Enter');
+  const hook=page.getByLabel('Bash directory hook');
+  await hook.waitFor();
+  assert.equal(await hook.isEditable(),false);
+  assert.match(await hook.inputValue(),/PROMPT_COMMAND/);
+  await page.locator('#dialogBody button').click();
+  await page.waitForFunction(()=>/Copied|Select and copy manually/.test(document.querySelector('#dialogBody button').textContent));
+  await page.locator('#dialogOK').click();
   await page.evaluate(async()=>{
    const {state}=await import('/assets/workspace/state.mjs');
    const terminal=state.tabs.get(state.current).terminal;
