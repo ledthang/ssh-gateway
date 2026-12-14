@@ -43,7 +43,7 @@ async function refreshMyKeys(){
    const actions=node('td');
    if(!key.revoked){
     const btn=node('button','Revoke');btn.addEventListener('click',async()=>{
-     if(!await UI.confirm('Revoke API key?','Applications using this key will lose access.'))return;
+     if(!await UI.confirm('Revoke '+key.name+'?','Applications using this key will lose access.'))return;
      try{await api('/api/keys/revoke',{id:key.id});await refreshMyKeys();}catch(e){notice(e.message,true);}
     });actions.append(btn);
    }
@@ -97,8 +97,13 @@ async function refreshRequests(payload){
    section.style.overflowWrap='anywhere';
    const phase=row.approval_phase==='reviewer_in_progress'?'AI review in progress':
     row.approval_phase==='waiting_for_owner'?'Waiting for host owner':'Review status unavailable';
-   section.append(node('strong',row.account+'@'+row.host),node('p',phase),node('p',row.address+' port '+row.port),
+   const phaseLabel=node('p',phase);
+   phaseLabel.className='state-label '+(row.approval_phase==='waiting_for_owner'?'state-warning':'muted');
+   section.append(node('strong',row.account+'@'+row.host),phaseLabel,node('p',row.address+' port '+row.port),
     node('p',row.requester+' via '+row.key+' ('+row.mode+'). Expires '+new Date(row.expires).toLocaleString()+'.'),command);
+   const primary=node('div'),extended=node('details');
+   primary.className='line';
+   extended.append(node('summary','Allow repeated use'));
    const actions=[{label:'Approve once',approve:true}];
    if(row.reuse_options)actions.push(
     {label:'Allow for 15 minutes',approve:true,reuse:'fifteen_minutes'},
@@ -115,8 +120,11 @@ async function refreshRequests(payload){
      if(approve&&!await UI.confirm(reuse?label+'?':'Run this command once?',details))return;
      if(current===generation&&requests.open)void refreshRequests({job_id:row.id,approve,...(reuse?{reuse,reuse_expires}:{})});
     };
-    section.append(button,document.createTextNode(' '));
+    if(!approve)button.className='deny-command';
+    (reuse?extended:primary).append(button);
    }
+   section.append(primary);
+   if(row.reuse_options)section.append(extended);
    list.append(section);
   }
   if(rows.length)list.append(node('h3','Access requests'));
@@ -127,7 +135,7 @@ async function refreshRequests(payload){
    for(const [label,decision] of [['Mark reviewed','reviewed'],['Dismiss','dismissed']]){
     const button=node('button',label);button.type='button';
     button.onclick=()=>{if(current===generation&&requests.open)void refreshRequests({request_id:row.id,decision});};
-    section.append(button,document.createTextNode(' '));
+    section.append(button,document.createTextNode(" "));
    }
    list.append(section);
   }

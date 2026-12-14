@@ -33,6 +33,13 @@ function updateFileControls(){
  const canCancel=!!busy?.transferId&&currentContext(busy.context);
  $('fileCancel').hidden=!canCancel;$('fileCancel').disabled=!canCancel||busy.cancelling;
  const selected=chosen.size===1?[...chosen.values()][0]:null,valid=active&&!busy&&!!selected&&currentContext(selected.context);
+ $('fileReadOnly').hidden=!active||writable;
+ $('mkdir').hidden=$('upload').hidden=!writable;
+ $('fileOpen').hidden=!selected;
+ $('filePreview').hidden=!selected||selected.is_dir;
+ $('fileRename').hidden=!writable||!selected;
+ $('fileDelete').hidden=!writable||!chosen.size;
+ $('fileRule').hidden=!chosen.size||(!writable&&!selected);
  if(preview.open&&(!currentContext(previewFile?.context)||selected!==previewFile))closePreview();
  $('filePreview').disabled=!valid||selected.is_dir||selected.size>PREVIEW_LIMIT;
  $('filePreview').title=valid&&!selected.is_dir&&selected.size>PREVIEW_LIMIT?'Preview requires a file of at most 64 KiB':'Read-only text preview';

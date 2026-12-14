@@ -1,9 +1,8 @@
-import {$,node} from '../shared/dom.mjs';
+import {$,node,capabilityLabels as labels} from '../shared/dom.mjs';
 import {UI} from '../shared/dialog.mjs';
 import {api,notice} from './state.mjs';
 
 const dialog=$('hostSettings'),form=$('hostShareForm'),recoveryForm=$('recoveryForm'),recoverySettings=$('recoverySettings');
-const labels=[['ssh:connect','Terminal',1],['sftp:read','Read files',2],['sftp:write','Write files',4],['mcp:call','MCP',8]];
 let context=null;
 const editor=$('shareEditor');
 const account=$('shareAccount'),recipient=$('shareRecipient');

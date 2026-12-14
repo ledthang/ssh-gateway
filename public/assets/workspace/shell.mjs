@@ -20,8 +20,31 @@ function connectedTab(){
  const tab=state.tabs.get(state.current);
  return !tab?.serial&&tab?.status==='Connected'&&tab.sessionId&&tab.ws.readyState===WebSocket.OPEN?tab:null;
 }
+const narrow=window.matchMedia('(max-width:760px)');
+let autoCollapsed=false;
+function setExplorer(open){
+ document.querySelector('.app').classList.toggle('explorer-hidden',!open);
+ $('toggleExplorer').setAttribute('aria-label',open?'Hide connections':'Show connections');
+ $('toggleExplorer').setAttribute('aria-expanded',String(open));
+}
+$('toggleExplorer').onclick=()=>{
+ autoCollapsed=false;
+ setExplorer($('toggleExplorer').getAttribute('aria-expanded')!=='true');
+};
+function fitExplorer(){
+ if(state.filesOpen&&narrow.matches){
+  if($('toggleExplorer').getAttribute('aria-expanded')==='true'){
+   autoCollapsed=true;
+   setExplorer(false);
+  }
+ }else if(autoCollapsed){
+  autoCollapsed=false;
+  setExplorer(true);
+ }
+}
+narrow.addEventListener('change',fitExplorer);
 function closeFiles(){
- state.filesOpen=false;state.fileSession=null;state.browseSequence++;resetFilePane();$('uploadFile').value='';
+ state.filesOpen=false;fitExplorer();state.fileSession=null;state.browseSequence++;resetFilePane();$('uploadFile').value='';
  $('remoteDir').value='.';$('files').replaceChildren(node('p','Connect to a host to browse files.'));
  document.querySelector('[data-pane=files]').hidden=true;$('splitHandle').hidden=true;$('workSplit').classList.remove('split-open');
  $('toggleFiles').setAttribute('aria-pressed','false');
@@ -42,7 +65,7 @@ function updateSelection(){
 $('toggleFiles').onclick=()=>{
  const tab=connectedTab();if(!tab||!hasCapability(tab.identity,'sftp:read'))return;
  if(state.filesOpen)closeFiles();
- else{state.filesOpen=true;state.fileSession=tab.sessionId;document.querySelector('[data-pane=files]').hidden=false;$('splitHandle').hidden=false;$('workSplit').classList.add('split-open');$('toggleFiles').setAttribute('aria-pressed','true');void browse();}
+ else{state.filesOpen=true;fitExplorer();state.fileSession=tab.sessionId;document.querySelector('[data-pane=files]').hidden=false;$('splitHandle').hidden=false;$('workSplit').classList.add('split-open');$('toggleFiles').setAttribute('aria-pressed','true');void browse();}
  updateSelection();
 };
 $('reconnect').onclick=()=>void reconnectActive();

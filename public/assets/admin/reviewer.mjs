@@ -1,7 +1,8 @@
-import {$} from '../shared/dom.mjs';
+import {$,settingsEditor,stateLabel} from '../shared/dom.mjs';
 import {UI} from '../shared/dialog.mjs';
 import {api} from './state.mjs';
 
+const closeSettings=settingsEditor('configureReviewer',()=>showReviewer(reviewerState));
 let reviewerState=null,reviewerBusy=false;
 function updateReviewerForm(){
  const enabled=!!reviewerState&&!reviewerBusy,custom=$('reviewerMode').value==='custom',replacement=$('reviewerKeyAction').value==='replace';
@@ -12,12 +13,16 @@ function updateReviewerForm(){
  $('reviewerKey').required=replacement&&!!reviewerState?.can_store_secret;
  $('reviewerKeyAction').options[1].disabled=!reviewerState?.can_store_secret;
  $('reviewerEndpoint').required=custom;$('reviewerModel').required=custom;$('reviewerTimeout').required=custom;
+ $('configureReviewer').disabled=reviewerBusy||!reviewerState;
  $('reviewerForm').querySelector('[type=submit]').disabled=!enabled;
  $('reviewerTest').disabled=!enabled||!reviewerState.enabled;
  $('reviewerRemoveKey').hidden=custom||!reviewerState?.has_secret;
  $('reviewerRemoveKey').disabled=!enabled;
 }
 function showReviewer(state){
+ const mode=state.enabled?(state.review_mode==='shadow'?'Shadow':'Enabled'):'Disabled';
+ $('reviewerSummary').replaceChildren(stateLabel(mode,'span'));
+ if(state.enabled)$('reviewerSummary').append(' '+state.model);
  reviewerState=state;
  const limits=state.systemone_limits;
  $('reviewerPolicyVersion').textContent='Policy '+state.policy_revision+' · '+(limits?
@@ -43,7 +48,7 @@ async function reviewerTask(fn,message){
  try{status.textContent=await fn();}catch(error){status.classList.add('error');status.textContent=error.message;}
  finally{reviewerBusy=false;updateReviewerForm();}
 }
-function loadReviewer(){
+function loadReviewer(){closeSettings();
  return reviewerTask(async()=>{showReviewer(await api('/api/settings/reviewer'));
   return reviewerState.enabled?(reviewerState.review_mode==='shadow'?'Shadow reviewer ready. Decisions never authorize commands.':'Reviewer ready.'):'Reviewer inactive. Requests that need review remain pending.';},'Loading reviewer settings…');
 }

@@ -69,3 +69,9 @@ Page markup lives in `login.html`, `app.html` and `ui.html`. Shared auth, dialog
 ## Authentication and settings
 
 Show a password-only sign-in form first. A native modal asks enrolled users for an authenticator code, with an explicit switch to recovery. Optional enrollment starts under My account. Keep mandatory administrator setup gated. Offer a local QR code with a manual fallback, then a one-time numbered list of recovery codes. Separate account security from API keys. Show readable permission names with their scope strings. Host owners see existing grants before opening Manage access. Keep the approval policy summary visible above the expandable rules.
+
+## Contextual actions
+
+Show saved reviewer and Discord states before revealing either editor. Closing an editor discards its unsaved fields. Keep delivery warnings, migration notices and the active policy visible. Owner inbox shows one-time actions first. Longer approval windows require expanding Allow repeated use and confirming the exact scope.
+
+List permissions separately for each direct and inherited assignment. Show leases only when present. Label narrow table fields. File actions follow selection and write permissions. On narrow screens the explorer folds while files are open and is restored unless the operator changes it.
