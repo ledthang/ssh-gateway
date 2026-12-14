@@ -147,6 +147,7 @@
 .audit-detail-link .audit-ellipsis{flex:1}
 .audit-chevron{color:var(--accent);flex:none;font-size:18px;line-height:1}
 .audit-detail-link:hover:not(:disabled),.table-value-link:hover:not(:disabled){background:transparent;color:var(--accent)}
+.table-value-link{max-width:24rem}
 .table-value-link:focus-visible,.audit-detail-link:focus-visible{outline-offset:-1px}
 dialog:has(textarea[aria-label="Audit event details"]){width:min(720px,calc(100vw - 28px))}
 dialog textarea[aria-label="Audit event details"]{height:min(52dvh,460px)}
@@ -155,7 +156,8 @@ dialog textarea[aria-label="Audit event details"]{height:min(52dvh,460px)}
  .jobs-table th:nth-child(1),.jobs-table th:nth-child(2){width:17%}
  .jobs-table th:nth-child(4){width:22%}
  .jobs-table th:nth-child(5){width:100px}
- .jobs-table th:nth-child(6){width:88px}
+ .jobs-table th:nth-child(6){width:100px}
+ .jobs-table .inline-row-actions{min-width:0}
  .admin-content .table-scroll .resource-link{max-width:100%;overflow-wrap:anywhere}
  .admin-content .table-scroll td[data-label="Username"],.admin-content .table-scroll td[data-label="Name"]{min-width:105px}
  .admin-content .table-scroll td[data-label="Status"]{min-width:92px}
