@@ -153,10 +153,18 @@ $('fileEditPath').onclick=async()=>{
  if(dir&&currentContext(context)&&!paneBusy())navigateTo(dir);
 };
 function navigateTo(dir){if(!captureContext()||paneBusy())return;$('remoteDir').value=dir;void browse();}
+const bashDirectoryHook=`__gateway_osc7() {
+  python3 -c 'import os, urllib.parse; print("\\033]7;file://" + urllib.parse.quote_from_bytes(os.getcwdb()) + "\\007", end="")'
+}
+if [[ " \${PROMPT_COMMAND[*]} " != *" __gateway_osc7 "* ]]; then
+  PROMPT_COMMAND+=(__gateway_osc7)
+fi`;
 $('sftpSync').onclick=()=>{
  if(!captureContext()||paneBusy()||chosen.size||document.querySelector('dialog[open]'))return;
  const dir=connectedTab().cwd;
- if(!dir)return notice('No terminal directory reported. Enable OSC 7 in the remote shell or use Edit remote path.',true);
+ if(!dir)return UI.readOnlyText(bashDirectoryHook,'Set up terminal directory sync',
+  'No OSC 7 directory received. For Bash 5.1+ with Python 3, copy and run this in the remote terminal, then retry sync. To keep it after reconnecting, add the same block to ~/.bashrc. For other shells, use Edit remote path.',
+  'Bash directory hook');
  navigateTo(dir);
 };
 $('sftpHome').addEventListener('click',()=>navigateTo('.'));
