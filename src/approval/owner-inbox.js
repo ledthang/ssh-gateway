@@ -1,19 +1,21 @@
 'use strict';
+const {commandReviewerPrincipal}=require('../core/authorization');
 
 const commandEligible=` JOIN identities i ON i.id=r.identity_id AND i.enabled=1 AND i.archived=0
   JOIN hosts h ON h.id=i.host_id AND h.enabled=1 AND h.archived=0 AND h.suspended=0
   JOIN host_ownership o ON o.host_id=h.id AND o.owner_id=? AND o.assigned_at<=r.created
-  JOIN web_keys k ON k.agent_id=r.agent_id AND k.user_id<>o.owner_id
+  JOIN web_keys k ON k.agent_id=r.agent_id
   JOIN review_key_issuers p ON p.key_id=k.id AND p.agent_id=k.agent_id
-   AND p.recipient_id=k.user_id AND p.issuer_id<>o.owner_id
+   AND p.recipient_id=k.user_id
   JOIN web_users issuer ON issuer.id=p.issuer_id AND issuer.kind='human'
   JOIN web_users u ON u.id=k.user_id
   WHERE r.status='pending' AND r.expires>?
+   AND ${commandReviewerPrincipal}
    AND NOT EXISTS(SELECT 1 FROM web_keys other WHERE other.agent_id=k.agent_id AND other.id<>k.id) `;
 
 // Lease requests are notifications, not authorization decisions. A host owner
 // may acknowledge requests from their own key or a key they issued. The
-// independent-review predicate above remains exclusive to command approvals.
+// command-review predicate above remains exclusive to command approvals.
 const accessRoute=` JOIN identities i ON i.id=r.identity_id AND i.enabled=1 AND i.archived=0
   JOIN hosts h ON h.id=i.host_id AND h.enabled=1 AND h.archived=0 AND h.suspended=0
   JOIN host_ownership o ON o.host_id=h.id AND o.assigned_at<=r.created
