@@ -34,7 +34,7 @@ The Files pane has a single icon toolbar, a breadcrumb with an explicit path edi
 
 Use **Go to terminal directory** to navigate once to the active shell’s last OSC 7 directory report. The shell must emit OSC 7; a report may be stale or misleading, so verify the breadcrumb before changing files. See [operations](operations.md) for shell setup and limitations. Transfer progress reports measured SFTP bytes when available, not browser-to-gateway progress.
 
-Linux telemetry samples CPU, RAM, network, uptime, users and disk from the active visible session using a separate bounded exec channel. Unsupported or stale metrics are unavailable, not zero. Telemetry does not extend idle timeout.
+Linux telemetry samples CPU, RAM, network, uptime, users and disk from the active visible session using a separate bounded exec channel. Unsupported or stale metrics are unavailable, not zero. Telemetry does not extend idle timeout. Transient failures retry on visible requests after 8, 16, 32 and then 60 seconds. CPU and network rates resume after two fresh samples. A confirmed non-Linux OS stops sampling for that session.
 
 ## Next steps
 

@@ -20,3 +20,39 @@ test('collector never opens an exec channel for a dead session',async()=>{
  await assert.rejects(collect({exec(){assert.fail('must not execute');}},()=>false),/Session closed/);
 });
 test('collector is a fixed bounded read-only command',()=>{assert.match(COMMAND,/\/proc\/stat/);assert.match(COMMAND,/df -lPk/);assert.doesNotMatch(COMMAND,/\bsudo\b/);});
+
+test('transient failures back off and recover on the same session without overlapping',async()=>{
+ const {sampleSession}=require('../src/ssh/telemetry');
+ const {EventEmitter}=require('node:events');
+ let calls=0,finish;
+ const session={channel:{},conn:{exec(command,callback){
+  calls++;assert.equal(command,COMMAND);
+  finish=os=>{
+   if(!os)return callback(Error('Temporary failure'));
+   const channel=new EventEmitter();channel.stderr=new EventEmitter();
+   callback(null,channel);
+   channel.emit('data',Buffer.from('os\t'+os+'\nnet\teth0\t100\t200\n'));
+   channel.emit('close',0);
+  };
+ }}};
+ const request=now=>sampleSession(session,()=>true,now);
+ let now=1000;
+ const first=request(now);finish('Linux');await first;
+ now+=8000;
+ for(const delay of [8000,16000,32000,60000,60000]){
+  const pending=request(now);
+  assert.equal(await request(now+9000),undefined);
+  finish();assert.deepEqual(await pending,{unavailable:true});
+  assert.equal(session.telemetryPrevious,null);
+  now+=delay;
+  assert.equal(await request(now-1),undefined);
+ }
+ const recovery=request(now);finish('Linux');
+ const result=await recovery;
+ assert.equal(result.metrics.os,'Linux');assert.equal(result.metrics.rx,null);
+ assert.equal(session.telemetryFailures,0);
+ const unsupported=request(now+8000);finish('FreeBSD');
+ assert.equal((await unsupported).metrics.unsupported,true);
+ assert.equal(await request(now+90000),undefined);
+ assert.equal(calls,8);
+});
