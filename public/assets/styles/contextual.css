@@ -133,3 +133,42 @@
 #requestsList .deny-command{color:var(--danger)}
 #requestsList summary{cursor:pointer;color:var(--accent);padding:10px 0}
 #requestsList details button{margin:2px 8px 2px 0}
+
+/* Activity data must not dictate the widths of timestamp or identity columns. */
+.admin-content #activityTable .audit-table{table-layout:fixed;width:100%;min-width:740px}
+.audit-table th:nth-child(1){width:190px}
+.audit-table th:nth-child(2){width:200px}
+.audit-table th:nth-child(3){width:190px}
+.audit-time{font-variant-numeric:tabular-nums;white-space:nowrap}
+.audit-ellipsis{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.audit-actor-id{display:block;color:var(--muted);font-size:11px;margin-top:3px}
+.audit-detail-link,.table-value-link{display:block;text-align:left;min-width:0;width:100%;max-width:100%;margin:0;padding:2px 0;border:0;background:transparent;color:inherit;font:inherit;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.audit-detail-link{display:flex;align-items:center;gap:8px}
+.audit-detail-link .audit-ellipsis{flex:1}
+.audit-chevron{color:var(--accent);flex:none;font-size:18px;line-height:1}
+.audit-detail-link:hover:not(:disabled),.table-value-link:hover:not(:disabled){background:transparent;color:var(--accent)}
+.table-value-link{max-width:24rem}
+.table-value-link:focus-visible,.audit-detail-link:focus-visible{outline-offset:-1px}
+dialog:has(textarea[aria-label="Audit event details"]){width:min(720px,calc(100vw - 28px))}
+dialog textarea[aria-label="Audit event details"]{height:min(52dvh,460px)}
+@media(min-width:761px){
+ .admin-content #activityTable .jobs-table{table-layout:fixed;min-width:840px}
+ .jobs-table th:nth-child(1),.jobs-table th:nth-child(2){width:17%}
+ .jobs-table th:nth-child(4){width:22%}
+ .jobs-table th:nth-child(5){width:100px}
+ .jobs-table th:nth-child(6){width:100px}
+ .jobs-table .inline-row-actions{min-width:0}
+ .admin-content .table-scroll .resource-link{max-width:100%;overflow-wrap:anywhere}
+ .admin-content .table-scroll td[data-label="Username"],.admin-content .table-scroll td[data-label="Name"]{min-width:105px}
+ .admin-content .table-scroll td[data-label="Status"]{min-width:92px}
+ .admin-content .table-scroll td[data-label="Expires"]{min-width:150px}
+}
+@media(max-width:760px){
+ .admin-content #activityTable .audit-table{min-width:0;table-layout:auto}
+ .audit-table td[data-label]>*{min-width:0}
+ .audit-table .audit-actor-id{grid-column:2;margin:0}
+ .audit-table .audit-time{white-space:normal}
+ header .brand{gap:5px}
+ header .brand h1{font-size:15px}
+ header .account-menu summary{padding-inline:5px}
+}

@@ -82,6 +82,8 @@ Archive is irreversible, not physical deletion: disable each account and revoke 
 
 ## Audit retention and export
 
+Administration → Operations → Audit log shows recent events with current account/key names when resolvable. Open a detail to inspect or copy the recorded actor ID, action, original target and formatted JSON (when valid). Names reflect current inventory, not historical identity evidence. The offline export format and recorded audit rows are unchanged.
+
 Audit data may contain sensitive operational details. Choose a retention period according to local policy; there is no automatic deletion.
 
 Authenticated Web requests to selected workspace and management routes that return 403 or 404 after request validation produce best-effort `web.operation.denied` records. The actor is the human account or scoped key; the target contains a fixed operation name, method, status and a validated numeric/UUID resource identifier when available. It excludes commands, paths, request bodies, query strings, tokens and error messages. Identical records are deduplicated within each one-minute window, and at most 30 distinct denial records are attempted per process per window. Storage-pressure admission applies; if the budget or storage reserve is exhausted, additional denial events are omitted. Unauthenticated requests, invalid CSRF, unknown routes and MCP tool errors are outside this policy. Use independent proxy/security monitoring when comprehensive attempt accounting is required. Stop the gateway, take an offline backup, and run the local maintenance script with the same data volume and an operator-controlled private export directory. Example native commands (replace DATA_DIR with the actual volume path):
