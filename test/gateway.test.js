@@ -12,7 +12,9 @@ reviewerModule.install=originalInstall;
 const configureReviewer=(url,model)=>{fixtureProvider=url;fixtureReviewer.save({revision:fixtureReviewer.summary().revision,mode:'custom',protocol:'chat-completions',review_mode:'enforce',endpoint:'https://review.example.com/v1/chat/completions',model,timeout_ms:4000});};
 const disableReviewer=()=>fixtureReviewer.save({revision:fixtureReviewer.summary().revision,mode:'disabled'});
 db.prepare('UPDATE web_users SET must_change=0 WHERE username=?').run('admin');
-const adminAccount={id:1,role:'admin',kind:'human',enabled:1,must_change:0,source:'session'};
+const fixtureCookie=require('node:crypto').randomBytes(32).toString('base64url');
+db.prepare('INSERT INTO web_sessions(hash,user_id,csrf,expires) VALUES(?,?,?,?)').run(require('../server').hash(fixtureCookie),1,'fixture',Date.now()+3600000);
+const adminAccount=server.auth.authenticate({headers:{cookie:'sg_session='+fixtureCookie}});assert.ok(adminAccount);
 process.env.TEST_ADMIN_API_KEY=server.auth.api(adminAccount,'/api/keys/create',{name:'synthetic-ci-admin',scopes:['web:read','ssh:connect','sftp:read','sftp:write','hosts:manage','users:manage','agents:manage'],expires_days:1}).token;
 
 function fixtureGrant(data,actor){
