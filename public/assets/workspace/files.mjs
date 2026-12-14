@@ -21,6 +21,7 @@ function paneBusy(){const context=captureContext();return !!context&&requests.pe
 function updateFileControls(){
  const context=captureContext(),active=!!context,busy=active&&requests.pendingFor(context.session),writable=active&&hasCapability(context.identity,'sftp:write');
  for(const id of ['sftpReload','sftpHome','sftpHidden','sftpParent','fileEditPath','upload','mkdir','uploadFile'])$(id).disabled=!active||!!busy;
+ $('sftpSync').disabled=!active||!!busy||chosen.size>0;
  const loaded=!!listing&&currentContext(listing.context);
  for(const id of ['upload','mkdir','uploadFile'])$(id).disabled=!writable||!loaded||!!busy;
  const progress=busy&&currentContext(busy.context)?busy.progress:null,bar=$('fileProgress');
@@ -152,6 +153,12 @@ $('fileEditPath').onclick=async()=>{
  if(dir&&currentContext(context)&&!paneBusy())navigateTo(dir);
 };
 function navigateTo(dir){if(!captureContext()||paneBusy())return;$('remoteDir').value=dir;void browse();}
+$('sftpSync').onclick=()=>{
+ if(!captureContext()||paneBusy()||chosen.size||document.querySelector('dialog[open]'))return;
+ const dir=connectedTab().cwd;
+ if(!dir)return notice('No terminal directory reported. Enable OSC 7 in the remote shell or use Edit remote path.',true);
+ navigateTo(dir);
+};
 $('sftpHome').addEventListener('click',()=>navigateTo('.'));
 $('sftpReload').addEventListener('click',()=>navigateTo(loadedDir));
 $('sftpHidden').addEventListener('click',()=>{
