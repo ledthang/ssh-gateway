@@ -131,3 +131,13 @@ test('mapped owner sees exact one-shot buttons only in a verified DM',async t=>{
  assert.equal(f.decisions(),1);assert.equal(f.job.status,'denied');
  await f.service.tick();assert.ok(f.calls.some(x=>x.method==='PATCH'&&x.route.startsWith('/channels/'+f.dm+'/')&&x.body.components.length===0));
 });
+
+test('unlink revokes the owner’s pending Discord consent before dispatch',async t=>{
+ const f=fixture(t,true);await f.start();
+ f.click();await settle();
+ assert.equal(f.job.status,'queued');
+ const result=f.service.unlink(1);
+ assert.equal(result.linked,false);
+ assert.equal(result.revoked_pending,1);
+ assert.equal(f.service.unlink(1).revoked_pending,0);
+});

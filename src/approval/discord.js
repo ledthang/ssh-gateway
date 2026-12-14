@@ -180,6 +180,13 @@ function install({db,dir,env=process.env,adminId,audit,linkedActor=()=>true,insp
   }catch{challenge.code=null;bad('Discord did not complete pairing. Check bot DMs and retry later.',409);}
   return {ok:true};
  }
+ function invalidateOwnerDecisions(userId){
+  // Removing or replacing a link permanently revokes any unconsumed consent.
+  // Approval belongs to the previously verified link, not just its user ID.
+  let revoked=0;
+  for(const [id,record] of sessionDecisions)if(record.user_id===userId&&sessionDecisions.delete(id))revoked++;
+  return revoked;
+ }
  function finishLink(actor,code){
   const item=pairings.get(actor.id),c=settings();
   const mapped=c.approvers.find(a=>a.user_id===actor.id&&adminId(a.username)===actor.id);
@@ -188,15 +195,17 @@ function install({db,dir,env=process.env,adminId,audit,linkedActor=()=>true,insp
   const value=typeof code==='string'?code.trim().toLowerCase():'';
   if(!/^[0-9a-f]{16}$/.test(value)||!crypto.timingSafeEqual(Buffer.from(value),Buffer.from(item.code)))bad('Discord code invalid or expired',409);
   pairings.delete(actor.id);
+  invalidateOwnerDecisions(actor.id);
   db.prepare('INSERT OR REPLACE INTO discord_owner_links(user_id,discord_id,bot_id) VALUES(?,?,?)').run(actor.id,item.recipient,item.bot);
   audit?.('user:'+actor.id,'discord.link','discord');
   return linkState(actor.id);
  }
  function unlink(userId){
   pairings.delete(userId);
+  const revoked_pending=invalidateOwnerDecisions(userId);
   db.prepare('DELETE FROM discord_owner_links WHERE user_id=?').run(userId);
   audit?.('user:'+userId,'discord.unlink','discord');
-  return linkState(userId);
+  return {...linkState(userId),revoked_pending};
  }
  function current(c){if(closed)return false;const live=settings();return live.enabled&&live.revision===c.revision&&live.token===c.token;}
  async function check(c){
