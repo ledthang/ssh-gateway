@@ -184,8 +184,9 @@ function install(db,env=process.env,fetcher=providerRequest,dir=env.DATA_DIR){
   return summary();
  }
  let inFlight=0;
- async function perform(config,payload,parser){
-  if(!config.enabled||!unchanged(config)||inFlight>=MAX_CONCURRENT)return null;
+ async function perform(config,payload,parser,onBusy){
+  if(!config.enabled||!unchanged(config))return null;
+  if(inFlight>=MAX_CONCURRENT){onBusy?.();return null;}
   inFlight++;
   try{
    const response=await fetcher(config.endpoint,{method:'POST',redirect:'error',destination_ip:config.destination_ip,isCurrent:()=>unchanged(config),signal:AbortSignal.timeout(config.timeout_ms),
@@ -195,25 +196,29 @@ function install(db,env=process.env,fetcher=providerRequest,dir=env.DATA_DIR){
    return unchanged(config)?decision:null;
   }catch{return null;}finally{inFlight--;}
  }
- async function query(config,messages){
-  if(config.protocol==='chat-completions')return perform(config,{model:config.model,messages,temperature:0,max_tokens:96});
+ async function query(config,messages,{onBusy}={}){
+  if(config.protocol==='chat-completions')return perform(config,{model:config.model,messages,temperature:0,max_tokens:96},undefined,onBusy);
   if(config.protocol!=='systemone')return null;
   try{
    if(!Array.isArray(messages)||messages.length!==2||messages[0]?.role!=='system'||messages[0]?.content!==approval.prompt||messages[1]?.role!=='user')return null;
    const shape=JSON.parse(messages[1].content).operation;
    if(messages[1].content!==JSON.stringify({operation:shape}))return null;
-   return perform(config,systemone.createRequest(config.model,shape,approval.prompt),systemone.decisionFromPayload);
+   return perform(config,systemone.createRequest(config.model,shape,approval.prompt),systemone.decisionFromPayload,onBusy);
   }catch{return null;}
  }
  async function test(){
   const config=settings();
   if(!config.enabled)return {ok:false,error:'Reviewer is not ready. Check the saved configuration.'};
+  let busy=false;const onBusy=()=>{busy=true;};
+  const busyResult={ok:false,error:'Reviewer capacity is busy. Retry the connection test shortly.'};
   if(config.protocol==='systemone'){
-   const decision=await perform(config,systemone.createRequest(config.model,systemone.TEST_OPERATION,approval.prompt,{connectionTest:true}),systemone.decisionFromPayload);
+   const decision=await perform(config,systemone.createRequest(config.model,systemone.TEST_OPERATION,approval.prompt,{connectionTest:true}),systemone.decisionFromPayload,onBusy);
+   if(busy)return busyResult;
    return decision&&decision.signals.verdict!=='APPROVE'&&decision.signals.policy_allows<systemone.THRESHOLDS.policy_allows_min
     ?{ok:true}:{ok:false,error:'Provider did not return the expected bounded test response.'};
   }
-  const decision=await query(config,[{role:'system',content:approval.prompt},{role:'user',content:'Connection test. Return exactly {"classification":"unknown","risk_score":100,"reason":"uncertain"}.'}]);
+  const decision=await query(config,[{role:'system',content:approval.prompt},{role:'user',content:'Connection test. Return exactly {"classification":"unknown","risk_score":100,"reason":"uncertain"}.'}],{onBusy});
+  if(busy)return busyResult;
   return decision?.classification==='unknown'&&decision.risk_score===100&&decision.reason==='uncertain'?{ok:true}:{ok:false,error:'Provider did not return the expected bounded test response.'};
  }
  function unchanged(config){
