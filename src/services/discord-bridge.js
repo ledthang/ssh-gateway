@@ -37,7 +37,7 @@ function createDiscordBridge({db,DIR,transaction,audit,one,many,exec,webAuth,all
  function inspect(id,c){
   const audience=c?.approvers,dm=c?.dm_approvals===true;
   if(!c?.enabled||!Array.isArray(audience)||!audience.length||(!dm&&audience.length!==1))return null;
-  if(id.startsWith('lease:'))return inspectLease(id,c);
+  if(id.startsWith('lease:'))return accessRequests?inspectLease(id,c):null;
   const job=one("SELECT * FROM jobs WHERE id=? AND status='pending' AND expires>?",id,Date.now());
   const target=job?.request_binding&&allowed(job.agent_id,job.identity_id);
   if(!target||!validJob(job,target,false))return null;
@@ -46,7 +46,7 @@ function createDiscordBridge({db,DIR,transaction,audit,one,many,exec,webAuth,all
   const notice={id:job.id,status:job.status,expires:job.expires,binding:job.request_binding,web_only:true};
   // Never expose a truncated/redacted destination as if it were exact. Leave
   // root and standing jobs in the WebUI and keep the opt-in command allowlist.
-  const destination=target.username+'@'+target.address+':'+target.port,d=details(job.agent_id);
+  const destination=target.username+'@'+target.address+':'+target.port,d=dm?details(job.agent_id):null;
   if(dm&&adminId(owner.username)===owner.user_id&&discord.isLinked(owner.user_id,owner.discord_id)&&target.mode==='temporary'&&target.username!=='root'&&
      c.disclose_destination===true&&discordApproval.canDiscloseCommand(job.command,c)&&exactDetails(d)&&
      /^[A-Za-z0-9_.@:/-]{1,100}$/.test(destination)&&!hardDenied(job.agent_id,job.identity_id,job.command)){
@@ -56,9 +56,9 @@ function createDiscordBridge({db,DIR,transaction,audit,one,many,exec,webAuth,all
  }
  let scanKey=null,cursor=null,leaseCursor=null;
  function pendingCommands(c){
-  if(!c.enabled||!c.approvers.length||(!c.dm_approvals&&c.approvers.length!==1)){scanKey=null;cursor=null;return [];}
+  if(!c.enabled||!c.approvers.length||(!c.dm_approvals&&c.approvers.length!==1)){scanKey=null;cursor=null;leaseCursor=null;return [];}
   const owners=JSON.stringify(c.approvers.map(a=>a.user_id)),key=JSON.stringify([c.revision,owners]);
-  if(scanKey!==key){scanKey=key;cursor=null;}
+  if(scanKey!==key){scanKey=key;cursor=null;leaseCursor=null;}
   const now=Date.now(),selected=[];
   // Bound authorization checks per tick, but advance past rejected rows.
   const rows=many("SELECT j.id,j.created FROM jobs j JOIN identities i ON i.id=j.identity_id JOIN host_ownership o ON o.host_id=i.host_id WHERE o.owner_id IN (SELECT value FROM json_each(?)) AND j.status='pending' AND j.created<=? AND j.expires>? AND NOT EXISTS(SELECT 1 FROM discord_deliveries d WHERE d.job_id=j.id)"+(cursor?" AND (j.created,j.id)>(?,?)":"")+" ORDER BY j.created,j.id LIMIT 100",owners,now-3000,now,...(cursor?[cursor.created,cursor.id]:[]));
@@ -76,6 +76,7 @@ function createDiscordBridge({db,DIR,transaction,audit,one,many,exec,webAuth,all
  }
  function pendingJobs(c){
   const commands=pendingCommands(c);
+  if(!accessRequests)return commands;
   if(!c.enabled||!c.approvers.length||(!c.dm_approvals&&c.approvers.length!==1)){leaseCursor=null;return commands;}
   const owners=JSON.stringify(c.approvers.map(a=>a.user_id)),now=Date.now(),selected=[];
   const rows=many("SELECT r.id,r.created FROM access_requests r JOIN identities i ON i.id=r.identity_id JOIN host_ownership o ON o.host_id=i.host_id WHERE o.owner_id IN (SELECT value FROM json_each(?)) AND r.status='pending' AND r.created<=? AND r.expires>? AND NOT EXISTS(SELECT 1 FROM discord_deliveries d WHERE d.job_id='lease:'||r.id)"+(leaseCursor?" AND (r.created,r.id)>(?,?)":"")+" ORDER BY r.created,r.id LIMIT 100",owners,now-3000,now,...(leaseCursor?[leaseCursor.created,leaseCursor.id]:[]));
