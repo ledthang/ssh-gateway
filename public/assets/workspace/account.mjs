@@ -2,7 +2,35 @@ import {$,node} from '../shared/dom.mjs';
 import {UI} from '../shared/dialog.mjs';
 import {state,notice,api} from './state.mjs';
 
+const linkRoot=$('discordOwnerLink'),linkForm=$('discordOwnerConfirm'),linkStatus=$('discordOwnerState');
+let linkBusy=false;
+async function refreshDiscordLink(){
+ try{
+  const link=await api('/api/settings/discord/link');
+  linkRoot.hidden=!link.available&&!link.linked;
+  $('discordOwnerStart').hidden=!link.available||link.linked;
+  $('discordOwnerUnlink').hidden=!link.linked;
+  linkForm.hidden=true;linkForm.reset();
+  linkStatus.textContent=link.linked?'Linked Discord user '+link.discord_id+'. You can unlink at any time.':
+   'Verify Discord user '+link.discord_id+' from a gateway session signed in with your authenticator.';
+ }catch{linkRoot.hidden=true;}
+}
+async function linkAction(action,code){
+ if(linkBusy)return;linkBusy=true;
+ const controls=linkRoot.querySelectorAll('button');
+ for(const button of controls)button.disabled=true;
+ try{
+  await api('/api/settings/discord/link',{action,...(code?{code}:{})});
+  if(action==='start'){linkForm.hidden=false;linkStatus.textContent='Check the bot DM and enter the code here.';linkForm.elements.code.focus();}
+  else await refreshDiscordLink();
+ }catch(error){linkStatus.textContent=error.message;}
+ finally{linkBusy=false;for(const button of controls)button.disabled=false;}
+}
+$('discordOwnerStart').onclick=()=>void linkAction('start');
+$('discordOwnerUnlink').onclick=()=>void linkAction('unlink');
+linkForm.onsubmit=event=>{event.preventDefault();void linkAction('confirm',linkForm.elements.code.value);};
 async function refreshMyKeys(){
+ void refreshDiscordLink();
  try{
   const keys=await api('/api/keys');const root=$('myKeys');root.replaceChildren();
   const table=node('table'),head=node('tr');

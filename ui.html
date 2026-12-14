@@ -85,7 +85,7 @@
  </form>
  <p id="reviewerStatus" class="description" role="status" aria-live="polite"></p>
  <div class="approval-policy"><h3>Approval policy</h3><p id="reviewerPolicyVersion" class="description"></p><dl><dt>Eligible read-only commands</dt><dd>Service enablement and bounded runtime-state queries only. A safe verdict at or below the risk limit may auto-approve.</dd><dt>Sensitive reads</dt><dd>Logs, environment, configuration and credential reads require human review unless explicitly approved.</dd><dt>Risky or unknown commands</dt><dd>Require human approval unless already covered by an applicable explicit approval.</dd><dt>Provider unavailable</dt><dd>Requests requiring review remain pending for a human decision.</dd><dt>Root and standing access</dt><dd>Always require one-shot human approval. Root also requires a temporary lease.</dd><dt>Hard denials</dt><dd>Cannot be overridden by the model or an approval.</dd></dl><p class="description">These rules are enforced by the gateway. Manage pending requests in Jobs &amp; approvals.</p></div>
- <div class="approval-policy"><h3>User approval</h3><p class="description">WebUI is always available. Discord is optional and uses an outbound bot connection. Only explicitly listed exact commands can be approved in Discord; other requests are withheld.</p>
+ <div class="approval-policy"><h3>User approval</h3><p class="description">WebUI is always available. Discord is optional and uses an outbound bot connection. Eligible requests can be approved once or denied in the host owner’s bot DM. Other requests stay in the WebUI.</p>
  <form id="discordForm" class="form-grid">
  <label class="field">Discord delivery<select id="discordMode"><option value="disabled">Disabled — WebUI only</option><option value="enabled">Enabled</option></select></label>
  <fieldset id="discordFields" class="wide" hidden><legend>Discord bot</legend>
@@ -94,8 +94,9 @@
  <label class="field">WebUI HTTPS origin (optional)<input id="discordWeb" type="url" maxlength="300" placeholder="https://gateway.example.com"></label>
  <label class="field">Bot token (leave blank to keep)<input id="discordToken" type="password" autocomplete="new-password" maxlength="200"></label>
  <label class="field">Approvers (Discord user ID = gateway username, one per line)<textarea id="discordApprovers" rows="3" maxlength="2500" spellcheck="false"></textarea></label>
- <label><input type="checkbox" id="discordDestination"> Also disclose SSH destination for listed commands</label>
- <p class="description">Default is opaque. Both command and destination disclosure are required for approval buttons. Anyone with channel access may read or copy messages, not just mapped approvers. Review channel membership and retention; delivered copies cannot be recalled.</p>
+ <label class="discord-option"><input type="checkbox" id="discordDM"> Allow one-time decisions in host owner DMs</label>
+ <label class="discord-option"><input type="checkbox" id="discordDestination"> Include the exact SSH destination in eligible DMs</label>
+ <p class="description">Default is reminders only. Action buttons require an exact listed command and destination. Command details never go to the shared channel. Delivered DM copies cannot be recalled.</p>
  <label class="field">Exact commands allowed to appear in Discord (one per line)<textarea id="discordDisclose" rows="3" maxlength="4000" spellcheck="false" placeholder="systemctl restart example.service"></textarea></label>
  <p class="description">Use a private text channel with @everyone View Channel denied. Only trusted channel members should have access. Disclosure supports fixed basic diagnostics and exact bounded systemctl operations; never enter secrets.</p>
  </fieldset>

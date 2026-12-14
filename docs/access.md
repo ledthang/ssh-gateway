@@ -61,7 +61,7 @@ curl -fsS http://127.0.0.1:3001/mcp \
 
 `request_access` requires an existing temporary grant, identity_id, minutes (1–240), and purpose (monitoring, diagnostics, maintenance, other). Identical pending requests are deduplicated; expire after 15 minutes; five pending and ten submissions/hour per key. Reviewing or dismissing an access request does not create a lease: grant it separately in Access.
 
-Approval decisions are in the Workspace Owner inbox. Only the live host owner can review a command, independently of the requesting key's recipient and recorded human issuer. API keys cannot approve commands; there is no administrator fallback. Discord command delivery and decisions are suspended. See [approval](approval.md). Results may be redacted after revocation.
+Approval decisions are in the Workspace Owner inbox. Only the live host owner can review a command, independently of the requesting key's recipient and recorded human issuer. API keys cannot approve commands; there is no administrator fallback. Opt-in Discord DMs can authorize an eligible one-time decision under the same independent host owner policy. See [approval](approval.md). Results may be redacted after revocation.
 
 Job states include pending, queued, running, cancelling, completed, failed, denied, expired, timed_out, revoked, cancelled and interrupted. A cancelled or interrupted local process does not prove remote side effects were prevented. Reconcile before retrying.
 

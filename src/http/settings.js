@@ -2,6 +2,18 @@
 const {send}=require('./response');
 function createSettingsHandler({webAuth,reviewer,getDiscord,transaction,audit}){
  return async function handleSettings(req,res,pathname,data,actor){
+  if(pathname==='/api/settings/discord/link'){
+   if(!webAuth.liveHuman(actor))return send(res,403,{error:'Human browser session required'});
+   const discord=getDiscord();
+   if(req.method==='GET')return send(res,200,discord.linkState(actor.id));
+   if(req.method!=='POST')return send(res,405,{error:'POST required'});
+   if(data.action==='unlink')return send(res,200,transaction(()=>discord.unlink(actor.id)));
+   const live=()=>webAuth.liveMfaHuman(actor);
+   if(!live())return send(res,403,{error:'Sign in with your authenticator before linking Discord'});
+   if(data.action==='start')return send(res,200,await discord.startLink(actor,live));
+   if(data.action==='confirm')return send(res,200,transaction(()=>discord.finishLink(actor,data.code)));
+   return send(res,400,{error:'Invalid Discord pairing action'});
+  }
   if(pathname==='/api/settings/discord'||pathname==='/api/settings/discord/test'){
    if(actor.source!=='session'||actor.kind!=='human'||actor.role!=='admin'||!webAuth.stillActive(actor)||!webAuth.scope(actor,'agents:manage'))return send(res,403,{error:'Human administrator session required'});
    if(req.method==='GET'&&pathname==='/api/settings/discord')return send(res,200,getDiscord().summary());
