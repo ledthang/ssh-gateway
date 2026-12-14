@@ -1,7 +1,7 @@
 'use strict';
 const {DatabaseSync}=require('node:sqlite'),{EventEmitter}=require('node:events');
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
-const {install,notification,allowedCommand,privateChannel}=require('../src/approval/discord');
+const {install,notification,allowedCommand,privateChannel,canDiscloseCommand}=require('../src/approval/discord');
 const guild='100000000000000001',channel='100000000000000002',bot='100000000000000003',person='100000000000000004',message='100000000000000005',interactionId='100000000000000006';
 const jobId='11111111-2222-4333-8444-555555555555';
 const credential=['synthetic','discord','fixture','only','token'].join('.');
@@ -51,6 +51,22 @@ test('explicit disclosure only; arbitrary and compound commands are never sent o
  const opaque=notification({...base,command:config.disclose[0]},{...config,disclose_destination:false});assert.equal(opaque.exact,false);assert.ok(!opaque.payload.content.includes(base.target));assert.ok(!n.payload.content.includes(base.requester));
  assert.equal(privateChannel(channelInfo,{channel_id:channel,guild_id:guild}),true);
  assert.equal(privateChannel({...channelInfo,permission_overwrites:[]},{channel_id:channel,guild_id:guild}),false);
+});
+test('broad disclosure is opt-in, exact and bounded; lease notices carry no shared details',()=>{
+ const base={id:jobId,expires:Date.now()+60000,target:'operator@example',requester:'fixture-user',key:'fixture-key'};
+ const cmd='systemctl status example.service --no-pager',config={disclose:[],disclose_destination:true,command_mode:'all',lease_approvals:true};
+ assert.equal(canDiscloseCommand(cmd,{...config,command_mode:'selected'}),false);
+ assert.equal(canDiscloseCommand(cmd,{...config,command_mode:'none'}),false);
+ const n=notification({...base,command:cmd},config);assert.equal(n.exact,true);assert.ok(n.payload.content.includes(cmd));
+ for(const command of ['echo password=example','echo '+String.fromCharCode(96)+'id'+String.fromCharCode(96),'id\nwhoami','x'.repeat(1001)]){
+  const blocked=notification({...base,command},config);assert.equal(blocked.exact,false);assert.ok(!blocked.payload.content.includes(command));assert.ok(!blocked.payload.content.includes(base.requester));
+ }
+ const lease={...base,id:'lease:'+jobId,kind:'lease',minutes:15,purpose:'diagnostics'};
+ const dm=notification(lease,config);
+ assert.equal(dm.exact,true);assert.equal(dm.payload.components[0].components[0].custom_id,'sg:a:'+lease.id);
+ assert.ok(dm.payload.content.includes('Duration: 15 minutes'));
+ const opaque=notification({...lease,web_only:true},config);
+ assert.equal(opaque.exact,false);assert.ok(!opaque.payload.content.includes(lease.target));assert.ok(!opaque.payload.content.includes(jobId));
 });
 test('settings encrypt token, reject stale revisions and revoke old buttons on disable',async t=>{
  const f=fixture(t);await f.start();
