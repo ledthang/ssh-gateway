@@ -50,7 +50,7 @@ Use POST /mcp on the dedicated listener, with an account-owned `sgk_` key and Au
 | get_access_status | Effective mode and current lease |
 | request_access / get_access_request | Request and track human lease review |
 | execute / execute_batch | Submit command(s); batch 1–10 independent requests, not atomic |
-| get_job | Poll job state and scoped results |
+| get_job | Poll job state, result availability and scoped results |
 | get_approval_status | Same job fields plus bounded approval metadata |
 | cancel_job | Cancel own pending/queued/running job |
 
@@ -66,6 +66,8 @@ curl -fsS http://127.0.0.1:3001/mcp \
 `request_access` requires an existing temporary grant, identity_id, minutes (1–240), purpose (monitoring, diagnostics, maintenance, other), and a current human host owner with completed account setup. If no eligible owner exists the request fails instead of silently entering an unreachable inbox. Identical pending requests are deduplicated; expire after 15 minutes; five pending and ten submissions/hour per key. The current host owner may grant or deny the request directly from Owner Inbox, even if they own or issued the requesting key. Grant access defaults to the requested duration and may be shortened, never increased. Approval atomically creates a key-and-identity-specific lease; denial creates none. `get_access_request` returns `approved` or `denied` after the decision, and an approved request includes `lease_expires` and `lease_active` for the exact granted lease. A historical `reviewed` or `dismissed` record does not imply a lease. Always check live access before execution. Command decisions remain separate and require a distinct authenticated human owner under the account-type rules below.
 
 Approval decisions are in the Workspace Owner inbox. Only the live host owner can review a command. Human key recipients require separation from both recipient and recorded issuer; service key recipients require a distinct human owner, who may also be the recorded issuer. API keys cannot approve commands; there is no administrator fallback. Opt-in Discord DMs can authorize an eligible one-time decision under the same host owner policy. See [approval](approval.md). Results may be redacted after revocation.
+
+Both job polling tools return `result_availability` independently of `status`: `pending` means results are not ready; `available` means at least one scoped result field is available (including an empty output string or exit code zero); `unavailable` means no result is available to this caller. This last code intentionally does not distinguish pruning, access loss or an execution that produced no result. Original lease and result authorization checks are unchanged. Do not resubmit a command solely because its output is unavailable.
 
 Job states include pending, queued, running, cancelling, completed, failed, denied, expired, timed_out, revoked, cancelled and interrupted. A cancelled or interrupted local process does not prove remote side effects were prevented. Reconcile before retrying.
 
