@@ -12,6 +12,7 @@ RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack 
  && apk add --no-cache openssh-client && addgroup -S -g 10001 gateway && adduser -S -D -u 10001 -G gateway gateway
 WORKDIR /app
 ARG BUILD_REVISION=""
+LABEL org.opencontainers.image.revision=$BUILD_REVISION
 ENV SSH_GATEWAY_BUILD_REVISION=$BUILD_REVISION
 COPY package.json package-lock.json ./
 COPY --from=dependencies /app/node_modules ./node_modules
