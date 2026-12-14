@@ -22,8 +22,8 @@ export function renderFileCrumbs(dir,navigate){
 
 export function renderFileSelection(chosen){
  const file=chosen.size===1?[...chosen.values()][0]:null;
- $('fileOpen').textContent=file&&!file.is_dir?'Download':'Open folder';
- $('fileDelete').textContent=chosen.size>1?'Delete ('+chosen.size+')':'Delete';
+ const deleteLabel=chosen.size>1?'Delete ('+chosen.size+')':'Delete';
+ $('fileDelete').setAttribute('aria-label',deleteLabel);$('fileDelete').title=deleteLabel;
  $('fileSelection').textContent=chosen.size>1?chosen.size+' selected':file
   ?file.name+(file.is_dir?' · Folder':' · '+fileSize(file.size)):'No file selected';
  for(const row of $('files').querySelectorAll('tr[data-file]')){
@@ -34,12 +34,19 @@ export function renderFileSelection(chosen){
  }
 }
 
-export function renderFileTable(entries,chosen,showHidden,{select,toggle,open}){
+export function renderFileTable(entries,chosen,showHidden,sort,{select,toggle,open,changeSort}){
  const root=$('files');root.replaceChildren();
- const visible=visibleEntries(entries,$('fileSearch').value,$('fileSort').value,showHidden);
+ const visible=visibleEntries(entries,'',sort,showHidden);
  const table=node('table'),head=node('tr'),selection=node('th');
  selection.setAttribute('aria-label','Selection');head.append(selection);
- for(const label of ['Name','Type','Size'])head.append(node('th',label));
+ for(const [column,label] of [['name','Name'],['size','Size']]){
+  const th=node('th'),active=sort===column||sort===column+'-desc'||sort===column+'-asc';
+  const ascending=sort==='name'||sort==='size-asc';
+  th.setAttribute('aria-sort',active?(ascending?'ascending':'descending'):'none');
+  const button=node('button',label+(active?(ascending?' ↑':' ↓'):''));
+  button.type='button';button.className='file-sort';button.setAttribute('aria-label','Sort by '+label.toLowerCase());button.onclick=()=>changeSort(column);
+  th.append(button);head.append(th);
+ }
  table.append(head);
  for(const file of visible){
   const row=node('tr'),name=node('td'),filename=node('button'),cell=node('td'),check=node('input');
@@ -52,16 +59,16 @@ export function renderFileTable(entries,chosen,showHidden,{select,toggle,open}){
   icon.className='file-symbol '+(file.is_dir?'folder-symbol':'document-symbol');
   icon.setAttribute('aria-hidden','true');
   filename.append(icon,node('span',file.name));filename.title=file.name;
-  filename.addEventListener('click',()=>select(file));
-  filename.addEventListener('dblclick',()=>open(file));
+  filename.addEventListener('click',()=>file.is_dir?open(file):select(file));
+  filename.addEventListener('dblclick',()=>{if(!file.is_dir)open(file);});
   filename.addEventListener('keydown',event=>{
-   if(event.key==='Enter'){event.preventDefault();open(file);}
+   if(event.key==='Enter'){event.preventDefault();file.is_dir?open(file):select(file);}
   });
   row.addEventListener('click',event=>{
    if(!event.target.closest('button,input'))select(file);
   });
   name.append(filename);
-  row.append(cell,name,node('td',file.is_dir?'Folder':'File'),node('td',file.is_dir?'—':fileSize(file.size)));
+  row.append(cell,name,node('td',file.is_dir?'—':fileSize(file.size)));
   table.append(row);
  }
  if(!visible.length)root.append(node('p',entries.length?'No matching entries.':'This directory is empty.'));

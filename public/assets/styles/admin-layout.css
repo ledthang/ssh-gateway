@@ -13,12 +13,8 @@
 .workspace-operation-title{display:flex;align-items:baseline;gap:12px;min-width:0;flex-wrap:wrap}
 .workspace-operation-title h2{font-size:15px;font-weight:650}
 .workspace-toolbar{min-height:49px}
-.file-pathbar{padding:10px 14px;background:var(--bg);flex-wrap:nowrap}
-.file-location{flex:1;min-width:0}.file-location input{width:100%;min-width:0;font-family:ui-monospace,monospace}
-.file-operations{padding:7px 14px;gap:6px;background:var(--bg);border-bottom:1px solid var(--border)}
-.file-operations button{font-size:12px}
 .toolbar-rule{height:22px;width:1px;background:var(--border);margin:0 4px;flex:none}
-#files table{table-layout:fixed;min-width:300px}#files th:first-child{width:26px}#files th:nth-child(2){width:auto}#files th:nth-child(3){width:17%}#files th:nth-child(4){width:22%}#files th:last-child{text-align:right}#files td:last-child{text-align:right;font-variant-numeric:tabular-nums}
+#files table{table-layout:fixed;min-width:300px}#files th:first-child{width:26px}#files th:nth-child(2){width:auto}#files th:nth-child(3){width:26%}#files th:last-child{text-align:right}#files td:last-child{text-align:right;font-variant-numeric:tabular-nums}
 #files td{padding:5px 14px}#files tr[data-file]{cursor:pointer}#files .selected-file td{background:var(--selected)}
 .file-name{display:flex;align-items:center;gap:10px;width:100%;min-width:0}.file-name>span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .file-symbol{display:block;width:14px;height:12px;flex:none;position:relative;border:1px solid #9daaa6;border-radius:2px}
@@ -31,7 +27,6 @@
  .workspace-page .app.account-view>aside,.workspace-page .app.explorer-hidden>aside{max-height:none}
  .workspace-operation-title{gap:5px}.workspace-toolbar #workspaceTarget{max-width:100%;order:initial;flex-basis:auto}
  .workspace-operation-title .selection{font-size:11px}
- .file-pathbar,.file-operations{padding:7px 8px}
  #files td,#files th{padding:6px 8px}#files table{min-width:300px}
 }
 
