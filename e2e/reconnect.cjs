@@ -138,10 +138,39 @@ const {chromium}=require('playwright');
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+2));
 
   sessions[1].close();await reconnect.waitFor();
+  // The socket opens, but the gateway never reports a ready shell.
+  await page.clock.install();
+  const stalled=new Promise(resolve=>{upcoming=resolve;});
+  await reconnect.click();await stalled;
+  await page.waitForFunction(async()=>{
+   const {state}=await import('/assets/workspace/state.mjs');
+   const tab=state.tabs.get(state.current);
+   if(tab.ws.readyState!==WebSocket.OPEN)return false;
+   window.lateReady=tab.ws.onmessage;
+   return true;
+  });
+  await page.keyboard.type('discard-before-ready');
+  await page.clock.fastForward(31000);
+  await reconnect.waitFor();
+  await hasOutput('not ready within 30 seconds');
+  await page.screenshot({path:'browser-screenshots/ready-timeout.png'});
+  const retry=new Promise(resolve=>{upcoming=resolve;});
+  await reconnect.click();await retry;
+  await page.evaluate(()=>{
+   window.lateReady({data:JSON.stringify({type:'ready',session_id:'stale-shell'})});
+   delete window.lateReady;
+  });
+  assert.ok(await files.isDisabled());
+  sessions[3].send(JSON.stringify({type:'ready',session_id:'fixture-shell-4'}));
+  await page.locator('#tabs').getByText('Connected',{exact:true}).waitFor();
+  await page.clock.fastForward(31000);
+  assert.ok(await files.isEnabled());
+  assert.equal(input.map(([,data])=>data).join(''),'new-input');
+  sessions[3].close();await reconnect.waitFor();
   identities=[];
   await reconnect.click();
   await page.locator('#emptyTerminal').waitFor();
-  assert.equal(tickets.length,2);
+  assert.equal(tickets.length,4);
   assert.equal(await tabs.count(),0);
   assert.deepEqual(errors,[]);
   console.log('Fresh reconnect browser checks passed.');

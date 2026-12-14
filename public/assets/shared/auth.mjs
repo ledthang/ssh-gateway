@@ -13,12 +13,13 @@ export const GatewayAuth=(()=>{
   try{response=await fetch(url,{credentials:'same-origin',cache:'no-store',...options});}
   catch{throw Error('Cannot reach SSH Gateway. Check your connection and retry.');}
   const value=await response.json().catch(()=>({}));
+  if(options.signal?.aborted)throw Error('Request timed out');
   if(!response.ok)throw Object.assign(Error(value.error||'HTTP '+response.status),{status:response.status});
   return value;
  }
  async function session(){const result=await json('/api/auth/session');csrf=result.csrf;current=result.user;return current;}
- async function request(url,payload){
-  try{return await json(url,{method:payload===undefined?'GET':'POST',headers:payload===undefined?{}:{'content-type':'application/json','x-csrf-token':csrf},body:payload===undefined?undefined:JSON.stringify(payload)});}
+ async function request(url,payload,signal){
+  try{return await json(url,{signal,method:payload===undefined?'GET':'POST',headers:payload===undefined?{}:{'content-type':'application/json','x-csrf-token':csrf},body:payload===undefined?undefined:JSON.stringify(payload)});}
   catch(e){if(e.status===401&&!loginPage)signIn();throw e;}
  }
  async function logout(){
