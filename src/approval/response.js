@@ -20,7 +20,24 @@ function decisionFromPayload(payload) {
   ?parseVerdict(message.content):null;
 }
 
-async function readReviewDecision(response) {
+// JSON.parse validates the grammar; this second pass rejects duplicate object
+// keys (including escaped equivalents) before any decision is evaluated.
+function parseUniqueJson(raw){
+ const parsed=JSON.parse(raw),frames=[];
+ for(const match of raw.matchAll(/"(?:[^"\\]|\\.)*"|[{}\[\]:,]/g)){
+  const token=match[0];
+  if(token==='{')frames.push(new Set());
+  else if(token==='[')frames.push(null);
+  else if(token==='}'||token===']')frames.pop();
+  else if(token[0]==='"'&&frames.at(-1) instanceof Set&&/^\s*:/.test(raw.slice(match.index+token.length))){
+   const key=JSON.parse(token),keys=frames.at(-1);
+   if(keys.has(key))throw Error('Duplicate JSON key');
+   keys.add(key);
+  }
+ }
+ return parsed;
+}
+async function readReviewDecision(response,parser=decisionFromPayload) {
  if(!response.ok||!response.body||!/^application\/json(?:\s*;|$)/i.test(response.headers.get('content-type')||'')){
   if(response.body)await response.body.cancel().catch(()=>{});
   return null;
@@ -37,7 +54,7 @@ async function readReviewDecision(response) {
    raw+=decoder.decode(value,{stream:true});
   }
   raw+=decoder.decode();
-  return decisionFromPayload(JSON.parse(raw));
+  return parser(parseUniqueJson(raw));
  }catch{
   return null;
  }finally{
