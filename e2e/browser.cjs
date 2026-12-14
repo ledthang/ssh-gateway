@@ -458,7 +458,18 @@ const {chromium}=require('playwright');
   assert.equal(await page.locator('#remoteDir').inputValue(),'.browser-hidden-fixture');
   await page.locator('#sftpHome').click();await hiddenFixture.waitFor();
   assert.equal(await page.locator('#remoteDir').inputValue(),'.');
+  const syncDirectory=page.locator('#sftpSync');
+  await page.evaluate(async()=>{
+   const {state}=await import('/assets/workspace/state.mjs');
+   const terminal=state.tabs.get(state.current).terminal;
+   await new Promise(done=>terminal.write('\x1b]7;file:///\x07',done));
+  });
+  assert.equal(await page.locator('#remoteDir').inputValue(),'.');
+  await syncDirectory.press('Enter');
+  await page.waitForFunction(()=>document.getElementById('remoteDir').value==='/'&&document.querySelector('#files table'));
+  await page.locator('#sftpHome').click();await hiddenFixture.waitFor();
   await page.getByRole('checkbox',{name:'Select .browser-hidden-fixture',exact:true}).check();assert.equal(await page.locator('#fileDelete').isEnabled(),true);
+  assert.equal(await syncDirectory.isDisabled(),true);
   await page.locator('#sftpHidden').click();assert.equal(await hiddenFixture.count(),0);assert.equal(await page.locator('#fileDelete').isDisabled(),true);
   await page.locator('#sftpHidden').click();await page.getByRole('checkbox',{name:'Select .browser-hidden-fixture',exact:true}).check();await page.locator('#fileDelete').click();await page.getByRole('button',{name:'Confirm',exact:true}).click();
   await page.waitForFunction(()=>document.getElementById('toast').textContent.includes('Deleted 1 entry'));

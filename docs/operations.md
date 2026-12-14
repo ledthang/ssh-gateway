@@ -107,6 +107,17 @@ If the audit threshold is reached before any record qualifies for normal 30-day 
 
 Explicit host suspension, identity disable, ownership transfer, archive, credential replacement and managed-key rotation/revocation attribute affected console revocations to the initiating principal. Background expiry and authorization checks retain system attribution. A result already revoked is not audited again. Console revocation checks running processes every second, independently of a cursor-based sweep of at most 64 historical result records per tick. The monitor selects authorization metadata only. Historical access is revalidated synchronously before any output is returned, even if its asynchronous cleanup batch has not yet run. Local revocation cannot recall output already delivered.
 
+**Go to terminal directory** beside Refresh opens the last OSC 7 directory reported by this SSH tab. Clear any selection first. Reconnecting clears the report. Any remote program can report a misleading or stale path, so check the resulting breadcrumb before making changes. SFTP permissions still apply and chroot paths may differ. Use Edit remote path if the shell does not report a directory.
+
+For Bash with Python 3, try this in the remote shell to report the physical directory at each prompt. This example assumes a scalar or unset PROMPT_COMMAND. Zsh users can call the same function from a precmd hook. The gateway never installs hooks or sends shell input. Use an empty URI host as below or the exact configured SSH address.
+
+~~~bash
+report_directory() {
+  python3 -c 'import os, urllib.parse; print("\033]7;file://" + urllib.parse.quote(os.getcwd()) + "\007", end="")'
+}
+PROMPT_COMMAND="report_directory${PROMPT_COMMAND:+; $PROMPT_COMMAND}"
+~~~
+
 In Files, select a regular file and choose **Preview** to read at most 64 KiB of UTF-8 text. The preview requires the same live terminal and SFTP read permission, renders text without interpreting markup, and clears when the pane, session or selection changes. Unsupported text encodings, binary or larger files remain download-only.
 
 SFTP uploads create new files only. An existing destination, including a symlink, is not replaced: choose a different name. The gateway stages a mode-0600 file in the destination directory, writes bounded SFTP chunks, then uses the server's `hardlink@openssh.com` extension to publish without replacing an existing name. The destination filesystem must support hard links; the gateway does not fall back to a destructive upload. The 8 MiB limit is unchanged, and the HTTP request is still buffered.

@@ -1,3 +1,4 @@
+import {trackDirectory} from './file-model.mjs';
 import {$,node} from '../shared/dom.mjs';
 import {state,notice,api,identity,hostFor} from './state.mjs';
 import {showView,closeFiles,updateSelection} from './shell.mjs';
@@ -199,6 +200,7 @@ async function connectTab(id,tab,reconnect=false){
  const attempt=Symbol('terminal attempt'),previous=tab.ws;
  tab.attempt=attempt;tab.ws={readyState:0,close:()=>{}};
  const live=()=>state.tabs.get(id)===tab&&tab.attempt===attempt;
+ trackDirectory(tab,live);
  try{previous.close();}catch{/* The old transport is already inactive. */}
  const {terminal}=tab;
  tab.sessionId=null;tab.failure=null;tab.failureFromGateway=false;
