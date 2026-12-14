@@ -21,7 +21,7 @@ Multiline or long paste opens a target-scoped, plain-text review dialog with Can
 
 An enrolled and granted serial console opens in a named terminal tab. Opening the tab does not claim the adapter. The active tab footer has explicit Connect/Disconnect, shows an allowlisted connection status, and does not offer Files or host metrics. A connected serial tab displays the checked line settings (or explicitly unknown for a legacy worker); after disconnect, it does not show stale settings. A new connection does not replay input.
 
-The terminal tab strip and active-session footer frame the operation area. Files opens as a resizable split only on a live connected terminal, uses its exact SSH transport, and closes/resets on session change or disconnect. Narrow screens stack panes. Scoped non-browser API clients retain a separate SFTP policy. Never infer a live session from the selected host.
+The terminal tab strip and active-session footer frame the operation area. Files opens as a resizable split only on a live connected terminal, uses its exact SSH transport, and closes/resets on session change or disconnect. Narrow screens stack panes. Scoped non-browser API clients retain a separate SFTP policy. Never infer a live session from the selected host. The terminal grid fits the visible pane on resize and split changes. Hide scrollbar tracks while preserving scrollback.
 
 
 File picker, selection dialogs and transfer results are scoped to the current pane generation as well as session and directory. Editing the directory clears old rows; reopening the same session does not revive an old picker or dialog. A completed remote operation cannot be undone by switching tabs.
