@@ -26,7 +26,7 @@ test.after(async()=>{
  await server.shutdown();
  db.close();fs.rmSync(dir,{recursive:true,force:true});
 });
-test('access requests are bounded and isolated; only a human can resolve, and nothing issues a lease',async()=>{
+test('access requests are bounded and isolated; only the host owner can grant a bounded lease atomically',async()=>{
  db.prepare("UPDATE web_users SET password=?,must_change=0 WHERE username='admin'").run(hashPassword('synthetic-inbox-passphrase'));
  const human={id:1,role:'admin',kind:'human',enabled:1,must_change:0,source:'session'};
  const adminKey=server.auth.api(human,'/api/keys/create',{name:'synthetic-inbox-admin',scopes:['agents:manage','web:read'],expires_days:1}).token;
@@ -81,7 +81,7 @@ test('access requests are bounded and isolated; only a human can resolve, and no
  assert.equal(repeated.request_id,ticket.request_id);
  assert.match(denied(await call('request_access',{...input,minutes:30})),/already pending/);
  assert.match(denied(await call('get_access_request',{request_id:ticket.request_id},other.token)),/not found/);
- const resolution={request_id:ticket.request_id,decision:'reviewed'};
+ const resolution={request_id:ticket.request_id,decision:'approved',minutes:5};
  assert.equal((await send(webURL,'/api/access-requests',undefined,authHeader(adminKey))).status,403);
  assert.equal((await send(webURL,'/api/access-requests',resolution,authHeader(adminKey))).status,403);
  const login=await send(webURL,'/api/auth/login',{username:'admin',password:'synthetic-inbox-passphrase'});
@@ -98,29 +98,51 @@ test('access requests are bounded and isolated; only a human can resolve, and no
  const inbox=await send(webURL,'/api/owner/inbox',undefined,headers);
  assert.equal(inbox.status,200);
  assert.deepEqual((await inbox.json()).access_requests.map(r=>r.id),[ticket.request_id]);
- const reviewed=await send(webURL,'/api/access-requests',resolution,headers);
- assert.equal(reviewed.status,200);
- assert.equal((await reviewed.json()).status,'reviewed');
- assert.equal((await send(webURL,'/api/access-requests',resolution,headers)).status,409);
- assert.equal(data(await call('get_access_request',{request_id:ticket.request_id})).status,'reviewed');
- assert.equal(data(await call('get_access_status',{identity_id:identity})).active_lease,false);
+ assert.equal((await send(webURL,'/api/access-requests',{...resolution,minutes:16},headers)).status,400);
+ assert.equal((await send(webURL,'/api/access-requests',{...resolution,minutes:0},headers)).status,400);
+ assert.equal((await send(webURL,'/api/access-requests',{...resolution,agent_id:other.id},headers)).status,400);
+ assert.equal((await send(webURL,'/api/access-requests',resolution,authHeader(agent.token))).status,403);
  assert.equal(db.prepare('SELECT COUNT(*) n FROM leases').get().n,0);
+ // Storage failure must roll back lease creation, request status and audit.
+ db.exec("CREATE TRIGGER fixture_fail_approval BEFORE UPDATE ON access_requests WHEN NEW.status='approved' BEGIN SELECT RAISE(ABORT,'fixture rollback'); END;");
+ assert.notEqual((await send(webURL,'/api/access-requests',resolution,headers)).status,200);
+ assert.equal(db.prepare('SELECT COUNT(*) n FROM leases').get().n,0);
+ assert.equal(db.prepare('SELECT status FROM access_requests WHERE id=?').get(ticket.request_id).status,'pending');
+ db.exec('DROP TRIGGER fixture_fail_approval');
+ const decisions=await Promise.all([send(webURL,'/api/access-requests',resolution,headers),send(webURL,'/api/access-requests',resolution,headers)]);
+ assert.deepEqual(decisions.map(x=>x.status).sort(),[200,409]);
+ const approvedRequest=await decisions.find(x=>x.status===200).json();
+ assert.equal(approvedRequest.status,'approved');
+ assert.equal(approvedRequest.lease_active,true);
+ assert.ok(approvedRequest.lease_expires>Date.now()+4*60000&&approvedRequest.lease_expires<=Date.now()+5*60000);
+ assert.deepEqual(data(await call('get_access_request',{request_id:ticket.request_id})),approvedRequest);
+ assert.equal(data(await call('get_access_status',{identity_id:identity})).active_lease,true);
+ assert.equal(db.prepare('SELECT COUNT(*) n FROM leases').get().n,1);
  assert.equal(db.prepare('SELECT COUNT(*) n FROM jobs').get().n,0);
- assert.equal(db.prepare("SELECT actor FROM audit WHERE action='access.request.reviewed' AND target=?").get(ticket.request_id).actor,'user:'+ownerId);
+ const lease=db.prepare('SELECT * FROM leases').get();
+ assert.equal(lease.agent_id,agent.id);assert.equal(lease.identity_id,identity);
+ assert.equal(db.prepare("SELECT actor FROM audit WHERE action='access.request.approved' AND target=?").get(ticket.request_id).actor,'user:'+ownerId);
+ assert.equal(db.prepare("SELECT actor FROM audit WHERE action='lease.create' AND target=?").get(lease.id).actor,'user:'+ownerId);
+ adminAPI('POST','/api/leases/revoke',{id:lease.id});
+ assert.equal(data(await call('get_access_request',{request_id:ticket.request_id})).lease_active,false);
+ assert.equal(data(await call('get_access_status',{identity_id:identity})).active_lease,false);
  const expiring=data(await call('request_access',input));
  db.prepare('UPDATE access_requests SET expires=? WHERE id=?').run(Date.now()-1000,expiring.request_id);
  assert.equal(data(await call('get_access_request',{request_id:expiring.request_id})).status,'expired');
  const revoked=data(await call('request_access',input));
  setGrant(false);
- assert.equal((await send(webURL,'/api/access-requests',{request_id:revoked.request_id,decision:'reviewed'},headers)).status,409);
+ assert.equal((await send(webURL,'/api/access-requests',{request_id:revoked.request_id,decision:'approved',minutes:5},headers)).status,409);
  assert.match(denied(await call('get_access_request',{request_id:revoked.request_id})),/not found/);
  setGrant(true);
  assert.equal(data(await call('get_access_request',{request_id:revoked.request_id})).status,'revoked');
  for(let n=3;n<10;n++){
   const pending=data(await call('request_access',input));
-  const response=await send(webURL,'/api/access-requests',{request_id:pending.request_id,decision:'dismissed'},headers);
+  const response=await send(webURL,'/api/access-requests',{request_id:pending.request_id,decision:'denied'},headers);
   assert.equal(response.status,200);
+  assert.equal((await response.json()).status,'denied');
+  assert.equal(data(await call('get_access_request',{request_id:pending.request_id})).status,'denied');
  }
+ assert.equal(db.prepare('SELECT COUNT(*) n FROM leases').get().n,1);
  assert.match(denied(await call('request_access',input)),/limit reached/);
  // A service key's human issuer can review it as the host owner, but
  // the service key itself cannot approve and lease review alone never executes.

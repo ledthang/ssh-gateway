@@ -7,8 +7,8 @@ function createMcp({one,many,err,str,num,hash,webAuth,activeAgent,allowed,active
 const defs=[
  ['list_hosts','List identities granted to this agent',{type:'object',properties:{}}],
  ['get_access_status','Check access mode and current lease',{type:'object',properties:{identity_id:{type:'integer'}},required:['identity_id']}],
- ['request_access','Ask a human to review temporary access for an already granted SSH identity. Does not create a lease.',{type:'object',additionalProperties:false,properties:{identity_id:{type:'integer',minimum:1},minutes:{type:'integer',minimum:1,maximum:240},purpose:{type:'string',enum:accessRequestModule.purposes}},required:['identity_id','minutes','purpose']}],
- ['get_access_request','Check the status of your access request. Reviewed does not grant access.',{type:'object',additionalProperties:false,properties:{request_id:{type:'string',format:'uuid'}},required:['request_id']}],
+ ['request_access','Request a human host owner to grant temporary access for an already assigned SSH identity. Submission does not create a lease.',{type:'object',additionalProperties:false,properties:{identity_id:{type:'integer',minimum:1},minutes:{type:'integer',minimum:1,maximum:240},purpose:{type:'string',enum:accessRequestModule.purposes}},required:['identity_id','minutes','purpose']}],
+ ['get_access_request','Check your access request status; approved includes the issued lease expiry and whether that lease is active.',{type:'object',additionalProperties:false,properties:{request_id:{type:'string',format:'uuid'}},required:['request_id']}],
  ['execute','Run a command or request approval',{type:'object',properties:{identity_id:{type:'integer'},command:{type:'string'}},required:['identity_id','command']}],
  ['execute_batch','Run up to 10 commands',{type:'object',properties:{identity_id:{type:'integer'},commands:{type:'array',items:{type:'string'}}},required:['identity_id','commands']}],
  ['cancel_job','Cancel a queued, pending, or running command owned by this agent',{type:'object',properties:{job_id:{type:'string'}},required:['job_id']}],
