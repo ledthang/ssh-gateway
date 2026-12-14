@@ -46,3 +46,35 @@
  #myKeys td:nth-child(2){grid-column:1/-1;color:var(--muted)}
  #myKeys td:nth-child(3)::before{content:'Expires ';color:var(--muted)}
 }
+
+/* Status text stays readable independently of color. */
+.state-label{font-weight:550}
+.state-label::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:currentColor;margin-right:7px;vertical-align:2px}
+.state-good{color:var(--good)}
+.state-warning{color:var(--warning)}
+.state-danger{color:var(--danger)}
+.admin-content .account-properties{max-width:none}
+@media(min-width:761px){.admin-content .account-property{grid-template-columns:minmax(120px,25%) minmax(0,1fr) auto}}
+.account-property>button{font-size:13px}
+.admin-content #userMemberships:has(.empty-row) table{min-width:0;border:0}
+#userMemberships:has(.empty-row) tr:first-child{display:none}
+#userMemberships .empty-row{text-align:left;background:transparent;padding:4px 0}
+#transferDialog dl{display:grid;grid-template-columns:auto 1fr;gap:6px 18px;margin:16px 0}
+#transferDialog dt{color:var(--muted)}
+#transferDialog dd{margin:0;overflow-wrap:anywhere}
+#transferDialog select{width:100%}
+#transferDialog p{margin:14px 0}
+#transferWarning{border-left:2px solid var(--warning);padding-left:12px;color:var(--text)}
+#confirmTransfer:not(:disabled){color:var(--danger);border-color:var(--danger)}
+@media(max-width:760px){
+ .admin-content .account-property{grid-template-columns:minmax(0,1fr) auto;gap:4px 10px}
+ .account-property>span,.account-property>strong,.account-property .owner-name{grid-column:1;min-width:0}
+ .account-property>button{grid-column:2;grid-row:1/3;min-height:38px;white-space:normal;max-width:144px}
+ #hostAccounts table{min-width:0;width:100%}
+ #hostAccounts td,#hostAccounts th{padding:10px 6px;white-space:normal;overflow-wrap:anywhere}
+ #hostAccounts td:last-child:has(button){width:86px}
+ #hostAccounts button{font-size:12px;padding-inline:7px}
+}
+#storageDetails{margin-top:24px;border-top:1px solid var(--border);padding-block:10px;color:var(--muted);font-size:12px}
+#storageDetails summary{cursor:pointer;width:fit-content}
+#storageDetails #storagePressure:not(.error){border:0;margin:0;padding:8px 0}

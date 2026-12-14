@@ -1,4 +1,4 @@
-import {$,text} from '../shared/dom.mjs';
+import {stateLabel,$,text} from '../shared/dom.mjs';
 import {UI} from '../shared/dialog.mjs';
 import {adminState,notify,api} from './state.mjs';
 import {userDetail,groupDetail,updatePage} from './navigation.mjs';
@@ -120,7 +120,7 @@ function renderAccess(){
   return;
  }
  const overview=section(root,'Account','userOverview');overview.className='account-properties';
- const property=(label,value,control)=>{const row=document.createElement('div');row.className='account-property';row.append(text('span',label),text('strong',value));if(control)row.append(control);overview.append(row);};
+ const property=(label,value,control)=>{const row=document.createElement('div');row.className='account-property';row.append(text('span',label),stateLabel(value));if(control)row.append(control);overview.append(row);};
  property('Type',accountType(u.kind,u.role));
  const status=button(u.enabled?'Disable':'Enable',async()=>{if(await UI.confirm((u.enabled?'Disable ':'Enable ')+u.username+'?',u.enabled?'Sessions and API keys will be revoked.':'Revoked keys stay revoked.'))await action('/api/users/update',{id:u.id,enabled:!u.enabled});});status.disabled=u.id===adminState.currentAdminUserId;
  property('Status',u.enabled?'Active':'Disabled',status);

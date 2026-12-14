@@ -1,4 +1,4 @@
-import {$,text} from '../shared/dom.mjs';
+import {stateLabel,$,text} from '../shared/dom.mjs';
 import {adminState,rowDialog} from './state.mjs';
 import {applyFilter} from './navigation.mjs';
 import {accountType} from './choices.mjs';
@@ -40,7 +40,7 @@ function createTable(target,items,columns,actions,actionLabel=null,linkColumn=nu
  for(const col of columns)head.append(text('th',columnLabels[col]||col));if(actions)head.append(text('th','Actions'));table.append(head);
  for(const item of items){
   const tr=document.createElement('tr');
-  for(const col of columns){let v=item[col];if(col==='enabled')v=v?'Enabled':'Disabled';if(col==='kind')v=accountType(v,item.role);if(col==='must_change'||col==='revoked')v=v?'Yes':'No';if(col==='expires'||col==='ts')v=new Date(v).toLocaleString();const cell=text('td',Array.isArray(v)?v.join(', '):v);if(col===linkColumn&&open){const link=button(String(v),()=>open(item));link.className='resource-link';cell.replaceChildren(link);}tr.append(cell);}
+  for(const col of columns){let v=item[col];if(col==='enabled')v=v?'Enabled':'Disabled';if(col==='kind')v=accountType(v,item.role);if(col==='must_change'||col==='revoked')v=v?'Yes':'No';if(col==='expires'||col==='ts')v=new Date(v).toLocaleString();const cell=text('td',Array.isArray(v)?v.join(', '):v);if(['enabled','account_state','key_status','status'].includes(col))cell.replaceChildren(stateLabel(v,'span'));if(col===linkColumn&&open){const link=button(String(v),()=>open(item));link.className='resource-link';cell.replaceChildren(link);}tr.append(cell);}
   if(actions){const td=document.createElement('td');actions(item,td);tr.append(td);if(target==='keyPermissions'||target==='activityTable'||target==='accessRequestTable')td.classList.add('inline-row-actions');else addActions(td,actionLabel?actionLabel(item):item.username||item.name||item.account||'permission');}indexRow(tr);if(!actions)tr.dataset.search=tr.textContent.toLowerCase();if(open){tr.classList.add('resource-row');tr.addEventListener('click',e=>{if(!e.target.closest('button,select,a,input'))open(item);});}table.append(tr);
  }
  if(!items.length){const tr=document.createElement('tr'),td=text('td','No entries');td.colSpan=columns.length+(actions?1:0);td.className='empty-row';tr.append(td);table.append(tr);}root.append(table);applyFilter();

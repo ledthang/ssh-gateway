@@ -11,7 +11,7 @@
  </nav><main class="admin-content">
  <div class="page-heading"><div><h2 id="adminTitle" tabindex="-1">Hosts</h2><p id="adminDescription" class="description"></p></div><div class="line"><button id="refresh" type="button" class="quiet">Refresh</button><div id="pageActions" class="line"></div></div></div>
  <div id="operationTabs" class="operation-tabs" hidden></div><div id="notice" class="notice" role="status" aria-live="polite"></div>
-<p id="storagePressure" class="description" role="status" hidden></p>
+
  <div id="listToolbar" class="list-toolbar"><label class="search-label"><span class="sr-only">Search this list</span><input type="search" id="resourceSearch" placeholder="Search this list"></label><label id="folderFilter" class="line" hidden>Group <select id="hostFolderFilter" aria-label="Host group"><option value="">All groups</option></select></label><span class="muted" id="resultCount"></span></div>
 <section data-admin-pane="console" hidden>
 <h2>SSH Command Console <small>(non-interactive, experimental)</small></h2>
@@ -107,9 +107,19 @@
  <p id="discordCleanup" class="description" role="status"></p><p id="discordStatus" class="description" role="status" aria-live="polite"></p></div>
 </section>
 
-<div id="tables"></div><div id="identityTables"></div><datalist id="hostFolders"></datalist></main></div>
+<div id="tables"></div><div id="identityTables"></div><datalist id="hostFolders"></datalist><details id="storageDetails" hidden><summary>Storage details</summary><p id="storagePressure" class="description" role="status" hidden></p></details></main></div>
 <dialog id="editorDialog" class="admin-editor" aria-labelledby="editorTitle"><div class="dialog-heading"><h2 id="editorTitle"></h2><button type="button" id="editorClose" class="quiet" aria-label="Close editor">Close</button></div><p id="editorDescription" class="description"></p><p id="editorError" role="alert" class="notice error" hidden></p><div id="editorBody"></div></dialog>
 <dialog id="setupDialog" class="admin-setup-dialog" aria-labelledby="setupTitle"></dialog>
 <dialog id="rowDialog" class="admin-editor" aria-labelledby="rowTitle"><div class="dialog-heading"><h2 id="rowTitle">Manage</h2><button id="rowClose" type="button" class="quiet">Close</button></div><div id="rowBody" class="row-action-list"></div></dialog>
 <div id="formStore" hidden></div>
-<script type="module" src="/assets/admin/main.mjs"></script></body></html>
+<script type="module" src="/assets/admin/main.mjs"></script><dialog id="transferDialog" aria-labelledby="transferTitle" aria-describedby="transferWarning">
+ <form method="dialog">
+  <h2 id="transferTitle">Transfer ownership</h2>
+  <dl><dt>Host</dt><dd id="transferHost"></dd><dt>Current owner</dt><dd id="transferOwner"></dd></dl>
+  <label class="field">New host owner<select id="transferTarget" required></select></label>
+  <p id="transferEmpty" hidden>No other active human accounts are eligible. The new owner must complete password setup first.</p>
+  <p id="transferWarning">Transferring removes all shares and invalidates sessions, leases, approvals and pending execution. The new owner must grant access again.</p>
+  <div class="actions"><button value="cancel" formnovalidate>Cancel</button><button id="confirmTransfer" value="transfer" disabled>Transfer ownership</button></div>
+ </form>
+</dialog>
+</body></html>

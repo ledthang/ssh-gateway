@@ -1,4 +1,4 @@
-import {$,node} from '../shared/dom.mjs';
+import {stateLabel,$,node} from '../shared/dom.mjs';
 import {UI} from '../shared/dialog.mjs';
 import {state,notice,api} from './state.mjs';
 
@@ -39,7 +39,7 @@ async function refreshMyKeys(){
   for(const key of keys){
    const tr=node('tr');
    tr.append(node('td',key.name),node('td',key.scopes.join(', ')),node('td',new Date(key.expires).toLocaleString()),
-    node('td',key.revoked?'Revoked':key.expires<=Date.now()?'Expired':'Active'));
+    stateLabel(key.revoked?'Revoked':key.expires<=Date.now()?'Expired':'Active','td'));
    const actions=node('td');
    if(!key.revoked){
     const btn=node('button','Revoke');btn.addEventListener('click',async()=>{
