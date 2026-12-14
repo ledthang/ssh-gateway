@@ -68,4 +68,28 @@ function collect(conn,live){
   });}catch(e){finish(e);}
  });
 }
-module.exports={COMMAND,INTERVAL_MS,parse,summarize,collect};
+// Only a visible client's request can trigger collection. No background timers.
+async function sampleSession(session,live,now=Date.now()){
+ if(!session.channel||session.telemetryBusy||session.unsupportedOS||now<session.nextSampleAt)return;
+ session.telemetryBusy=true;
+ session.nextSampleAt=now+INTERVAL_MS;
+ try{
+  const sample=await collect(session.conn,live);
+  if(!live())return;
+  if(sample.os!=='Linux'){
+   session.unsupportedOS=sample.os;
+   return {metrics:{os:sample.os,unsupported:true}};
+  }
+  const metrics=summarize(sample,session.telemetryPrevious);
+  session.telemetryPrevious=sample;
+  session.telemetryFailures=0;
+  return {metrics};
+ }catch{
+  if(!live())return;
+  session.telemetryPrevious=null;
+  const failures=session.telemetryFailures=Math.min(4,(session.telemetryFailures||0)+1);
+  session.nextSampleAt=now+Math.min(60000,INTERVAL_MS*2**(failures-1));
+  return {unavailable:true};
+ }finally{session.telemetryBusy=false;}
+}
+module.exports={COMMAND,INTERVAL_MS,parse,summarize,collect,sampleSession};

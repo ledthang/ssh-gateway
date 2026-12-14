@@ -7,7 +7,11 @@ function metricUptime(n){if(!Number.isFinite(n))return '—';const d=Math.floor(
 function renderMetrics(){
  const tab=connectedTab(),root=$('hostMetrics');root.replaceChildren();root.hidden=!tab||state.view!=='terminal';if(root.hidden)return;
  const metrics=tab.telemetry,stale=!metrics||Date.now()-(tab.telemetryReceived||0)>24000;
- if(stale){const message=node('span',tab.telemetryUnavailable?'Metrics unavailable':metrics?'Metrics stale':'Sampling host…');message.className='metric muted';root.append(message);return;}
+ if(metrics?.unsupported){
+  const message=node('span',metrics.os+' · Linux metrics unsupported');
+  message.className='metric muted';root.append(message);return;
+ }
+ if(stale){const message=node('span',tab.telemetryUnavailable?'Metrics unavailable · retrying':metrics?'Metrics stale':'Sampling host…');message.className='metric muted';root.append(message);return;}
  const add=(label,value,title)=>{const item=node('span');item.className='metric';item.title=title||label;const prefix=node('span',label);prefix.className='muted';item.append(prefix,node('strong',value));root.append(item);};
  add('OS',metrics.os||'—','Remote operating system');
  add('CPU',Number.isFinite(metrics.cpu)?Math.round(metrics.cpu)+'%':'—','CPU usage, sampled from /proc/stat');
@@ -20,7 +24,7 @@ function renderMetrics(){
  if(!metrics.disks?.length)add('Disk','—','Local filesystem usage unavailable');
 }
 function requestMetrics(){
- const tab=connectedTab();if(!tab||state.view!=='terminal'||document.hidden)return;
+ const tab=connectedTab();if(!tab||tab.telemetry?.unsupported||state.view!=='terminal'||document.hidden)return;
  const now=Date.now();if(now-(tab.telemetryRequested||0)<8500)return;
  tab.telemetryRequested=now;tab.ws.send(JSON.stringify({type:'telemetry'}));
 }
