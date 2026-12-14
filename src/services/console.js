@@ -2,6 +2,7 @@
 const path=require('node:path');
 const {spawn}=require('node:child_process');
 const {prepareCommand}=require('../ssh/connection');
+const {createOutput,boundedAppend}=require('../ssh/output');
 const {createConsoleMonitor,metadata}=require('./console-monitor');
 function createConsole({managed,one,many,exec,audit,err,DIR,webAuth,uuid,str,num,retention,transaction}){
 const consoleRunning=new Map(),tasks=new Set();
@@ -78,9 +79,8 @@ async function executeConsole(id){
  let child;try{child=spawn('/usr/bin/ssh',prepared.args,{env:{PATH:'/usr/bin:/bin',HOME:path.resolve(DIR)},stdio:['ignore','pipe','pipe'],detached:true});}catch{prepared.cleanup();exec("UPDATE console_jobs SET status='failed',stderr='SSH process could not start',completed=? WHERE id=?",Date.now(),id);return;}
  child.once('close',prepared.cleanup);child.once('error',prepared.cleanup);
  consoleRunning.set(id,child);
- let stdout='',stderr='',reason=null;
- const append=(old,b)=>(old+b.toString()).slice(0,65536);
- function output(stream,b){try{if(!live(one(metadata+' WHERE id=?',id))){revokeJob(id);return;}if(stream==='stdout')stdout=append(stdout,b);else stderr=append(stderr,b);exec('UPDATE console_jobs SET '+stream+'=? WHERE id=? AND result_revoked=0',stream==='stdout'?stdout:stderr,id);}catch{retention.fault();try{process.kill(-child.pid,'SIGKILL');}catch{}}}
+ const stdout=createOutput(),stderr=createOutput();let reason=null;
+ function output(stream,b){try{if(!live(one(metadata+' WHERE id=?',id))){revokeJob(id);return;}const value=(stream==='stdout'?stdout:stderr).write(b);exec('UPDATE console_jobs SET '+stream+'=? WHERE id=? AND result_revoked=0',value,id);}catch{retention.fault();try{process.kill(-child.pid,'SIGKILL');}catch{}}}
  child.stdout.on('data',b=>output('stdout',b));child.stderr.on('data',b=>output('stderr',b));
  const timeout=setTimeout(()=>{reason='timed_out';try{process.kill(-child.pid,'SIGKILL')}catch{}},30000);
  const result=await new Promise(resolve=>{
@@ -95,7 +95,7 @@ async function executeConsole(id){
  if(!live(one(metadata+' WHERE id=?',id))){revokeJob(id);return;}
  audit(j.credential_source==='key'?'key:'+j.credential_ref+':user:'+j.owner_id:'user:'+j.owner_id,'console.finish',id);
  exec("UPDATE console_jobs SET status=?,stdout=?,stderr=?,exit_code=?,completed=? WHERE id=?",
-  status,stdout,(stderr+(result.error||'')).slice(0,65536),result.code,Date.now(),id);
+  status,stdout.finish(),boundedAppend(stderr.finish(),result.error||''),result.code,Date.now(),id);
 }
 function cancelConsole(id,actor){
  const j=one(metadata+' WHERE id=?',id);
