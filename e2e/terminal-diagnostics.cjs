@@ -55,12 +55,12 @@ const {chromium}=require('playwright');
     const {state}=await import('/assets/workspace/state.mjs');
     return [...state.tabs.values()].some(tab=>tab.identity===id&&['Failed','Disconnected'].includes(tab.status));
    },identity);
-   await account.click();
    if(known){
+    await page.locator('#hostList .account-sessions[data-identity="'+identity+'"] .explorer-session').click();
     assert.equal(await page.locator('#tabs .tab').count(),sessionCount);
     const ticket=page.waitForResponse(response=>response.url().endsWith('/api/terminal/ticket'));
     await page.locator('#reconnect').click();await ticket;
-   }
+   }else await account.click();
    await trigger.waitFor({state:'visible'});
    await trigger.press('Enter');
    await dialog.waitFor();
