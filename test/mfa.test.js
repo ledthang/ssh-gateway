@@ -37,3 +37,17 @@ test('administrator MFA gate, enrollment, replay and one-time recovery',async()=
   assert.equal(auth.user(1).mfa_required,true);assert.equal(auth.user(1).must_change,1);
  }finally{delete process.env.REQUIRE_ADMIN_MFA;if(app)await app.close();fs.rmSync(dir,{recursive:true,force:true});}
 });
+
+test('exhausted enrollment requires a fresh challenge on the fifth failed verification',()=>{
+ const {DatabaseSync}=require('node:sqlite');
+ const db=new DatabaseSync(':memory:');
+ try{
+  const mfa=require('../src/auth/mfa').install(db,'');
+  const actor={id:1,sessionHash:'fixture'};
+  mfa.start(actor);
+  for(let i=0;i<4;i++)assert.throws(()=>mfa.confirm(actor,''),{status:401});
+  assert.throws(()=>mfa.confirm(actor,''),{status:409,message:/exhausted/});
+  assert.throws(()=>mfa.confirm(actor,''),{status:409,message:/expired/});
+  assert.equal(mfa.enabled(1),false);
+ }finally{db.close();}
+});

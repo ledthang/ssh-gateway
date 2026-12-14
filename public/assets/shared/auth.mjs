@@ -71,15 +71,45 @@ export const GatewayAuth=(()=>{
   $('cancelFactor').onclick=()=>factor.close();
   factor.oncancel=e=>{if($('cancelFactor').disabled)e.preventDefault();};
   factor.onclose=()=>{otp.value='';$('loginPassword').value='';if(!navigating&&!login.hidden)$('loginPassword').focus();};
+  const check=$('sessionCheck');
+  let accepted=null;
+  async function resumeSession(){
+   $('restartLogin').disabled=true;
+   try{
+    const result=await json('/api/auth/session',{signal:AbortSignal.timeout(15000)});
+    if(!accepted?.csrf||result.csrf!==accepted.csrf||result.user?.id!==accepted.id){
+     throw Object.assign(Error('Session changed'),{status:401});
+    }
+    csrf=result.csrf;current=result.user;accepted=null;check.hidden=true;
+    proceed(current);
+   }catch(e){
+    const missing=e.status===401||e.status===403;
+    if(missing)accepted=null;
+    $('retrySession').hidden=missing;
+    $('loginSubtitle').textContent=missing?'The sign-in session is missing or has changed. Start over to sign in.':
+     'Your code was accepted. Retry the session check without entering another code.';
+    check.hidden=false;
+    $('restartLogin').disabled=false;
+    (missing?$('restartLogin'):$('retrySession')).focus();
+   }
+  }
+  check.onsubmit=e=>{e.preventDefault();if(accepted)void busy(check,resumeSession);};
+  $('restartLogin').onclick=()=>{accepted=null;check.hidden=true;mode(false);};
   async function authenticate(second){
    const temporary=$('loginPassword').value;
    const payload={username:$('username').value,password:temporary};
    if(second)payload.otp=otp.value.trim();else payload.prompt_mfa=true;
    const result=await json('/api/auth/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(payload)});
    if(!second&&result.factor_required){factor.showModal();setFactor(false);return;}
+   if(second){
+    accepted={csrf:result.csrf,id:result.user?.id};
+    otp.value='';$('loginPassword').value='';factor.close();login.hidden=true;
+    $('loginTitle').textContent='Checking session';
+    $('loginSubtitle').textContent='Your code was accepted.';
+    await resumeSession();return;
+   }
    csrf=result.csrf;
    let user;try{user=await session();}catch(e){if(e.status===401)throw Error('Session cookie was not retained. Check HTTPS and WEB_SECURE_COOKIE.');throw e;}
-   if(factor.open)factor.close();
    $('loginPassword').value='';otp.value='';proceed(user,temporary);
   }
   login.onsubmit=e=>{e.preventDefault();void busy(login,()=>authenticate(false));};
@@ -127,6 +157,11 @@ export const GatewayAuth=(()=>{
   function clearSetup(){
    confirm.reset();$('mfaSecret').value='';canvas.width=0;canvas.hidden=true;
   }
+  function restartSetup(){
+   clearSetup();$('manualSetup').open=false;confirm.hidden=true;
+   setup(current);$('mfaPassword').focus();
+  }
+  $('restartSetup').onclick=()=>{showError('');restartSetup();};
   const codes=$('mfaCodes');
   const textCodes=()=>Array.from(codes.children,item=>item.textContent).join('\n');
   $('copyCodes').onclick=async()=>{
@@ -142,8 +177,10 @@ export const GatewayAuth=(()=>{
   };
   confirm.onsubmit=e=>{e.preventDefault();void busy(confirm,async()=>{
    let result;
+   $('restartSetup').disabled=true;
    try{result=await request('/api/auth/mfa/confirm',{otp:$('mfaOtp').value});}
-   catch(err){if(err.status===409){clearSetup();confirm.hidden=true;start.hidden=false;setup(current);}throw err;}
+   catch(err){if(err.status===409)restartSetup();throw err;}
+   finally{$('restartSetup').disabled=false;}
    clearSetup();confirm.hidden=true;$('exitSetup').hidden=true;
    $('loginTitle').textContent='Save your recovery codes';
    $('loginSubtitle').textContent='Each code works once. Store them in a password manager before leaving this page.';

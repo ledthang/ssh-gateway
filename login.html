@@ -5,6 +5,10 @@
 <section class="card"><h1 id="loginTitle">Sign in</h1><p id="loginSubtitle" class="muted">Connect to your remote systems.</p>
 <div id="authError" role="alert" class="error" hidden></div>
 <form id="loginForm" hidden><label>Username<input name="username" id="username" autocomplete="username" required></label><label>Password<input name="password" id="loginPassword" type="password" autocomplete="current-password" required></label><button type="submit" class="primary">Sign in</button></form>
+<form id="sessionCheck" hidden>
+ <button type="submit" id="retrySession" class="primary">Retry session check</button>
+ <button type="button" id="restartLogin" class="quiet">Start over</button>
+</form>
 <dialog id="factorDialog" aria-labelledby="factorTitle">
  <h2 id="factorTitle">Two-factor authentication</h2>
  <p id="factorHint">Enter the six-digit code from your authenticator app.</p>
@@ -29,6 +33,7 @@
  </details>
  <label>Authenticator code<input id="mfaOtp" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></label>
  <button type="submit" class="primary">Verify and enable</button>
+ <button type="button" id="restartSetup" class="quiet">Restart setup</button>
 </form>
 <button type="button" class="quiet" id="exitSetup" hidden>Cancel</button>
 <section id="mfaRecovery" hidden>

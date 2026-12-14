@@ -28,7 +28,13 @@ function install(db,dir,onEnroll=()=>{}){
   const p=pending.get(actor.id);
   if(!p||p.session!==actor.sessionHash||p.expires<Date.now()||enabled(actor.id))throw Object.assign(Error('Enrollment expired; start again'),{status:409});
   const step=match(p.secret,code);
-  if(step===null){if(++p.attempts>=5){p.secret.fill(0);pending.delete(actor.id);}throw Object.assign(Error('Invalid authenticator code'),{status:401});}
+  if(step===null){
+   if(++p.attempts>=5){
+    p.secret.fill(0);pending.delete(actor.id);
+    throw Object.assign(Error('Enrollment attempts exhausted. Start again.'),{status:409});
+   }
+   throw Object.assign(Error('Invalid authenticator code'),{status:401});
+  }
   const codes=Array.from({length:8},()=>crypto.randomBytes(16).toString('hex'));
   const encrypted=vault.protect(dir,'mfa:'+actor.id,p.secret);
   db.exec('BEGIN IMMEDIATE');
