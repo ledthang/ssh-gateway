@@ -9,8 +9,8 @@ import {action,refresh} from './resources.mjs';
 
 function accountName(id){const i=adminState.latestState.identities.find(i=>i.id===id);return i?identityLabel(i):'Unknown account';}
 function renderPermissions(root,type,id){
- const target=section(root,'SSH access','permissionRows');
- const help=text('p','Manage sharing in the host’s Workspace settings. Each row shows one direct or group assignment.');
+ const target=section(root,'Configured SSH shares','permissionRows');
+ const help=text('p','Each row shows one direct or inherited share. Host availability, account status and API key scope still apply. The host owner manages shares in Host Settings.');
  help.className='description';target.before(help);
  const items=adminState.latestGrants.filter(g=>g.subject_type===type&&g.subject_id===id).map(g=>({...g,account:accountName(g.identity_id),source:'Direct',direct:true}));
  if(type==='user'){const memberships=adminState.latestMembers.filter(m=>m.user_id===id);items.push(...adminState.latestGrants.filter(g=>g.subject_type==='group'&&memberships.some(m=>m.group_id===g.subject_id)).map(g=>({...g,account:accountName(g.identity_id),source:adminState.latestGroups.find(x=>x.id===g.subject_id)?.name||'Group',direct:false})));}

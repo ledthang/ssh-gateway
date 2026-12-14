@@ -102,6 +102,42 @@ const {chromium}=require('playwright');
   await page.locator('#permissionRows').getByText('Terminal, Read files, Write files, MCP',{exact:true}).waitFor();
   await page.screenshot({path:'browser-screenshots/group-access.png',fullPage:true});
   await page.locator('[data-admin-view=users]').click();await page.locator('#userList').getByRole('button',{name:'fixture-service',exact:true}).click();await page.locator('#userOverview').getByText('Service account',{exact:true}).waitFor();assert.equal(await page.getByRole('button',{name:'Legacy keys',exact:true}).count(),0);await page.screenshot({path:'browser-screenshots/user-overview.png',fullPage:true});await page.getByRole('button',{name:'API keys',exact:true}).click();await page.getByRole('button',{name:'Create API key',exact:true}).click();await page.locator('#apiKeyForm input[name=name]').fill('fixture-key');await page.locator('#apiKeyForm input[value="mcp:call"]').check();await page.locator('#apiKeyForm button').click();await page.getByRole('button',{name:'Done',exact:true}).click();await page.locator('#keysList').getByText('fixture-key',{exact:true}).waitFor();await page.locator('#operationTabs').getByRole('button',{name:'Access',exact:true}).click();await page.locator('#permissionRows').getByText('fixture-team',{exact:true}).waitFor();await page.locator('#keyPermissions').getByText('example-host / testoperator',{exact:true}).waitFor();assert.equal(db.prepare('SELECT COUNT(*) n FROM grants').get().n,0,'no duplicate key grant');assert.equal(db.prepare('SELECT COUNT(*) n FROM web_permissions').get().n,1);await page.locator('#keyPermissions').getByRole('button',{name:'Create lease',exact:true}).click();await page.locator('#leaseForm').waitFor();assert.equal(await page.locator('#leaseForm select[name=agent_id]').isDisabled(),true);assert.equal(await page.locator('#leaseForm select[name=identity_id]').isDisabled(),true);await page.locator('#leaseForm button').click();await page.locator('#keyLeases').getByText('example-host / testoperator',{exact:true}).waitFor();assert.equal(db.prepare('SELECT COUNT(*) n FROM leases WHERE revoked=0').get().n,1);await page.screenshot({path:'browser-screenshots/user-permissions.png',fullPage:true});
+  // Exercise distinct shares and server-reported lease eligibility without changing SSH grants.
+  await page.evaluate(async()=>{
+   const {adminState:s}=await import('/assets/admin/state.mjs');
+   const {renderAccess}=await import('/assets/admin/accounts.mjs');
+   const {refreshChoices}=await import('/assets/admin/choices.mjs');
+   const previous={...s};
+   window.restoreAccessFixture=()=>{Object.assign(s,previous);refreshChoices();renderAccess();};
+   const identities=['alpha','beta','standing','unavailable','other-key'].map((username,i)=>({id:i+1,host_id:1,username}));
+   const grants=['temporary','temporary','standing','denied','temporary'].map((mode,i)=>({
+    agent_id:i===4?2:1,identity_id:i+1,mode,effective_mode:mode
+   }));
+   Object.assign(s,{adminView:'users',detailTab:'permissions',selectedUserId:1,selectedGroupId:null,identitiesLoaded:true,
+    latestUsers:[{id:1,username:'operator',enabled:true,role:'user'}],latestMembers:[{user_id:1,group_id:1}],
+    latestGroups:[{id:1,name:'Operations'}],latestGrants:[
+     {subject_type:'user',subject_id:1,identity_id:1,capabilities:2},
+     {subject_type:'group',subject_id:1,identity_id:1,capabilities:9}
+    ],latestState:{...s.latestState,hosts:[{id:1,name:'Example',enabled:true}],identities,grants,leases:[],
+     agents:[{id:1,key_id:1,user_id:1,enabled:true,key_name:'Example key',owner_name:'operator',key_expires:Date.now()+60000}]}});
+   refreshChoices();renderAccess();
+  });
+  const shares=page.locator('#permissionRows tr');
+  assert.equal(await shares.filter({hasText:'Direct'}).locator('td').last().innerText(),'Read files');
+  assert.equal(await shares.filter({hasText:'Operations'}).locator('td').last().innerText(),'Terminal, MCP');
+  const leaseAccounts=page.locator('#leaseForm select[name=identity_id]');
+  const leaseOptions=()=>leaseAccounts.evaluate(el=>Array.from(el.options,o=>o.value).filter(Boolean));
+  await page.evaluate(async()=>{(await import('/assets/admin/editors.mjs')).openEditor('leaseForm',{agent_id:1});});
+  assert.deepEqual(await leaseOptions(),['1','2']);
+  await page.locator('#editorClose').click();
+  await page.locator('#keyPermissions tr').filter({hasText:'beta'}).getByRole('button',{name:'Create lease'}).click();
+  assert.deepEqual(await leaseOptions(),['2']);
+  assert.ok(await leaseAccounts.isDisabled());
+  await page.route('**/api/leases',route=>route.fulfill({status:403,json:{error:'Temporary grant required'}}),{times:1});
+  await page.locator('#leaseForm button').click();
+  await page.locator('#editorError').filter({hasText:'Refresh and select'}).waitFor();
+  await page.locator('#editorClose').click();
+  await page.evaluate(()=>{window.restoreAccessFixture();delete window.restoreAccessFixture;});
   // Exercise the real command runner with the encrypted, rotated SSH identity.
   const agentId=db.prepare("SELECT agent_id FROM web_keys WHERE user_id=? AND name='fixture-key'").get(serviceId).agent_id;
   // A long synthetic classifier payload must not squeeze the actor/time columns.
