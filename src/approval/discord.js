@@ -8,6 +8,15 @@ const interactionTokenOk=v=>typeof v==='string'&&/^[A-Za-z0-9_.-]{20,512}$/.test
 const bad=(message,status=400)=>{throw Object.assign(Error(message),{status});};
 const fixed=new Set(['uptime','free -h','df -h','hostname','id','date']);
 const allowedCommand=cmd=>typeof cmd==='string'&&!/[\r\n]/.test(cmd)&&(fixed.has(cmd)||/^systemctl (?:is-active|is-enabled|restart|start|stop) [A-Za-z0-9][A-Za-z0-9_.@-]{0,63}$/.test(cmd)||/^systemctl show [A-Za-z0-9][A-Za-z0-9_.@-]{0,63} --property=ActiveState,SubState --no-pager$/.test(cmd));
+// Broad disclosure is opt-in; ambiguous text and recognizable credential markers
+// remain WebUI-only. This is not a general-purpose secret detector.
+const exactText=(value,max=1000)=>typeof value==='string'&&value.length>0&&value.length<=max&&
+ /^[\x20-\x7e]+$/.test(value)&&!value.includes(String.fromCharCode(96))&&value.trim()===value;
+const broadCommand=cmd=>exactText(cmd)&&!/(?:password|passwd|secret|token|credential|authorization|api[_-]?key|private[_-]?key|bearer|BEGIN [A-Z ]*PRIVATE KEY|https?:\/\/[^/\s]*@)/i.test(cmd);
+function canDiscloseCommand(cmd,c){
+ const mode=c.command_mode??'selected';
+ return mode==='all'?broadCommand(cmd):mode==='selected'&&c.disclose.includes(cmd)&&allowedCommand(cmd);
+}
 const linkOf=value=>{
  if(!value)return '';
  try{const u=new URL(value);return u.protocol==='https:'&&!u.username&&!u.password&&!u.search&&!u.hash&&u.pathname==='/'?u.origin:null;}catch{return null;}
@@ -49,11 +58,18 @@ function privateDM(channel,recipient,id=channel?.id){
 function notification(job,c){
  if(job.web_only){
   const buttons=c.web_url?[{type:1,components:[{type:2,style:5,label:'Open owner inbox',url:c.web_url+'/'}]}]:[];
-  return {exact:false,payload:{content:'An SSH approval is pending. Review it in the authenticated WebUI owner inbox.',allowed_mentions:{parse:[]},components:buttons}};
+  return {exact:false,payload:{content:(job.kind==='lease'?'An SSH temporary access request is pending.':'An SSH approval is pending.')+' Review it in the authenticated WebUI owner inbox.',allowed_mentions:{parse:[]},components:buttons}};
  }
- const commandVisible=c.disclose.includes(job.command)&&allowedCommand(job.command),destinationVisible=c.disclose_destination===true;
+ if(job.kind==='lease'){
+  const exact=c.lease_approvals===true&&c.disclose_destination===true;
+  const content=['SSH temporary access requested','Requester: `'+job.requester+'`','Key: `'+job.key+'`','Target: `'+job.target+'`','Purpose: '+job.purpose,'Duration: '+job.minutes+' minutes','Request: '+job.id.slice(6),'Expires: <t:'+Math.floor(job.expires/1000)+':R>'].join('\n');
+  const buttons=exact?[{type:2,style:3,label:'Grant '+job.minutes+' minutes',custom_id:'sg:a:'+job.id},{type:2,style:4,label:'Deny',custom_id:'sg:d:'+job.id}]:[];
+  if(c.web_url)buttons.push({type:2,style:5,label:'Open WebUI',url:c.web_url+'/'});
+  return {exact,payload:{content:exact?content:'An SSH temporary access request is pending. Review it in the authenticated WebUI owner inbox.',allowed_mentions:{parse:[]},components:buttons.length?[{type:1,components:buttons}]:[]}};
+ }
+ const commandVisible=canDiscloseCommand(job.command,c),destinationVisible=c.disclose_destination===true;
  const exact=commandVisible&&destinationVisible;
- const content=['SSH approval requested','Request: '+job.id,'Expires: <t:'+Math.floor(job.expires/1000)+':R>',...(commandVisible?['Command: `'+job.command+'`']:[]),...(destinationVisible&&commandVisible?['Target: '+safeLabel(job.target)]:[]),...(!exact?['Review in WebUI.']:[])].join('\n');
+ const content=['SSH approval requested','Request: '+job.id,'Expires: <t:'+Math.floor(job.expires/1000)+':R>',...(commandVisible?[(c.command_mode==='all'?'Command:\n```\n'+job.command+'\n```':'Command: `'+job.command+'`')]:[]),...(destinationVisible&&commandVisible?['Target: '+safeLabel(job.target)]:[]),...(exact&&job.requester&&job.key?['Requester: `'+job.requester+'`','Key: `'+job.key+'`']:[]),...(!exact?['Review in WebUI.']:[])].join('\n');
  const buttons=[];
  if(exact)buttons.push({type:2,style:3,label:'Approve once',custom_id:'sg:a:'+job.id},{type:2,style:4,label:'Deny',custom_id:'sg:d:'+job.id});
  if(c.web_url)buttons.push({type:2,style:5,label:'Open WebUI',url:c.web_url+'/'});
@@ -115,7 +131,7 @@ function install({db,dir,env=process.env,adminId,audit,linkedActor=()=>true,insp
   const old=settings();
   if(!Number.isInteger(data.revision)||data.revision!==old.revision)bad('Discord settings changed. Refresh before saving.',409);
   if(typeof data.enabled!=='boolean')bad('Invalid Discord mode');
-  let config={guild_id:old.guild_id,channel_id:old.channel_id,web_url:old.web_url,approvers:old.approvers,disclose:old.disclose,disclose_destination:old.disclose_destination===true,dm_approvals:old.dm_approvals===true};
+  let config={guild_id:old.guild_id,channel_id:old.channel_id,web_url:old.web_url,approvers:old.approvers,disclose:old.disclose,disclose_destination:old.disclose_destination===true,dm_approvals:old.dm_approvals===true,command_mode:old.command_mode??'selected',lease_approvals:old.lease_approvals===true};
   let box=get.get()?.secret_box??null;
   if(data.enabled){
    if(!snow(data.guild_id)||!snow(data.channel_id))bad('Enter valid server and channel IDs');
@@ -130,8 +146,12 @@ function install({db,dir,env=process.env,adminId,audit,linkedActor=()=>true,insp
    if(!Array.isArray(data.disclose)||data.disclose.length>50||data.disclose.some(cmd=>!allowedCommand(cmd)))bad('Disclosure entries must be exact supported command forms (maximum 50)');
    if(data.disclose_destination!==undefined&&typeof data.disclose_destination!=='boolean')bad('Invalid destination disclosure');
    if(data.dm_approvals!==undefined&&typeof data.dm_approvals!=='boolean')bad('Invalid Discord DM approval mode');
-   if(ownerScoped&&data.dm_approvals&&(!data.disclose_destination||data.disclose.length===0))bad('DM approvals require exact commands and destination disclosure');
-   config={dm_approvals:ownerScoped&&data.dm_approvals===true,guild_id:data.guild_id,channel_id:data.channel_id,web_url,approvers,disclose:[...new Set(data.disclose)],disclose_destination:data.disclose_destination===true};
+   const command_mode=data.command_mode??'selected';
+   if(!['none','selected','all'].includes(command_mode)||data.lease_approvals!==undefined&&typeof data.lease_approvals!=='boolean')bad('Invalid Discord approval mode');
+   const lease_approvals=ownerScoped&&data.lease_approvals===true;
+   if(!ownerScoped&&(command_mode!=='selected'||lease_approvals))bad('Unsupported Discord approval mode');
+   if(ownerScoped&&data.dm_approvals&&(!data.disclose_destination||!(command_mode==='all'||command_mode==='selected'&&data.disclose.length||lease_approvals)))bad('DM approvals require destination disclosure and an enabled decision type');
+   config={dm_approvals:ownerScoped&&data.dm_approvals===true,command_mode,lease_approvals,guild_id:data.guild_id,channel_id:data.channel_id,web_url,approvers,disclose:[...new Set(data.disclose)],disclose_destination:data.disclose_destination===true};
   }
   if(ownerScoped)config.owner_scoped_notices=true;
   if(Object.hasOwn(data,'token')){
@@ -216,12 +236,15 @@ function install({db,dir,env=process.env,adminId,audit,linkedActor=()=>true,insp
   if(!privateChannel(channel,c))throw Error('Use a private guild text channel with @everyone View Channel denied');
   return me.id;
  }
- async function test(){const c=settings();try{await check(c);return current(c)?{ok:true}:{ok:false,error:'Discord settings changed'};}catch{return {ok:false,error:'Discord bot/channel validation failed. Check token, channel permissions and IDs.'};}}
+ async function test(){const c=settings();try{await check(c);return current(c)?{ok:true}:{ok:false,error:'Discord settings changed'};}catch(e){
+  const reason=typeof e?.message==='string'&&(/^(?:Discord is disabled or token unavailable|Discord bot identity unavailable|Use a private guild text channel with @everyone View Channel denied|Discord request failed \([1-5][0-9]{2}\))$/.test(e.message))?e.message:e?.name==='TimeoutError'?'Discord API request timed out':'Discord API unavailable; check network connectivity';
+  return {ok:false,error:reason};
+ }}
  const rowFor=id=>db.prepare('SELECT * FROM discord_deliveries WHERE job_id=?').get(id);
  async function interact(c,interaction){
   // Only the authenticated outbound Gateway dispatch calls this function.
   if((ownerScoped&&!c.dm_approvals)||!c.disclose_destination||!current(c)||!ready||interaction?.type!==3||!snow(interaction.id)||!interactionTokenOk(interaction.token)||interaction.application_id!==botId)return;
-  const match=/^sg:([ad]):([a-f0-9-]{36})$/.exec(interaction.data?.custom_id||'');
+  const match=/^sg:([ad]):((?:lease:)?[a-f0-9-]{36})$/.exec(interaction.data?.custom_id||'');
   if(!match)return;
   const id=match[2],actor=ownerScoped?interaction.user:interaction.member?.user,uid=actor?.id;
   const eventChannel=interaction.channel_id??interaction.channel?.id;
@@ -247,7 +270,7 @@ function install({db,dir,env=process.env,adminId,audit,linkedActor=()=>true,insp
    const decision={job_id:id,binding:rowFor(id).binding,user_id:mapped.user_id,approve:match[1]==='a',discord_id:uid,channel_id:destination,revision:c.revision};
    if(ownerScoped)sessionDecisions.set(id,{...decision,expires:inspect(id,c).expires});
    try{decide(decision);}catch(error){sessionDecisions.delete(id);throw error;}
-   if(!decision.approve)sessionDecisions.delete(id);
+   if(!decision.approve||id.startsWith('lease:'))sessionDecisions.delete(id);
   }catch{/* A concurrent WebUI decision or revocation wins. */}
  }
  function open(c,expectedBot){
@@ -328,4 +351,4 @@ function install({db,dir,env=process.env,adminId,audit,linkedActor=()=>true,insp
  async function shutdown(){closed=true;if(tickTimer)clearInterval(tickTimer);disconnect();while(busy)await new Promise(resolve=>setTimeout(resolve,25));await Promise.allSettled([...interactions]);}
  return {summary,save,changed,test,tick,shutdown,authorizedDecision,consumeDecision,isLinked,linkState,startLink,finishLink,unlink,decisionSettings:()=>{const {token,...config}=settings();return config;}};
 }
-module.exports={install,notification,allowedCommand,privateChannel};
+module.exports={install,notification,allowedCommand,privateChannel,canDiscloseCommand,exactText};

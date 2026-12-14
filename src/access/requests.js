@@ -79,7 +79,7 @@ function install({db,one,webAuth,exec,audit,allowed,admit=()=>{}}){
   if(!row||!allowed(agent,row.identity_id))fail('Access request not found',404);
   return view(row);
  }
- function resolve(actor,input){
+ function resolveWith(actor,input,authorize,source){
   validate(input,['request_id','decision','minutes']);
   const {request_id:id,decision,minutes}=input;
   if(!idPattern.test(typeof id==='string'?id:'')||!['approved','denied'].includes(decision)||
@@ -88,21 +88,38 @@ function install({db,one,webAuth,exec,audit,allowed,admit=()=>{}}){
   if(decision==='approved')admit();
   return transaction(()=>{
    const row=one('SELECT * FROM access_requests WHERE id=?',id);
-   if(!row||!canResolveAccess({one,webAuth},actor,id)||!allowed(row.agent_id,row.identity_id))fail('Access request is no longer pending',409);
+   if(!row||!authorize(row)||!allowed(row.agent_id,row.identity_id))fail('Access request is no longer pending',409);
    if(decision==='approved'&&minutes>row.minutes)fail('Duration cannot exceed the requested access');
    const actorName='user:'+actor.id;
    const lease=decision==='approved'?createLease({one,exec,audit,allowed},actorName,row.agent_id,row.identity_id,minutes):null;
    const result=exec("UPDATE access_requests SET status=?,lease_id=? WHERE id=? AND status='pending' AND expires>?",decision,lease?.id??null,id,Date.now());
    if(result.changes!==1)fail('Access request is no longer pending',409);
    audit(actorName,'access.request.'+decision,id);
+   if(source==='discord')audit(actorName,'access.request.discord.'+decision,id);
    return view({...row,status:decision,lease_id:lease?.id??null});
   });
+ }
+ function resolve(actor,input){
+  return resolveWith(actor,input,row=>canResolveAccess({one,webAuth},actor,row.id),'webui');
+ }
+ // Internal adapter only. The Discord bridge supplies a live, message-bound
+ // authorization check, evaluated inside the same transaction as lease creation.
+ function resolveDiscord(record,minutes,authorize){
+  if(typeof record?.approve!=='boolean'||typeof authorize!=='function'||!record.job_id?.startsWith('lease:'))fail('Invalid Discord lease decision',403);
+  const id=record.job_id.slice(6),actor={id:record.user_id};
+  const input={request_id:id,decision:record.approve?'approved':'denied',...(record.approve?{minutes}:{})};
+  return resolveWith(actor,input,row=>{
+   const owner=webAuth.user(actor.id);
+   return !!owner?.mfa_enabled&&accessReviewer({one,webAuth},row.agent_id,row.identity_id,row.created)===actor.id&&
+    row.status==='pending'&&row.expires>Date.now()&&allowed(row.agent_id,row.identity_id)&&
+    (!record.approve||minutes===row.minutes)&&authorize(row);
+  },'discord');
  }
  function revoke(agent,identity){
   if(agent!==null&&identity!==null)exec("UPDATE access_requests SET status='revoked' WHERE status='pending' AND agent_id=? AND identity_id=?",agent,identity);
   else if(agent!==null)exec("UPDATE access_requests SET status='revoked' WHERE status='pending' AND agent_id=?",agent);
   else if(identity!==null)exec("UPDATE access_requests SET status='revoked' WHERE status='pending' AND identity_id=?",identity);
  }
- return {submit,lookup,resolve,revoke};
+ return {submit,lookup,resolve,resolveDiscord,revoke};
 }
 module.exports={install,purposes};
