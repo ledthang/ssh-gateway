@@ -112,6 +112,13 @@
 #hostList .host-row{padding:0 4px 0 10px}
 #hostList .host-row.selected{padding-left:8px;outline:none}
 #hostList .host-row .identity{padding:4px;min-height:32px}
+#hostList .account-sessions:not([hidden]){display:grid;gap:1px;margin:0 4px 5px 25px;padding-left:7px;border-left:1px solid var(--border)}
+#hostList .explorer-session{display:flex;align-items:center;gap:6px;min-width:0;min-height:30px;padding:4px 5px;border:1px solid transparent;border-radius:4px;background:none;text-align:left;font-size:12px}
+#hostList .explorer-session:hover{background:var(--control)}
+#hostList .explorer-session[aria-pressed=true]{background:var(--selected);border-color:var(--accent)}
+#hostList .explorer-session .session-dot{flex-shrink:0}
+.explorer-session-label{flex:1;min-width:0;overflow-wrap:anywhere}
+.explorer-session-status{font-size:11px;color:var(--muted);overflow-wrap:anywhere}
 .workspace-surface:has(#emptyTerminal:not([hidden])) .session-footer{display:none}
 #terminalArea #emptyTerminal{display:block;overflow:auto;text-align:left;padding:clamp(20px,6vh,64px) clamp(16px,5vw,70px);background:var(--bg)}
 #emptyTerminal .launcher{width:100%;max-width:700px;margin-inline:auto;min-width:0}
@@ -157,7 +164,7 @@
  .explorer-body #hostList{flex:1 0 116px}
  .host-group-actions .host-settings-link{width:40px;height:40px}
  .host-group:has(.host-group-actions)>.host-group-heading{padding-right:86px;min-height:44px}
- #hostList .host-row .identity,.connection-search button,.connection-search input{min-height:40px}
+ #hostList .host-row .identity,#hostList .explorer-session,.connection-search button,.connection-search input{min-height:40px}
 }
 .file-actions #fileReadOnly{white-space:nowrap}
 @media(max-width:440px){
