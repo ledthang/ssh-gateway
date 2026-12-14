@@ -604,6 +604,8 @@ test('standing access uses a distinct human decision for each exact command',asy
   assert.equal(first.status,'pending_approval');
   assert.equal(second.status,'pending_approval');
   assert.notEqual(first.job_id,second.job_id);
+  const pendingResult=tool({id:key.agent_id},'get_job',{job_id:first.job_id});
+  assert.equal(pendingResult.result_availability,'pending');assert.equal(pendingResult.stdout,null);assert.equal(pendingResult.stderr,null);
   const decision={job_id:first.job_id,approve:true};
   assert.equal((await post('/api/approvals',decision,ownerSession)).status,403);
   assert.equal((await post('/api/approvals',{...decision,minutes:15},reviewSession)).status,400);
