@@ -412,7 +412,21 @@ const {chromium}=require('playwright');
   await page.keyboard.type("printf 'browser-ssh-ok\\n'");await page.keyboard.press('Enter');
   await page.waitForFunction(async()=>{const {state}=await import('/assets/workspace/state.mjs');const t=state.tabs.get(state.current)?.terminal;if(!t)return false;const b=t.buffer.active;return Array.from({length:b.length},(_,i)=>b.getLine(i)?.translateToString(true)||'').some(l=>l.trim()==='browser-ssh-ok');});
   await page.screenshot({path:'browser-screenshots/terminal.png'});await page.setViewportSize({width:390,height:844});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+2),'workspace overflow');await page.screenshot({path:'browser-screenshots/workspace-narrow.png',fullPage:true});await page.setViewportSize({width:1440,height:900});
+  const checkTerminalFit=async()=>{
+   await page.waitForFunction(()=>{
+    const root=document.querySelector('.terminal-instance.active .xterm');
+    const screen=root?.querySelector('.xterm-screen'),viewport=root?.querySelector('.xterm-viewport');
+    if(!screen||!viewport||!screen.clientWidth)return false;
+    const dx=root.clientWidth-screen.offsetWidth,dy=root.clientHeight-screen.offsetHeight;
+    return dx>=0&&dx<32&&dy>=0&&dy<24&&getComputedStyle(root).overflow==='hidden'&&
+     getComputedStyle(viewport).scrollbarWidth==='none'&&
+     [...root.querySelectorAll('.scrollbar')].every(bar=>!bar.getClientRects().length);
+   });
+   return page.locator('.terminal-instance.active .xterm-screen').evaluate(el=>el.clientWidth);
+  };
+  const fullTerminalWidth=await checkTerminalFit();
   await page.locator('#toggleFiles').click();assert.equal(await page.locator('[data-pane=terminal]').isVisible(),true);await page.locator('#splitHandle').focus();await page.keyboard.press('ArrowLeft');assert.equal(await page.locator('#splitHandle').getAttribute('aria-valuenow'),'45');
+  assert.ok(await checkTerminalFit()<fullTerminalWidth,'terminal shrinks with Files');
   await page.locator('#files table').waitFor();
   // A file chooser initiated on an earlier pane must not upload into a reopened pane.
   const chooserPromise=page.waitForEvent('filechooser');await page.locator('#upload').click();const chooser=await chooserPromise;
