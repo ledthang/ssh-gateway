@@ -31,7 +31,7 @@ Only two operation shapes are eligible for model review. Negative fixtures check
 
 ## Owner inbox
 
-Open the Workspace account menu and select Owner inbox. The inbox distinguishes an active AI review from a request waiting for its host owner. Check the requester, key label, host, destination, SSH account and exact command before choosing Approve once or Deny. Approve once does not remember the command. Reviewing or dismissing a temporary access request never grants a lease. In Administration, Jobs & approvals shows a recorded decision source when known; historical records are not inferred.
+Open the Workspace account menu and select Owner inbox. The inbox distinguishes an active AI review from a request waiting for its host owner. Check the requester, key label, host, destination, SSH account and exact command before choosing Approve once or Deny. Approve once does not remember the command. Reviewing or dismissing a temporary access request never grants a lease. Unlike a command decision, this notification may be reviewed by the current host owner even when they own or issued the requesting key. In Administration, Jobs & approvals shows a recorded decision source when known; historical records are not inferred.
 
 Missing ownership, unknown issuance or conflicting roles leave human review unavailable until expiry. No administrator fallback is provided. Use a fresh key issued by an independent human session when provenance is missing. Ownership transfer invalidates pending work. Issuance records cannot detect copied credentials.
 
