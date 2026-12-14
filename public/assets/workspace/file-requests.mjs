@@ -38,6 +38,7 @@ export function createFileRequests({api,capture,isCurrent,onChange,isVisible=()=
      if(validProgress(p)&&(!operation.progress||p.bytes>=operation.progress.bytes)&&
         (operation.progress?.phase!==p.phase||operation.progress?.bytes!==p.bytes||operation.progress?.total!==p.total)){
       operation.progress=p;onChange();
+      if(p.phase==='publishing')return;
      }
     }catch(error){
      if(!active())return;
@@ -77,7 +78,7 @@ export function createFileRequests({api,capture,isCurrent,onChange,isVisible=()=
  async function cancel(){
   const context=capture();
   const operation=context&&pending.get(context.session);
-  if(!operation?.transferId||operation.cancelling||!isCurrent(operation.context))return;
+  if(!operation?.transferId||operation.progress?.phase==='publishing'||operation.cancelling||!isCurrent(operation.context))return;
   operation.cancelling=true;onChange();
   try{
    await api('/api/sftp/cancel',wire(operation));

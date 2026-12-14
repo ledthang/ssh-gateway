@@ -15,8 +15,9 @@ export function renderFileCrumbs(dir,navigate){
  };
  add(absolute?'/':'.',current);
  for(const part of parts){
+  if(current!=='/')nav.append(node('span','/'));
   current=current==='.'?part:current==='/'?'/'+part:current+'/'+part;
-  nav.append(node('span','/'));add(part,current);
+  add(part,current);
  }
 }
 
