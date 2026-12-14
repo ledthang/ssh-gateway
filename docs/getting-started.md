@@ -26,11 +26,13 @@ For mounted credentials, mount the private key and pinned known_hosts read-only 
 
 ## Workspace
 
-Click an enabled account to connect or focus its existing tab. A multi-account host expands to show its accounts. Close the tab to close its SSH transport; disconnected tabs offer intentional reconnect. The idle timeout is 15 minutes; no persistent terminal reconnect or recording is implemented.
+Click an enabled account to connect or focus an existing tab. Use the plus picker’s **New session** choice to open another independent shell for the same account, or select an existing session from the picker. A multi-account host expands to show its accounts. Close the tab to close its SSH transport; disconnected tabs offer intentional reconnect. The idle timeout is 15 minutes; no persistent terminal reconnect or recording is implemented.
 
 Open Files from the active connected terminal footer. File browse, stat, upload/download (8 MiB limit), mkdir, rename and delete operate through that exact authenticated terminal session. Switching or closing the terminal resets the pane. Operations inherit the remote SSH user's filesystem permissions; there is no independent path sandbox.
 
-The Files toolbar supports path breadcrumbs, name filtering, sort by name/size/modified time, and selection checkboxes. Select up to 20 entries for sequential nonrecursive deletion after an explicit confirmation. A failure stops the batch and reports the completed count; operations already sent cannot be rolled back. Open, rename and download remain single-selection. An indeterminate progress indicator shows an actual in-flight SFTP request; this buffered protocol does not expose byte-level progress.
+The Files pane has a single icon toolbar, a breadcrumb with an explicit path editor, Home, Parent directory, Refresh and Show hidden. Click a folder name to navigate; use the Name and Size headings to sort and checkboxes to select entries. Write controls require a successfully loaded directory and write permission. Select up to 20 entries for sequential nonrecursive deletion after an explicit confirmation. A failure stops the batch and reports the completed count; operations already sent cannot be rolled back. Preview, rename and download remain single-selection.
+
+Use **Go to terminal directory** to navigate once to the active shell’s last OSC 7 directory report. The shell must emit OSC 7; a report may be stale or misleading, so verify the breadcrumb before changing files. See [operations](operations.md) for shell setup and limitations. Transfer progress reports measured SFTP bytes when available, not browser-to-gateway progress.
 
 Linux telemetry samples CPU, RAM, network, uptime, users and disk from the active visible session using a separate bounded exec channel. Unsupported or stale metrics are unavailable, not zero. Telemetry does not extend idle timeout.
 
