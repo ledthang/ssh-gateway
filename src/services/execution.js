@@ -4,6 +4,7 @@ const {spawn}=require('node:child_process');
 const {performance}=require('node:perf_hooks');
 const approval=require('../approval/policy');
 const {prepareCommand}=require('../ssh/connection');
+const {createOutput,boundedAppend}=require('../ssh/output');
 function createExecution({one,many,exec,audit,transaction,uuid,hash,err,str,num,DIR,webAuth,reviewer,accessRequests,retention,getDiscord,target,activeAgent,allowed,reviewOwner,destinationBinding,requestBinding,validJob,activeLease,leaseValid}){
 const running=new Map(),tasks=new Set();
 let stopping=false;
@@ -216,9 +217,9 @@ async function executeJob(id){
  let child;try{child=spawn('/usr/bin/ssh',prepared.args,{env:{PATH:'/usr/bin:/bin',HOME:path.resolve(DIR)},stdio:['ignore','pipe','pipe'],detached:true});}catch{prepared.cleanup();exec("UPDATE jobs SET status='failed',stderr='SSH process could not start' WHERE id=?",id);return;}
  child.once('close',prepared.cleanup);child.once('error',prepared.cleanup);
  running.set(id,{child,a:j.agent_id,i:j.identity_id,leaseId:j.lease_id,command:j.command,job:j,reason:null});
- let out='',errors='';
- child.stdout.on('data',b=>out=(out+b.toString()).slice(0,65536));
- child.stderr.on('data',b=>errors=(errors+b.toString()).slice(0,65536));
+ const out=createOutput(),errors=createOutput();
+ child.stdout.on('data',b=>out.write(b));
+ child.stderr.on('data',b=>errors.write(b));
  const timeout=setTimeout(()=>terminate(id,'timed_out'),30000);
  const result=await new Promise(resolve=>{child.once('error',e=>resolve({code:null,error:e.message}));child.once('close',(code,signal)=>resolve({code,signal}));});
  clearTimeout(timeout);
@@ -228,9 +229,11 @@ async function executeJob(id){
  const status=reason==='shutdown'?'interrupted':current==='cancelling'||current==='cancelled'?'cancelled':reason==='timed_out'?'timed_out':
    (reason==='revoked'||!validJob(latest||j,allowed(j.agent_id,j.identity_id))||hardDenied(j.agent_id,j.identity_id,j.command))?'revoked':
    result.code===0?'completed':'failed';
+ const flush=status!=='revoked'&&validJob(latest||j,allowed(j.agent_id,j.identity_id))&&!hardDenied(j.agent_id,j.identity_id,j.command);
+ const stdout=flush?out.finish():out.value(),stderr=flush?errors.finish():errors.value();
  // Publish terminal status only after audit is persisted.
  audit('system','command.finish',id);
- exec("UPDATE jobs SET status=?,stdout=?,stderr=?,exit_code=?,result_revoked=CASE WHEN ?='revoked' THEN 1 ELSE result_revoked END WHERE id=? AND status IN ('running','cancelling')",status,status==='revoked'?null:out,status==='revoked'?null:(errors+(result.error||'')).slice(0,65536),status==='revoked'?null:result.code,status,id);
+ exec("UPDATE jobs SET status=?,stdout=?,stderr=?,exit_code=?,result_revoked=CASE WHEN ?='revoked' THEN 1 ELSE result_revoked END WHERE id=? AND status IN ('running','cancelling')",status,status==='revoked'?null:stdout,status==='revoked'?null:boundedAppend(stderr,result.error||''),status==='revoked'?null:result.code,status,id);
 }
 function cancelJob(id,actor,agentId=null){
  const j=agentId===null?one('SELECT id,status FROM jobs WHERE id=?',id):
