@@ -124,6 +124,8 @@ fi
 
 In Files, select a regular file and choose **Preview** to read at most 64 KiB of UTF-8 text. The preview requires the same live terminal and SFTP read permission, renders text without interpreting markup, and clears when the pane, session or selection changes. Unsupported text encodings, binary or larger files remain download-only.
 
+Files rejects uploads above 8 MiB before reading the file. The bar below the path shows activity during preparation and transfer to the gateway. Percentages measure bytes written over SFTP. Wait for the upload confirmation after publication.
+
 SFTP uploads create new files only. An existing destination, including a symlink, is not replaced: choose a different name. The gateway stages a mode-0600 file in the destination directory, writes bounded SFTP chunks, then uses the server's `hardlink@openssh.com` extension to publish without replacing an existing name. The destination filesystem must support hard links; the gateway does not fall back to a destructive upload. The 8 MiB limit is unchanged, and the HTTP request is still buffered.
 
 On an error the gateway tries to remove its staging name while the authorized file channel is usable. After disconnect, timeout, or process exit, verify the destination before retrying: publication may have completed without a response. An abandoned `.ssh-gateway-upload-*.part` may remain. After verifying it does not belong to an active transfer, an authorized operator can remove it. A successful API response can include `cleanup_pending: true` if the final file was published but removing the staging name failed.
