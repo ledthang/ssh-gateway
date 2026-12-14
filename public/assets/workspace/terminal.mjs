@@ -288,8 +288,11 @@ function createTab(){
   if(state.tabs.size>=8)throw Error('Maximum eight terminal tabs');
   showView('terminal');
   const id=String(Date.now())+'-'+String(Math.random());
-  const label=host.name+' / '+user.username;
-  const tab={...terminalSurface(id,label),identity:user.id,hostId:host.id,address:host.address,port:host.port,username:user.username,
+  const baseLabel=host.name+' / '+user.username;
+  const used=new Set([...state.tabs.values()].filter(t=>t.identity===user.id).map(t=>t.sessionNumber));
+  let sessionNumber=1;while(used.has(sessionNumber))sessionNumber++;
+  const label=baseLabel+(sessionNumber>1?' #'+sessionNumber:'');
+  const tab={...terminalSurface(id,label),sessionNumber,identity:user.id,hostId:host.id,address:host.address,port:host.port,username:user.username,
    attemptCommand:nativeSshCommand(user,host),label,status:'Connecting',ws:{readyState:0,close:()=>{}}};
   const {terminal}=tab;
   const connected=()=>state.tabs.get(id)===tab&&tab.status==='Connected'&&tab.ws.readyState===WebSocket.OPEN;
