@@ -12,7 +12,7 @@ const forms={
  groupForm:['Create group','Create a group for shared permissions.'],
  membershipForm:['Manage membership','Add or remove a user from a group.'],
  apiKeyForm:['Create API key','Choose the owner, expiration and minimum required scopes.'],
- grantForm:['Execution policy','Temporary access requires a lease. Standing access requires a separate administrator approval for each command and is unavailable for root.'],
+ grantForm:['Execution policy','Temporary access requires a lease. Standing access is unavailable for root. Configuring access does not approve commands. The current host owner must independently approve each command once and cannot approve their own request.'],
  leaseForm:['Create access lease','Choose the API key, SSH account and duration.']
 };
 function editorData(form){return {...Object.fromEntries(new FormData(form)),...JSON.parse(form.dataset.context||'{}')};}

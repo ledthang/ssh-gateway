@@ -143,6 +143,9 @@ const {chromium}=require('playwright');
   let commandResult;for(let n=0;n<100;n++){commandResult=db.prepare('SELECT status,stdout FROM jobs WHERE id=?').get(job.job_id);if(!['queued','running','cancelling'].includes(commandResult.status))break;await new Promise(resolve=>setTimeout(resolve,100));}
   assert.equal(commandResult.status,'completed');assert.match(commandResult.stdout,/uid=/);
   await page.locator('#keyPermissions').getByRole('button',{name:'Change mode',exact:true}).click();
+  const policyCopy=await page.locator('#editorDescription').innerText();
+  assert.match(policyCopy,/current host owner must independently approve each command once/);
+  assert.match(policyCopy,/unavailable for root/);
   await page.locator('#grantForm select[name=mode]').selectOption('standing');
   await page.locator('#grantForm button').click();
   await page.locator('#keyPermissions').getByText('Standing · approval required for each command',{exact:true}).waitFor();
@@ -603,6 +606,19 @@ const {chromium}=require('playwright');
    assert.equal(await hostGroup.getByRole('button',{name:'fixture-disabled',exact:true}).isDisabled(),true);
    await disclosure.focus();await page.keyboard.press('Enter');
    assert.equal(await hostGroup.locator('.identity:visible').count(),0);
+   for(const width of [1440,390]){
+    await page.setViewportSize({width,height:900});
+    for(const [action,dialog] of [['Host Settings','#hostSettings'],['Recovery','#hostRecovery']]){
+     const button=hostGroup.getByRole('button',{name:action+' for example-host',exact:true});
+     await button.waitFor();
+     await button.press('Enter');
+     await page.locator(dialog).waitFor();
+     await page.keyboard.press('Escape');
+     await page.locator(dialog).waitFor({state:'hidden'});
+     assert.equal(await hostGroup.evaluate(group=>group.open),false);
+    }
+   }
+   await page.setViewportSize({width:1440,height:900});
    assert.equal(await page.locator('#tabs .tab').count(),0);
    await disclosure.focus();await page.keyboard.press('Enter');
    assert.equal(await hostGroup.locator('.identity:visible').count(),2);
