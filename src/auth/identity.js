@@ -175,6 +175,11 @@ function install(db,log=console.log,revokeRunning=()=>{},onAccessRemoved=()=>{},
     invalidCredentials=true;fail('Invalid username, password or authenticator code',401);
    }
    const hasFactor=mfa.enabled(current.id);
+   // This prompt carries no authority. The next request repeats every login check.
+   if(hasFactor&&b.prompt_mfa===true&&b.otp===undefined){
+    db.exec('COMMIT');
+    return {factor_required:true};
+   }
    if(!mfa.verify(current.id,b.otp)){
     invalidCredentials=true;fail('Invalid username, password or authenticator code',401);
    }

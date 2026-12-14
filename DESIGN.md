@@ -2,6 +2,10 @@
 
 A dense, terminal-first remote-access client for operators. MCP is an optional agent interface, not the organizing principle of the product.
 
+## Connection and inventory layout
+
+Keep search visible in the rail. Filters discloses folder and favorite controls and reports active filter count. The idle terminal searches all eligible SSH accounts independently of rail filters, with favorites first. The plus button opens the same search with open sessions first. Arrow keys navigate results and Enter in search selects a sole match. Switching to an existing tab never retries a failed connection. Use the same session activation path as the explorer. Show the session footer only with an open tab. On narrow screens, arrange host inventory rows over multiple lines. Keep routine storage information below administration content and blocked admission warnings above it.
+
 ## Visual system
 - Canvas #171919, panels #202323, controls #292d2d, dividers #3a4140.
 - Text #e6e9e7, muted #a7afac, selected/focus #9cc2d8 / #2e4149.
@@ -60,3 +64,7 @@ Use synthetic fixtures and review actual Chromium desktop/narrow screenshots, ke
 ## Implementation ownership
 
 Page markup lives in `login.html`, `app.html` and `ui.html`. Shared auth, dialogs and DOM primitives live under `public/assets/shared`; workspace and administration modules own their respective workflows. `public/assets/styles/main.css` loads ordered stylesheet layers; preserve the cascade and consolidate redundant overrides when changing a component. The Web listener serves an explicit asset allowlist and disallows inline JavaScript. No framework or bundler is required.
+
+## Authentication and settings
+
+Show a password-only sign-in form first. A native modal asks enrolled users for an authenticator code, with an explicit switch to recovery. Optional enrollment starts under My account. Keep mandatory administrator setup gated. Offer a local QR code with a manual fallback, then a one-time numbered list of recovery codes. Separate account security from API keys. Show readable permission names with their scope strings. Host owners see existing grants before opening Manage access. Keep the approval policy summary visible above the expandable rules.

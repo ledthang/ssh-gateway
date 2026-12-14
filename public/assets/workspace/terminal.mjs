@@ -1,7 +1,7 @@
 import {$,node} from '../shared/dom.mjs';
 import {state,notice,api,identity,hostFor} from './state.mjs';
 import {showView,closeFiles,updateSelection} from './shell.mjs';
-import {load,selectIdentity} from './explorer.mjs';
+import {refreshPicker,load,selectIdentity} from './explorer.mjs';
 import {renderMetrics,requestMetrics} from './telemetry.mjs';
 import {openRecovery,recoveryDetails} from './recovery.mjs';
 import {connectionFailure,nativeSshCommand} from './terminal-diagnostics.mjs';
@@ -165,6 +165,14 @@ function makeTabLabel(id,label){
 function renderTabs(){
  $('tabs').replaceChildren();for(const [id,tab] of state.tabs)$('tabs').append(makeTabLabel(id,tab.label));
  $('emptyTerminal').hidden=state.tabs.size>0;$('sessionCount').textContent=state.tabs.size+' session'+(state.tabs.size===1?'':'s');const active=state.tabs.get(state.current),info=$('activeSessionInfo');info.textContent=active?active.label+' · '+active.status:'Disconnected';
+ $('sessionPicker').hidden=!state.tabs.size;
+ refreshPicker();
+ const strip=$('tabs'),selected=strip.querySelector('.active');
+ if(selected){
+  const bounds=strip.getBoundingClientRect(),tab=selected.getBoundingClientRect();
+  if(tab.left<bounds.left)strip.scrollLeft+=tab.left-bounds.left;
+  else if(tab.right>bounds.right)strip.scrollLeft+=tab.right-bounds.right;
+ }
  if(active?.serial&&active.status==='Connected'){
   const profile=node('small',active.serialBaud?active.serialBaud+' baud · 8N1 · No flow control':'Line settings unknown');
   profile.className='serial-line-profile';

@@ -39,7 +39,7 @@ async function refreshMyKeys(){
   for(const key of keys){
    const tr=node('tr');
    tr.append(node('td',key.name),node('td',key.scopes.join(', ')),node('td',new Date(key.expires).toLocaleString()),
-    node('td',key.revoked?'Revoked':'Active'));
+    node('td',key.revoked?'Revoked':key.expires<=Date.now()?'Expired':'Active'));
    const actions=node('td');
    if(!key.revoked){
     const btn=node('button','Revoke');btn.addEventListener('click',async()=>{
@@ -49,7 +49,7 @@ async function refreshMyKeys(){
    }
    tr.append(actions);table.append(tr);
   }
-  root.append(table);
+  root.append(keys.length?table:node('p','No API keys yet.'));
  }catch(e){notice('API keys: '+e.message);}
 }
 $('accountReload').addEventListener('click',()=>void refreshMyKeys());

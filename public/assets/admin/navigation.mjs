@@ -51,7 +51,7 @@ function updatePage(){
    title=g?.name||'Group';desc=g?.description||'User group';
    tabs=[makeTab('All groups',false,()=>navigate('groups')),makeTab('Members',adminState.detailTab!=='permissions',()=>groupDetail(adminState.selectedGroupId,'members')),makeTab('Permissions',adminState.detailTab==='permissions',()=>groupDetail(adminState.selectedGroupId,'permissions'))];
    if(g&&adminState.detailTab!=='permissions'){add('Add member',()=>openEditor('membershipForm',{group_id:g.id,enabled:'true'}),true);}
-  }else if(adminState.adminView==='users'){title='Users';desc='';add('Create user',()=>openEditor('userForm'),true);}
+  }else if(adminState.adminView==='users'){title='Users';desc='Select a user to manage access, groups and API keys.';add('Create user',()=>openEditor('userForm'),true);}
   else if(adminState.adminView==='groups'){title='Groups';desc='';add('Create group',()=>openEditor('groupForm'),true);}
  }
  $('adminTitle').textContent=title;$('adminDescription').textContent=desc;$('pageActions').replaceChildren(...actions);

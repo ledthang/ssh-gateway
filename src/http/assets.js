@@ -12,6 +12,7 @@ const publicAssets={
  '/favicon.svg':path.join(ROOT,'favicon.svg'),
  '/vendor/xterm.js':require.resolve('@xterm/xterm/lib/xterm.js'),
  '/vendor/xterm.css':require.resolve('@xterm/xterm/css/xterm.css'),
+ '/vendor/qrcode.mjs':path.join(path.dirname(require.resolve('qrcode-generator')),'qrcode.mjs'),
  '/vendor/fit.js':require.resolve('@xterm/addon-fit/lib/addon-fit.js')
 };
 

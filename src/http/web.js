@@ -59,7 +59,7 @@ const server=configureListener(http.createServer(listenerOptions,async(req,res)=
    if(req.method!=='POST')return send(res,405,{error:'POST required'});
    const data=await readWithLimit(req,4096);
    const outcome=await webAuth.login(req,res,data,outcome=>audit('user:'+outcome.user.id,'web.login',outcome.user.username));
-   return send(res,200,outcome);
+   return send(res,outcome.factor_required?202:200,outcome);
   }
   let actor=webAuth.authenticate(req);
 

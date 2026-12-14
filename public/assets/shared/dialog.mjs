@@ -23,7 +23,27 @@ export const UI=(()=>{
  async function input(title,info,value=''){const field=document.createElement('input');field.value=value;field.required=true;field.setAttribute('aria-label','Name');return await open(title,info,field,'Save')?field.value.trim():null;}
  function confirm(title,info){return open(title,info,null,'Confirm');}
  const scopeList=role=>role==='admin'?['web:read','ssh:connect','sftp:read','sftp:write','mcp:call','hosts:manage','users:manage','agents:manage']:role==='operator'?['web:read','ssh:connect','sftp:read','sftp:write','mcp:call']:['web:read'];
- function scopes(form,allowed){const target=form.querySelector('[data-scopes]');const selected=new Set([...target.querySelectorAll('input:checked')].map(el=>el.value));target.replaceChildren();const legend=document.createElement('legend');legend.textContent='Permissions';target.append(legend);for(const s of allowed){const label=document.createElement('label'),el=document.createElement('input');el.type='checkbox';el.name='scope';el.value=s;el.defaultChecked=s==='web:read';el.checked=selected.size?selected.has(s):el.defaultChecked;label.append(el,document.createTextNode(s));target.append(label);}}
+ const scopeNames={
+  'web:read':'Read gateway data','ssh:connect':'Connect over SSH','sftp:read':'Read files',
+  'sftp:write':'Write files','mcp:call':'Call MCP tools','hosts:manage':'Manage hosts',
+  'users:manage':'Manage users','agents:manage':'Manage agents'
+ };
+ function scopes(form,allowed){
+  const target=form.querySelector('[data-scopes]');
+  const selected=new Set([...target.querySelectorAll('input:checked')].map(el=>el.value));
+  const legend=document.createElement('legend');
+  legend.textContent='Key permissions';
+  target.replaceChildren(legend);
+  for(const scope of allowed){
+   const label=document.createElement('label'),el=document.createElement('input');
+   el.type='checkbox';el.name='scope';el.value=scope;
+   el.defaultChecked=scope==='web:read';
+   el.checked=selected.size?selected.has(scope):el.defaultChecked;
+   const name=document.createElement('span'),code=document.createElement('small');
+   name.textContent=scopeNames[scope]||scope;code.textContent=scope;
+   name.append(code);label.append(el,name);target.append(label);
+  }
+ }
  return{secret,publicText,input,fields,confirm,scopes,scopeList};
 })();
 

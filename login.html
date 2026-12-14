@@ -4,7 +4,38 @@
 <div class="brand"><span class="brand-mark">&gt;_</span>SSH Gateway<span class="version">v__APP_VERSION__</span></div>
 <section class="card"><h1 id="loginTitle">Sign in</h1><p id="loginSubtitle" class="muted">Connect to your remote systems.</p>
 <div id="authError" role="alert" class="error" hidden></div>
-<form id="loginForm" hidden><label>Username<input name="username" id="username" autocomplete="username" required></label><label>Password<input name="password" id="loginPassword" type="password" autocomplete="current-password" required></label><label>Authenticator or recovery code <span class="muted">(if configured)</span><input name="otp" id="loginOtp" autocomplete="one-time-code" maxlength="32"></label><button type="submit" class="primary">Sign in</button></form>
+<form id="loginForm" hidden><label>Username<input name="username" id="username" autocomplete="username" required></label><label>Password<input name="password" id="loginPassword" type="password" autocomplete="current-password" required></label><button type="submit" class="primary">Sign in</button></form>
+<dialog id="factorDialog" aria-labelledby="factorTitle">
+ <h2 id="factorTitle">Two-factor authentication</h2>
+ <p id="factorHint">Enter the six-digit code from your authenticator app.</p>
+ <div id="factorError" class="error" role="alert" hidden></div>
+ <form id="factorForm">
+  <label><span id="factorLabel">Authenticator code</span><input id="loginOtp" autocomplete="one-time-code" spellcheck="false" autocapitalize="none" required></label>
+  <button class="primary" type="submit">Verify and sign in</button>
+  <button id="switchFactor" type="button" class="quiet">Use a recovery code</button>
+  <button id="cancelFactor" type="button" class="quiet">Cancel</button>
+ </form>
+</dialog>
 <form id="passwordForm" hidden><label>Current password<input id="currentPassword" type="password" autocomplete="current-password" required></label><label>New password<input id="newPassword" type="password" autocomplete="new-password" minlength="12" required></label><label>Confirm new password<input id="confirmPassword" type="password" autocomplete="new-password" minlength="12" required></label><p class="muted hint">Use at least 12 characters. Replace your temporary password before entering the workspace.</p><button type="submit" class="primary">Set new password</button><button id="cancelPassword" type="button" class="quiet">Sign out and return to login</button></form>
-<form id="mfaStart" hidden><label>Current password<input id="mfaPassword" type="password" autocomplete="current-password" required></label><button type="submit" class="primary">Set up authenticator</button></form><form id="mfaConfirm" hidden><p>In your authenticator app, add a time-based account using this setup key. Use SHA-1, six digits, 30 seconds.</p><label>Setup key<input id="mfaSecret" readonly autocomplete="off"></label><label>Authenticator code<input id="mfaOtp" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></label><button type="submit" class="primary">Verify and enable</button></form><section id="mfaRecovery" hidden><p>Save these one-time recovery codes in your password manager. They will not be shown again.</p><textarea id="mfaCodes" readonly rows="8" aria-label="Recovery codes"></textarea><a href="/login">Sign in again</a></section><div id="authLoading" class="muted" role="status">Checking session…</div></section></main>
+<form id="mfaStart" hidden>
+ <label>Current password<input id="mfaPassword" type="password" autocomplete="current-password" required></label>
+ <button type="submit" class="primary">Set up authenticator</button>
+</form>
+<form id="mfaConfirm" hidden>
+ <canvas id="setupQr" hidden aria-label="Authenticator setup QR code"></canvas>
+ <details id="manualSetup"><summary>Enter setup key manually</summary>
+  <label>Setup key<input id="mfaSecret" readonly autocomplete="off" spellcheck="false"></label>
+  <small>Time-based · SHA-1 · 6 digits · 30 seconds</small>
+ </details>
+ <label>Authenticator code<input id="mfaOtp" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></label>
+ <button type="submit" class="primary">Verify and enable</button>
+</form>
+<button type="button" class="quiet" id="exitSetup" hidden>Cancel</button>
+<section id="mfaRecovery" hidden>
+ <ol id="mfaCodes" aria-label="Recovery codes"></ol>
+ <div class="line"><button id="copyCodes" type="button">Copy all</button><button id="saveCodes" type="button">Download .txt</button></div>
+ <p id="codeStatus" role="status"></p>
+ <a href="/login">Sign in again</a>
+</section>
+<div id="authLoading" class="muted" role="status">Checking session…</div></section></main>
 <script type="module" src="/assets/shared/auth.mjs"></script></body></html>
