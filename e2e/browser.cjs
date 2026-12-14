@@ -271,6 +271,8 @@ const {chromium}=require('playwright');
    db.prepare('DELETE FROM access_requests WHERE id=?').run(requestId);
    db.prepare('DELETE FROM identities WHERE id=?').run(inboxAccount);
    db.prepare('UPDATE hosts SET enabled=0 WHERE id=?').run(ownDraft);
+   await readerPage.getByRole('button',{name:'Show connections',exact:true}).press('Enter');
+   await readerPage.locator('#claimServer').waitFor();
    await readerPage.locator('#claimServer').press('Enter');
    await readerPage.locator('#dialogBody input').fill('fixture-enrolled');
    await readerPage.screenshot({path:'browser-screenshots/enroll-narrow.png'});
