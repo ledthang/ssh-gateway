@@ -205,7 +205,7 @@ function fixtureKey(name){
   fixtureGrant({agent_id:a.id,identity_id:i,mode:'denied'},reviewer);
   assert.equal((await terminal(revokedRun.job_id)).status,'revoked');
   assert.deepEqual(await call('get_job',{job_id:standing.job_id}),{
-   id:standing.job_id,status:'completed',stdout:null,stderr:null,exit_code:null
+   id:standing.job_id,status:'completed',result_availability:'unavailable',stdout:null,stderr:null,exit_code:null
   });
   fixtureGrant({agent_id:a.id,identity_id:i,mode:'temporary'},reviewer);
   const rootAttempt=await call('get_access_status',{identity_id:i});

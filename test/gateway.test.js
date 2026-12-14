@@ -69,7 +69,7 @@ test('default deny, per-agent grants, expiring leases, approvals and revocation'
  const review=request(a1.id,identity,'systemctl restart sshd');
  assert.equal(review.status,'pending_approval');
  const j=tool({id:a1.id},'get_job',{job_id:review.job_id});
- assert.equal(j.status,'pending');
+ assert.equal(j.status,'pending');assert.equal(j.result_availability,'pending');
  const detail=(job,actor=a1)=>tool({id:actor.id},'get_approval_status',{job_id:job.job_id}).approval;
  assert.deepEqual(detail(review),{phase:'waiting_for_owner',source:null,reason:'owner_required'});
  assert.equal(j.approval,undefined);
@@ -629,6 +629,8 @@ test('standing access uses a distinct human decision for each exact command',asy
   assert.equal(first.status,'pending_approval');
   assert.equal(second.status,'pending_approval');
   assert.notEqual(first.job_id,second.job_id);
+  const pendingResult=tool({id:key.agent_id},'get_job',{job_id:first.job_id});
+  assert.equal(pendingResult.result_availability,'pending');assert.equal(pendingResult.stdout,null);assert.equal(pendingResult.stderr,null);
   const decision={job_id:first.job_id,approve:true};
   assert.equal((await post('/api/approvals',decision,ownerSession)).status,403);
   assert.equal((await post('/api/approvals',{...decision,minutes:15},reviewSession)).status,400);
@@ -644,7 +646,7 @@ test('standing access uses a distinct human decision for each exact command',asy
   const result=()=>tool({id:key.agent_id},'get_job',{job_id:first.job_id});
   assert.match(result().stderr,/SSH configuration/);
   assert.equal((await post('/api/grants',{...named,mode:'temporary'},reviewSession)).status,200);
-  assert.deepEqual(result(),{id:first.job_id,status:'failed',stdout:null,stderr:null,exit_code:null});
+  assert.deepEqual(result(),{id:first.job_id,status:'failed',result_availability:'unavailable',stdout:null,stderr:null,exit_code:null});
   assert.equal(db.prepare('SELECT status FROM jobs WHERE id=?').get(second.job_id).status,'denied');
   assert.throws(()=>request(key.agent_id,identity,'id'),/active lease/);
   assert.equal((await post('/api/grants',{...named,mode:'standing'},reviewSession)).status,200);
@@ -707,9 +709,21 @@ test('temporary approval provenance and result access are irreversibly revoked w
  const cached=request(a.id,i,'example-command');assert.equal(cached.status,'queued');
  db.prepare("UPDATE jobs SET status='completed',stdout='fixture' WHERE id=?").run(cached.job_id);
  assert.equal(tool({id:a.id},'get_job',{job_id:cached.job_id}).stdout,'fixture');
+ assert.equal(tool({id:a.id},'get_job',{job_id:cached.job_id}).result_availability,'available');
+ assert.equal(tool({id:a.id},'get_approval_status',{job_id:cached.job_id}).result_availability,'available');
+ db.prepare("UPDATE jobs SET stdout='',stderr='',exit_code=0 WHERE id=?").run(cached.job_id);
+ assert.equal(tool({id:a.id},'get_job',{job_id:cached.job_id}).result_availability,'available','empty output is a valid result');
+ db.prepare("UPDATE jobs SET stdout='fixture' WHERE id=?").run(cached.job_id);
  db.prepare('UPDATE web_users SET enabled=0 WHERE id=?').run(approver.id);db.prepare('UPDATE web_users SET enabled=1 WHERE id=?').run(approver.id);
  assert.equal(tool({id:a.id},'get_job',{job_id:cached.job_id}).stdout,null);
+ assert.equal(tool({id:a.id},'get_job',{job_id:cached.job_id}).result_availability,'unavailable');
+ assert.equal(tool({id:a.id},'get_job',{job_id:cached.job_id}).status,'completed');
  assert.equal(request(a.id,i,'example-command').status,'pending_approval');
+ const pruned=request(a.id,i,'uptime');db.prepare("UPDATE jobs SET status='completed',command=NULL,stdout=NULL,stderr=NULL,exit_code=NULL,result_revoked=1 WHERE id=?").run(pruned.job_id);
+ assert.equal(tool({id:a.id},'get_job',{job_id:pruned.job_id}).result_availability,'unavailable');
+ assert.equal(tool({id:a.id},'get_job',{job_id:pruned.job_id}).status,'completed');
+ const denied=request(a.id,i,'fixture denied result');db.prepare("UPDATE jobs SET status='denied' WHERE id=?").run(denied.job_id);
+ assert.equal(tool({id:a.id},'get_job',{job_id:denied.job_id}).result_availability,'unavailable');
  const safe=request(a.id,i,'uptime');db.prepare("UPDATE jobs SET status='completed',stdout='fixture' WHERE id=?").run(safe.job_id);
  adminAPI('POST','/api/leases/revoke',{id:lease.id});adminAPI('POST','/api/leases',{agent_id:a.id,identity_id:i,minutes:5});
  assert.equal(tool({id:a.id},'get_job',{job_id:safe.job_id}).stdout,null);

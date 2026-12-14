@@ -12,7 +12,7 @@ const defs=[
  ['execute','Run a command or request approval',{type:'object',properties:{identity_id:{type:'integer'},command:{type:'string'}},required:['identity_id','command']}],
  ['execute_batch','Run up to 10 commands',{type:'object',properties:{identity_id:{type:'integer'},commands:{type:'array',items:{type:'string'}}},required:['identity_id','commands']}],
  ['cancel_job','Cancel a queued, pending, or running command owned by this agent',{type:'object',properties:{job_id:{type:'string'}},required:['job_id']}],
- ['get_job','Check execution results',{type:'object',properties:{job_id:{type:'string'}},required:['job_id']}],
+ ['get_job','Check execution status and result availability',{type:'object',properties:{job_id:{type:'string'}},required:['job_id']}],
  ['get_approval_status','Check approval status',{type:'object',properties:{job_id:{type:'string'}},required:['job_id']}]
 ].map(([name,description,inputSchema])=>({name,description,inputSchema}));
 function tool(a,name,args){
@@ -35,7 +35,9 @@ function tool(a,name,args){
   if(!j)err('Job not found',404);
   const redact=retention.failed()||!validJob(j,allowed(a.id,j.identity_id))||j.status==='revoked';
   const {id,status,stdout,stderr,exit_code}=j;
-  return {id,status,stdout:redact?null:stdout,stderr:redact?null:stderr,exit_code:redact?null:exit_code,...(name==='get_approval_status'?{approval:describeApproval(j)}:{})};
+  const waiting=status==='pending'&&!retention.failed()&&validJob(j,allowed(a.id,j.identity_id),false);
+  const result_availability=waiting?'pending':redact?'unavailable':['queued','running','cancelling'].includes(status)?'pending':stdout!=null||stderr!=null||exit_code!=null?'available':'unavailable';
+  return {id,status,result_availability,stdout:redact?null:stdout,stderr:redact?null:stderr,exit_code:redact?null:exit_code,...(name==='get_approval_status'?{approval:describeApproval(j)}:{})};
  }
  err('Tool not found',404);
 }

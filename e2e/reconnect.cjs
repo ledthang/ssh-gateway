@@ -146,7 +146,7 @@ const {chromium}=require('playwright');
   await page.waitForFunction(async()=>{
    const {state}=await import('/assets/workspace/state.mjs');
    const tab=state.tabs.get(state.current);
-   if(tab.ws.readyState!==WebSocket.OPEN)return false;
+   if(tab.ws.readyState!==WebSocket.OPEN||typeof tab.ws.onmessage!=='function')return false;
    window.lateReady=tab.ws.onmessage;
    return true;
   });
