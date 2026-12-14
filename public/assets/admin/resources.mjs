@@ -21,7 +21,11 @@ async function action(route,data){
   if(route.startsWith('/api/users')||route.startsWith('/api/groups'))await refreshIdentities();
   if(adminState.selectedUserId&&adminState.detailTab==='keys')await refreshKeys(adminState.selectedUserId);
   return value;
- }catch(e){notify(e.message,true);return null;}
+ }catch(e){
+  const staleLease=route==='/api/leases'&&e.status===403&&e.message==='Temporary grant required';
+  notify(staleLease?'Access changed. Refresh and select an eligible SSH account again.':e.message,true);
+  return null;
+ }
 }
 function ownership(root,h){
  const panel=section(root,'Host settings','hostOwnership');

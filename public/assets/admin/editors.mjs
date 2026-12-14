@@ -1,7 +1,7 @@
 import {$} from '../shared/dom.mjs';
 import {adminState,editor,setupDialog,rowDialog,api} from './state.mjs';
 import {button,section} from './tables.mjs';
-import {refreshChoices,updateGrantOptions,updateOwnerScopes} from './choices.mjs';
+import {leaseChoices,refreshChoices,updateGrantOptions,updateOwnerScopes} from './choices.mjs';
 import {action} from './resources.mjs';
 import {keyMethod} from './managed.mjs';
 
@@ -26,6 +26,7 @@ function openEditor(id,initial={}){
  if(editor.open||setupDialog.open||rowDialog.open)return;
  adminState.editorForm=$(id);for(const field of adminState.editorForm.querySelectorAll('[data-context-locked]')){field.disabled=false;delete field.dataset.contextLocked;}adminState.editorForm.dataset.context='{}';adminState.editorForm.reset();$('editorBody').append(adminState.editorForm);if(id==='identityForm')keyMethod();
  $('editorTitle').textContent=forms[id][0];$('editorDescription').textContent=forms[id][1];$('editorError').hidden=true;
+ if(id==='leaseForm')leaseChoices(initial.agent_id,initial.identity_id);
  const context={};const lockable=new Set(['agent_id','host_id','user_id','group_id','subject_type','subject_id','identity_id']);
  for(const [name,value] of Object.entries(initial)){const field=adminState.editorForm.elements.namedItem(name);if(field){field.value=String(value);if(lockable.has(name)&&value!==null&&value!==''){field.disabled=true;field.dataset.contextLocked='true';context[name]=String(value);}}}
  adminState.editorForm.dataset.context=JSON.stringify(context);
@@ -36,6 +37,11 @@ function openEditor(id,initial={}){
 function form(id,route,convert){
  $(id).addEventListener('submit',async e=>{
   e.preventDefault();
+  if(id==='leaseForm'&&!e.target.elements.namedItem('identity_id').value){
+   $('editorError').textContent='Access changed. Refresh and select an eligible SSH account again.';
+   $('editorError').hidden=false;
+   return;
+  }
   const d=editorData(e.target);
   for(const key of convert.numbers||[])d[key]=Number(d[key]);
   for(const key of convert.booleans||[])d[key]=d[key]==='true';

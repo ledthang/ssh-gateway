@@ -12,6 +12,8 @@ Old viewer records are disabled without elevating privileges. Assign a host's SS
 
 Account assignments support independent `ssh:connect` (terminal/console), `sftp:read`, `sftp:write` and `mcp:call` capabilities. Effective grants are the union of direct and group assignments, intersected with the credential scope. The grant API accepts a `capabilities` array and replaces the assignment when supplied; the Host Settings editor sends explicit capabilities, while the legacy administration grant UI still sends the all-capability grant. Browser SFTP also requires a live terminal session, while scoped API keys can use SFTP without shell permission. Removing MCP alone revokes its leases/results; removing terminal alone closes PTY and attached transfers. Older development grant rows without a capability column receive no capability automatically. The schema reset atomically revokes old leases, cached approvals, standing access, pending jobs/access requests and historical result access; regrant does not restore them.
 
+The Create lease dialog uses effective temporary access for the selected API key. An account shortcut locks both the account and the key. If access changes, refresh the permissions view and select the account again.
+
 Scopes: `web:read`, `ssh:connect`, `sftp:read`, `sftp:write`, `mcp:call`; administrative scopes are `hosts:manage`, `users:manage`, `agents:manage`. Scope selection cannot exceed the owner's current role. Browser SFTP requires the same live authenticated terminal session; scoped API clients can use separate SFTP connections subject to their account access. The MCP listener does not accept browser cookies or standalone legacy keys.
 
 ## Host enrollment
