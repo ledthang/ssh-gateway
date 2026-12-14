@@ -59,7 +59,7 @@ curl -fsS http://127.0.0.1:3001/mcp \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_hosts","arguments":{}}}'
 ```
 
-`request_access` requires an existing temporary grant, identity_id, minutes (1–240), and purpose (monitoring, diagnostics, maintenance, other). Identical pending requests are deduplicated; expire after 15 minutes; five pending and ten submissions/hour per key. Reviewing or dismissing an access request does not create a lease: grant it separately in Access.
+`request_access` requires an existing temporary grant, identity_id, minutes (1–240), purpose (monitoring, diagnostics, maintenance, other), and a current human host owner with completed account setup. If no eligible owner exists the request fails instead of silently entering an unreachable inbox. Identical pending requests are deduplicated; expire after 15 minutes; five pending and ten submissions/hour per key. Lease requests are notifications: the current host owner may review or dismiss a request even if they own or issued the requesting key, or its issuance provenance is missing. Reviewing or dismissing a request does not create a lease: grant it separately in Access. The independent approver requirement for actual command decisions is unchanged.
 
 Approval decisions are in the Workspace Owner inbox. Only the live host owner can review a command, independently of the requesting key's recipient and recorded human issuer. API keys cannot approve commands; there is no administrator fallback. Opt-in Discord DMs can authorize an eligible one-time decision under the same independent host owner policy. See [approval](approval.md). Results may be redacted after revocation.
 

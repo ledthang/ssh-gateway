@@ -64,6 +64,18 @@ test('access requests are bounded and isolated; only a human can resolve, and no
  assert.match(denied(await call('request_access',input,other.token)),/not granted/);
  assert.match(denied(await call('request_access',{...input,minutes:241})),/1–240/);
  assert.match(denied(await call('request_access',{...input,extra:'no'})),/fields/);
+ // No request should be accepted when no live human owner can receive it.
+ db.prepare('DELETE FROM host_ownership WHERE host_id=?').run(host);
+ assert.match(denied(await call('request_access',input)),/No eligible host owner/);
+ db.prepare('INSERT INTO host_ownership VALUES(?,?,?)').run(host,ownerId,Date.now());
+ db.prepare('UPDATE web_users SET enabled=0 WHERE id=?').run(ownerId);
+ assert.match(denied(await call('request_access',input)),/No eligible host owner/);
+ db.prepare('UPDATE web_users SET enabled=1,must_change=1 WHERE id=?').run(ownerId);
+ assert.match(denied(await call('request_access',input)),/No eligible host owner/);
+ db.prepare('UPDATE web_users SET must_change=0 WHERE id=?').run(ownerId);
+ assert.equal(db.prepare('SELECT COUNT(*) n FROM access_requests').get().n,0);
+ // Synthetic provenance fixture: the host owner issued the requesting key.
+ db.prepare('UPDATE review_key_issuers SET issuer_id=? WHERE key_id=?').run(ownerId,agent.keyId);
  const [ticket,repeated]=await Promise.all([call('request_access',input),call('request_access',input)]).then(r=>r.map(data));
  assert.equal(ticket.status,'pending');
  assert.equal(repeated.request_id,ticket.request_id);
@@ -83,6 +95,9 @@ test('access requests are bounded and isolated; only a human can resolve, and no
  const list=await send(webURL,'/api/access-requests',undefined,headers);
  assert.equal(list.status,200);
  assert.equal((await list.json())[0].id,ticket.request_id);
+ const inbox=await send(webURL,'/api/owner/inbox',undefined,headers);
+ assert.equal(inbox.status,200);
+ assert.deepEqual((await inbox.json()).access_requests.map(r=>r.id),[ticket.request_id]);
  const reviewed=await send(webURL,'/api/access-requests',resolution,headers);
  assert.equal(reviewed.status,200);
  assert.equal((await reviewed.json()).status,'reviewed');
@@ -107,4 +122,13 @@ test('access requests are bounded and isolated; only a human can resolve, and no
   assert.equal(response.status,200);
  }
  assert.match(denied(await call('request_access',input)),/limit reached/);
+ // A separately granted lease does not make the issuing owner an independent
+ // command approver. The actual HTTP decision endpoint must still reject.
+ adminAPI('POST','/api/leases',{agent_id:agent.id,identity_id:identity,minutes:5});
+ const command=data(await call('execute',{identity_id:identity,command:'systemctl restart example.service'}));
+ assert.equal(command.status,'pending_approval');
+ const commandInbox=await send(webURL,'/api/owner/inbox',undefined,headers);
+ assert.deepEqual((await commandInbox.json()).commands,[]);
+ assert.equal((await send(webURL,'/api/approvals',{job_id:command.job_id,approve:true},headers)).status,403);
+ assert.equal(db.prepare('SELECT status FROM jobs WHERE id=?').get(command.job_id).status,'pending');
 });

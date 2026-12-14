@@ -12,7 +12,7 @@ test('owner inbox filters by live ownership, key provenance, effective access an
  const webAuth=require('../src/auth/identity').install(db,()=>{},undefined,undefined,dir);
  migrateAccountAccess(storage);
  const auth=createAuthorization({...storage,webAuth});
- require('../src/access/requests').install({...storage,allowed:auth.allowed});
+ require('../src/access/requests').install({...storage,webAuth,allowed:auth.allowed});
  const now=Date.now(),end=now+60000;
  db.exec(`UPDATE web_users SET must_change=0 WHERE id=1;
  INSERT INTO web_users(id,username,kind,role) VALUES(2,'owner','human','operator'),(3,'worker','service','operator'),(4,'other','human','operator');
@@ -48,6 +48,12 @@ test('owner inbox filters by live ownership, key provenance, effective access an
  const expected={host:'fixture',account:'operator',requester:'worker',created:now,expires:end};
  const full={commands:[{...expected,id:'job',command:'fixture',address:'example.com',port:22,key:'fixture',mode:'temporary',approval_phase:'waiting_for_owner',reuse_options:null}],access_requests:[{...expected,id:'request',minutes:5,purpose:'other'}]};
  assert.deepEqual(inbox(owner),full);
+ // Issuing the requesting key excludes command approval, not lease review.
+ exec('UPDATE review_key_issuers SET issuer_id=? WHERE key_id=?',owner.id,key.id);
+ assert.deepEqual(inbox(owner),{commands:[],access_requests:full.access_requests});
+ assert.equal(auth.reviewOwner(agent,1,owner.id,now),false);
+ exec('UPDATE review_key_issuers SET issuer_id=? WHERE key_id=?',admin.id,key.id);
+ assert.deepEqual(inbox(owner),full);
  db.exec("UPDATE leases SET revoked=1");
  exec("INSERT INTO leases VALUES('replacement',?,1,?,0)",agent,end);
  assert.deepEqual(inbox(owner),{...full,commands:[]});
@@ -55,7 +61,7 @@ test('owner inbox filters by live ownership, key provenance, effective access an
  assert.deepEqual(inbox(owner),empty);
  db.exec("UPDATE web_permissions SET capabilities=8; UPDATE host_ownership SET owner_id=1");
  assert.deepEqual(inbox(owner),empty);
- assert.deepEqual(inbox(admin),empty);
+ assert.deepEqual(inbox(admin),{commands:[],access_requests:full.access_requests});
  assert.equal(auth.validJob(approved,auth.allowed(agent,1)),false);
  db.exec("UPDATE host_ownership SET owner_id=2; UPDATE hosts SET suspended=1");
  assert.deepEqual(inbox(owner),empty);
@@ -69,9 +75,11 @@ test('owner inbox filters by live ownership, key provenance, effective access an
  const ownKey=webAuth.api(admin,'/api/keys/create',{user_id:2,name:'owner-key',scopes:['mcp:call']});
  exec("INSERT INTO web_permissions VALUES(1,'user',2,8)");
  exec("INSERT INTO access_requests VALUES('self',?,1,5,'other',?,?,'pending')",ownKey.agent_id,now,end);
- assert.deepEqual(inbox(owner),full);
+ const both=[...full.access_requests,{...expected,requester:'owner',id:'self',minutes:5,purpose:'other'}];
+ assert.deepEqual(inbox(owner),{commands:full.commands,access_requests:both});
+ assert.equal(auth.reviewOwner(ownKey.agent_id,1,owner.id,now),false);
  db.exec('DELETE FROM review_key_issuers');
- assert.deepEqual(inbox(owner),empty);
+ assert.deepEqual(inbox(owner),{commands:[],access_requests:both});
  db.exec('UPDATE web_users SET enabled=0 WHERE id=2');
  assert.throws(()=>inbox(owner),{status:403});
 });
