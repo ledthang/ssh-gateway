@@ -34,11 +34,11 @@ async function refreshMyKeys(){
  try{
   const keys=await api('/api/keys');const root=$('myKeys');root.replaceChildren();
   const table=node('table'),head=node('tr');
-  for(const label of ['Label','Scopes','Expiration','Status',''])head.append(node('th',label));
+  for(const label of ['Label','Scopes','Expiration','Last used','Status',''])head.append(node('th',label));
   table.append(head);
   for(const key of keys){
    const tr=node('tr');
-   tr.append(node('td',key.name),node('td',key.scopes.join(', ')),node('td',new Date(key.expires).toLocaleString()),
+   tr.append(node('td',key.name),node('td',key.scopes.join(', ')),node('td',new Date(key.expires).toLocaleString()),node('td',key.last_used==null?'Not recorded':new Date(key.last_used).toLocaleString()),
     stateLabel(key.revoked?'Revoked':key.expires<=Date.now()?'Expired':'Active','td'));
    const actions=node('td');
    if(!key.revoked){
