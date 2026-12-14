@@ -1,5 +1,6 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path');
+const {createHash}=require('node:crypto');
 const ROOT=path.resolve(__dirname,'../..');
 const LOGIN_UI=fs.readFileSync(path.join(ROOT,'login.html'),'utf8');
 const ADMIN_UI=fs.readFileSync(path.join(ROOT,'ui.html'),'utf8');
@@ -16,4 +17,16 @@ const publicAssets={
  '/vendor/fit.js':require.resolve('@xterm/addon-fit/lib/addon-fit.js')
 };
 
-module.exports={LOGIN_UI,ADMIN_UI,APP_UI,publicAssets};
+// One content-derived revision keeps the terminal CSS, runtime and fit addon
+// together, including the first upgrade from older cacheable URLs.
+const terminalVendors=['/vendor/xterm.css','/vendor/xterm.js','/vendor/fit.js'];
+function vendorRevision(assets=publicAssets){
+ const hash=createHash('sha256');
+ for(const url of terminalVendors)hash.update(url).update('\0').update(createHash('sha256').update(fs.readFileSync(assets[url])).digest());
+ return hash.digest('hex');
+}
+function versionTerminalVendors(html,revision){
+ return html.replace(/(src|href)="(\/vendor\/(?:xterm\.css|xterm\.js|fit\.js))"/g,(_,attr,url)=>attr+'="'+url+'?v='+revision+'"');
+}
+const WORKSPACE_UI=versionTerminalVendors(APP_UI,vendorRevision());
+module.exports={LOGIN_UI,ADMIN_UI,APP_UI:WORKSPACE_UI,publicAssets,vendorRevision,versionTerminalVendors};
