@@ -256,11 +256,27 @@ const {chromium}=require('playwright');
    await readerPage.locator('#dialogCancel').click();
    assert.equal(db.prepare('SELECT status FROM access_requests WHERE id=?').get(requestId).status,'pending');
    await readerPage.getByRole('button',{name:'Grant access',exact:true}).press('Enter');
+   await readerPage.locator('#dialogInfo').filter({hasText:/for 5 minutes/}).waitFor();
+   const leaseResponse=readerPage.waitForResponse(r=>r.url().endsWith('/api/access-requests')&&r.request().method()==='POST');
    await readerPage.locator('#dialogOK').click();
+   const grantResponse=await leaseResponse;
+   assert.equal(grantResponse.status(),200,await grantResponse.text());
+   const granted=await grantResponse.json();assert.equal(granted.status,'approved');assert.equal(granted.lease_active,true);
    await readerPage.getByText('No pending requests.',{exact:true}).waitFor();
    assert.equal(db.prepare('SELECT status FROM access_requests WHERE id=?').get(requestId).status,'approved');
    assert.equal(db.prepare('SELECT status FROM jobs WHERE id=?').get(pendingCommand.job_id).status,'denied');
    assert.equal(db.prepare('SELECT COUNT(*) n FROM leases WHERE identity_id=?').get(inboxAccount).n,2);
+   // A queued native close event from a cancelled dialog must not settle
+   // the next confirmation, even when both interactions happen in one turn.
+   const dialogRace=await readerPage.evaluate(async()=>{
+    const {UI}=await import('/assets/shared/dialog.mjs');
+    const first=UI.confirm('Fixture first','Cancel this confirmation');
+    document.getElementById('dialogCancel').click();
+    const second=UI.confirm('Fixture second','Confirm this confirmation');
+    document.getElementById('dialogOK').click();
+    return Promise.all([first,second]);
+   });
+   assert.deepEqual(dialogRace,[false,true]);
    const once=requestFixture(agentId,inboxAccount,'fixture-confirm-once');
    await readerPage.locator('#refreshRequests').click();
    await readerPage.getByRole('button',{name:'Approve once',exact:true}).click();

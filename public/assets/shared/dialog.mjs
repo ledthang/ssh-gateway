@@ -4,12 +4,28 @@ export const UI=(()=>{
  d.innerHTML='<h2 id="dialogTitle"></h2><p id="dialogInfo"></p><form method="dialog"><div id="dialogBody"></div><div class="actions"><button value="cancel" id="dialogCancel" formnovalidate>Cancel</button><button value="ok" id="dialogOK" class="primary">OK</button></div></form>';
  d.setAttribute('aria-labelledby','dialogTitle');document.body.append(d);
  const $=id=>document.getElementById(id);
+ let pending=null;
+ // Native close events are queued, so an earlier close may arrive after a
+ // dialog is reopened. Settle the current submit/cancel synchronously instead.
+ function finish(accepted){
+  const resolve=pending;if(!resolve)return;
+  pending=null;
+  if(d.open)d.close(accepted?'ok':'cancel');
+  resolve(accepted);
+ }
+ d.addEventListener('submit',event=>{event.preventDefault();finish(event.submitter?.value==='ok');});
+ d.addEventListener('cancel',event=>{event.preventDefault();finish(false);});
+ d.addEventListener('close',()=>{if(!d.open)finish(d.returnValue==='ok');});
  function open(title,info,body,ok='OK',cancel='Cancel'){
-  if(d.open)return Promise.reject(Error('Close the current dialog first'));
+  if(d.open||pending)return Promise.reject(Error('Close the current dialog first'));
   $('dialogTitle').textContent=title;$('dialogInfo').textContent=info;
   $('dialogBody').replaceChildren(body||document.createElement('span'));
   $('dialogOK').textContent=ok;$('dialogCancel').textContent=cancel;$('dialogCancel').hidden=!cancel;
-  d.returnValue='cancel';return new Promise(resolve=>{d.addEventListener('close',()=>resolve(d.returnValue==='ok'),{once:true});d.showModal();});
+  d.returnValue='cancel';
+  return new Promise((resolve,reject)=>{
+   pending=resolve;
+   try{d.showModal();}catch(error){pending=null;reject(error);}
+  });
  }
  async function showText(value,title,description,label){
   const wrap=document.createElement('div'),input=document.createElement('textarea'),copy=document.createElement('button');
