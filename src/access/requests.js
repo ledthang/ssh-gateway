@@ -2,7 +2,7 @@
 const {rollbackAndThrow}=require('../core/storage');
 
 const {randomUUID}=require('node:crypto');
-const {canResolveAccess}=require('../approval/owner-inbox');
+const {canResolveAccess,accessReviewer}=require('../approval/owner-inbox');
 const ttl=15*60_000;
 const purposes=['monitoring','diagnostics','maintenance','other'];
 const idPattern=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -33,10 +33,13 @@ function install({db,one,webAuth,exec,audit,allowed,admit=()=>{}}){
    fail('Specify an identity, 1–240 minutes and a supported purpose');
   if(!allowed(agent,id))fail('SSH identity not granted',403);
   admit();return transaction(()=>{
-   const now=Date.now();expire(now);
+   const now=Date.now();
+   if(!accessReviewer({one,webAuth},agent,id,now))fail('No eligible host owner available to review access requests',409);
+   expire(now);
    exec("DELETE FROM access_requests WHERE status<>'pending' AND created<?",now-7*86400_000);
    const current=one("SELECT * FROM access_requests WHERE agent_id=? AND identity_id=? AND status='pending'",agent,id);
    if(current){
+    if(!accessReviewer({one,webAuth},agent,id,current.created))fail('Pending access request no longer has an eligible host owner',409);
     if(current.minutes===minutes&&current.purpose===purpose)return view(current);
     fail('An access request is already pending for this identity',409);
    }
