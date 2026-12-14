@@ -30,3 +30,23 @@ test('license metadata and shipped notice paths are present',()=>{
  }
  assert.ok(fs.existsSync(path.join(root,'THIRD_PARTY_NOTICES.md')));
 });
+
+
+test('terminal vendor URLs share a content revision and bypass an old cached build',t=>{
+ const {APP_UI,vendorRevision,versionTerminalVendors}=require('../src/http/assets');
+ const dir=fs.mkdtempSync(path.join(require('node:os').tmpdir(),'vendor-cache-fixture-'));
+ t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const assets={};for(const url of ['/vendor/xterm.css','/vendor/xterm.js','/vendor/fit.js']){
+  assets[url]=path.join(dir,path.basename(url));fs.writeFileSync(assets[url],url+' fixture v1');
+ }
+ const raw=fs.readFileSync(path.join(root,'app.html'),'utf8');
+ const old=vendorRevision(assets),cache=new Set([...versionTerminalVendors(raw,old).matchAll(/["'](\/vendor\/[^"']+)["']/g)].map(m=>m[1]));
+ for(const url of Object.keys(assets))cache.add(url);
+ fs.appendFileSync(assets['/vendor/fit.js'],' v2');
+ const current=vendorRevision(assets);assert.notEqual(current,old);
+ for(const url of Object.keys(assets)){
+  assert.ok(APP_UI.includes(url+'?v='+vendorRevision()));
+  assert.ok(versionTerminalVendors(raw,current).includes(url+'?v='+current));
+  assert.equal(cache.has(url+'?v='+current),false);
+ }
+});

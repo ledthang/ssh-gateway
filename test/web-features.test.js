@@ -87,6 +87,13 @@ process.env.TEST_ADMIN_API_KEY=server.auth.api(adminAccount,'/api/keys/create',{
   const login=await fetch(base+'/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:'admin',password})});
   assert.equal(login.status,200);
   const logged=await login.json();
+  const workspace=await fetch(base+'/',{headers:{Cookie:login.headers.get('set-cookie').split(';')[0]}});
+  const html=await workspace.text();assert.equal(workspace.status,200);
+  const vendorUrls=[...html.matchAll(/(?:src|href)="(\/vendor\/(?:xterm\.css|xterm\.js|fit\.js)\?v=([a-f0-9]{64}))"/g)];
+  assert.equal(vendorUrls.length,3);assert.equal(new Set(vendorUrls.map(m=>m[2])).size,1);
+  for(const [url] of vendorUrls.map(m=>[m[1]])){
+   for(const target of [url,url.split('?')[0]]){const asset=await fetch(base+target);assert.equal(asset.status,200);assert.equal(asset.headers.get('cache-control'),'no-store');await asset.arrayBuffer();}
+  }
   await post('/api/hosts/organize',{id:h,folder:'Test fixtures',favorite:true},{Cookie:login.headers.get('set-cookie').split(';')[0],'X-CSRF-Token':logged.csrf,'Content-Type':'application/json'});
   const state=await (await fetch(base+'/api/state',{headers:auth})).json();
   assert.equal(state.hosts.find(x=>x.id===h).folder,'Test fixtures');

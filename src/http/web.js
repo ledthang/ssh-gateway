@@ -33,7 +33,7 @@ const server=configureListener(http.createServer(listenerOptions,async(req,res)=
   if(!admit(req,res,req.method==='POST'&&pathname==='/api/sftp/upload',control))return;
   if(req.method==='GET'&&Object.hasOwn(publicAssets,pathname)){
    res.writeHead(200,{'content-type':pathname.endsWith('.svg')?'image/svg+xml':pathname.endsWith('.css')?'text/css':pathname.endsWith('.txt')?'text/plain; charset=utf-8':'application/javascript',
-    'x-content-type-options':'nosniff','cache-control':pathname.startsWith('/assets/')?'no-store':'public,max-age=3600'});
+    'x-content-type-options':'nosniff','cache-control':(pathname.startsWith('/assets/')||pathname.startsWith('/vendor/'))?'no-store':'public,max-age=3600'});
    return fs.createReadStream(publicAssets[pathname]).pipe(res);
   }
   if(req.method==='GET'&&['/','/admin','/login'].includes(pathname)){
