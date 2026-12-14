@@ -4,7 +4,7 @@ set -euo pipefail
 # Hosted synthetic smoke: /dev/null must never become a live serial console.
 # The dedicated socket and both non-root containers are real. No USB is used.
 root=$(mktemp -d)
-export COMPOSE_PROJECT_NAME="sgserialci$"
+export COMPOSE_PROJECT_NAME="sgserialci$$"
 export BUILD_REVISION="${GITHUB_SHA:-$(git rev-parse HEAD)}"
 export SERIAL_DEVICE=/dev/null SERIAL_DEVICE_GID=65534
 export SERIAL_SOCKET_DIR="$root/socket"
