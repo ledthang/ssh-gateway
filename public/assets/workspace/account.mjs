@@ -132,11 +132,20 @@ async function refreshRequests(payload){
    const section=node('section');
    section.append(node('h3',row.account+'@'+row.host),
     node('p',row.requester+' requests '+row.minutes+' min for '+row.purpose+'. Expires '+new Date(row.expires).toLocaleString()+'.'));
-   for(const [label,decision] of [['Mark reviewed','reviewed'],['Dismiss','dismissed']]){
-    const button=node('button',label);button.type='button';
-    button.onclick=()=>{if(current===generation&&requests.open)void refreshRequests({request_id:row.id,decision});};
-    section.append(button,document.createTextNode(" "));
-   }
+   const actions=node('div'),duration=node('label','Lease duration (minutes) '),minutes=node('input');
+   actions.className='line';minutes.type='number';minutes.min='1';minutes.max=String(row.minutes);
+   minutes.step='1';minutes.value=String(row.minutes);minutes.required=true;
+   duration.append(minutes);
+   const grant=node('button','Grant access'),deny=node('button','Deny access');
+   grant.type=deny.type='button';grant.className='primary';deny.className='deny-command';
+   grant.onclick=async()=>{
+    if(current!==generation||!requests.open||!minutes.reportValidity())return;
+    const selected=Number(minutes.value);
+    if(!await UI.confirm('Grant temporary access?',row.requester+' → '+row.account+'@'+row.host+' for '+selected+' minutes. Commands remain subject to approval policy.'))return;
+    if(current===generation&&requests.open)void refreshRequests({request_id:row.id,decision:'approved',minutes:selected});
+   };
+   deny.onclick=()=>{if(current===generation&&requests.open)void refreshRequests({request_id:row.id,decision:'denied'});};
+   actions.append(grant,deny);section.append(duration,actions);
    list.append(section);
   }
  }catch(e){if(current===generation)statusText.textContent=e.message;}
