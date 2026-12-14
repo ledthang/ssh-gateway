@@ -29,13 +29,10 @@ async function load({signal}={}){
 }
 function selectIdentity(id){
  state.selected=id;
- for(const row of $('hostList').querySelectorAll('.host-row')){const selected=Number(row.dataset.identity)===id;row.classList.toggle('selected',selected);row.querySelector('.identity').setAttribute('aria-pressed',String(selected));}
+ for(const row of $('hostList').querySelectorAll('.host-row'))row.classList.toggle('selected',Number(row.dataset.identity)===id);
 }
-function connectIdentity(id,newSession=false){
+function connectIdentity(id){
  const account=state.identities.find(i=>i.id===id);if(!account?.enabled||!account.capabilities.includes('ssh:connect')||!hostFor(account.host_id)?.enabled)return notice('Terminal access not granted.',true);
- const current=state.tabs.get(state.current);
- const existing=current?.identity===id?[state.current,current]:[...state.tabs].find(([,t])=>t.identity===id);
- if(existing&&!newSession){showView('terminal');activate(existing[0]);return;}
  selectIdentity(id);void createTab();
 }
 // Search scoped accounts independently of the explorer's folder and favorite filters.
@@ -73,7 +70,7 @@ function renderPicker(input,results){
   const rows=matching.filter(({h})=>!!h.favorite===favorite);
   if(!rows.length)continue;
   if(!picker)results.append(node('h3',favorite?'Favorites':'Available accounts'));
-  for(const account of rows)add(account,'new:'+account.i.id,account.h.name,picker?'New session':account.h.folder||'Ungrouped',()=>connectIdentity(account.i.id,picker));
+  for(const account of rows)add(account,'new:'+account.i.id,account.h.name,picker?'New session':account.h.folder||'Ungrouped',()=>connectIdentity(account.i.id));
  }
  if(focused){
   const previous=[...results.querySelectorAll('button')].find(row=>row.dataset.choice===focused);
@@ -139,6 +136,40 @@ function hostAction(label,name,shape){
  return button;
 }
 
+// Update session children independently of the host tree so connection state
+// changes do not collapse folders or replace a focused session control.
+function renderSessionChildren(){
+ for(const group of $('hostList').querySelectorAll('.account-sessions')){
+  const identityId=Number(group.dataset.identity);
+  const sessions=[...state.tabs].filter(([,tab])=>!tab.serial&&tab.identity===identityId);
+  const existing=new Map([...group.children].map(button=>[button.dataset.session,button]));
+  for(const [id,tab] of sessions){
+   let button=existing.get(id);
+   if(!button){
+    button=node('button');button.type='button';button.className='explorer-session';button.dataset.session=id;
+    const dot=node('span');dot.setAttribute('aria-hidden','true');
+    const label=node('span');label.className='explorer-session-label';
+    const status=node('span');status.className='explorer-session-status';
+    button.append(dot,label,status);
+    button.onclick=()=>{if(state.tabs.has(id)){showView('terminal');activate(id);}};
+    group.append(button);
+   }
+   existing.delete(id);
+   const [dot,label,status]=button.children;
+   dot.className='session-dot '+tab.status.toLowerCase();
+   label.textContent='Terminal '+tab.sessionNumber;
+   status.textContent=tab.status;
+   button.title=tab.label+' ('+tab.status+')';
+   button.setAttribute('aria-label','Focus '+tab.label+' terminal '+tab.sessionNumber+' ('+tab.status+')');
+   button.setAttribute('aria-pressed',String(state.current===id));
+  }
+  for(const button of existing.values()){
+   if(document.activeElement===button)group.previousElementSibling?.querySelector('.identity')?.focus({preventScroll:true});
+   button.remove();
+  }
+  group.hidden=sessions.length===0;
+ }
+}
 function renderHosts(){
  const wrap=$('hostList');wrap.replaceChildren();
  const query=$('filter').value.trim().toLowerCase(),group=$('groups').value,onlyFavorites=$('favorites').checked;
@@ -179,15 +210,16 @@ function renderHosts(){
    }
    if(!i){const empty=node('p','No matching SSH accounts');empty.className='muted host-empty';hostGroup.append(empty);continue;}
    const row=node('div');row.className='host-row'+(state.selected===i.id?' selected':'');row.dataset.identity=String(i.id);
-   const select=node('button');select.className='identity';select.type='button';select.setAttribute('aria-pressed',String(state.selected===i.id));select.disabled=!h.enabled||!i.enabled||!i.capabilities.includes('ssh:connect');
+   const select=node('button');select.className='identity';select.type='button';select.setAttribute('aria-label','New SSH connection: '+h.name+' / '+i.username);select.disabled=!h.enabled||!i.enabled||!i.capabilities.includes('ssh:connect');
    const dot=node('span');dot.className='identity-dot'+([...state.tabs.values()].some(t=>t.identity===i.id&&t.status==='Connected')?' enabled':'');dot.setAttribute('aria-hidden','true');
-   const label=node('span');label.className='label';label.append(node('span',i.username));select.append(dot,label);select.title=h.name+' / '+i.username;
+   const label=node('span');label.className='label';label.append(node('span',i.username));select.append(dot,label);select.title='New SSH connection: '+h.name+' / '+i.username;
    select.addEventListener('click',()=>connectIdentity(i.id));
    const star=node('button',h.favorite?'★':'☆');star.type='button';star.className='star';star.hidden=!h.can_manage;star.setAttribute('aria-label','Favorite '+h.name);star.setAttribute('aria-pressed',String(!!h.favorite));star.addEventListener('click',()=>void organize(h,!h.favorite,h.folder||''));
    row.append(select,star);hostGroup.append(row);
+   const sessions=node('div');sessions.className='account-sessions';sessions.dataset.identity=String(i.id);sessions.setAttribute('role','group');sessions.setAttribute('aria-label','Open terminals for '+h.name+' / '+i.username);sessions.hidden=true;hostGroup.append(sessions);
   }wrap.append(details);
  }
- updateFolderButton();
+ renderSessionChildren();updateFolderButton();
 }
 function updateFolderButton(){const groups=[...$('hostList').querySelectorAll('.folder')];$('toggleFolders').textContent=groups.some(g=>g.open)?'Collapse all':'Expand all';}
 $('toggleFolders').onclick=()=>{const groups=[...$('hostList').querySelectorAll('.folder')],open=!groups.some(g=>g.open);for(const group of groups){group.open=open;if(open)state.collapsed.delete(group.dataset.folder);else state.collapsed.add(group.dataset.folder);}updateFolderButton();};
@@ -200,4 +232,4 @@ $('filter').addEventListener('input',renderHosts);$('groups').addEventListener('
 $('reload').addEventListener('click',()=>void load().catch(e=>notice(e.message)));
 $('logout').addEventListener('click',()=>void GatewayAuth.logout());
 
-export {load,selectIdentity,connectIdentity,renderHosts,refreshPicker};
+export {load,selectIdentity,connectIdentity,renderHosts,refreshPicker,renderSessionChildren};
