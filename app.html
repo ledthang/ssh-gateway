@@ -8,15 +8,25 @@
  <div class="grow"></div><details class="account-menu"><summary><span id="signedIn">Account</span></summary><div class="account-menu-panel"><button type="button" id="openRequests">Owner inbox</button><button id="accountButton" type="button">My account</button><a id="adminLink" href="/admin" hidden>Administration</a><button id="logout" type="button">Log out</button></div></details>
 </header>
 <div class="app"><aside aria-label="Workspace sidebar"><div class="explorer-body">
- <div class="explorer-head"><div class="explorer-title"><h2>Connections</h2><span id="connectionCount" class="muted"></span><button type="button" id="claimServer" class="quiet" hidden>Add server</button><a id="addHost" class="header-link" href="/admin#hosts" hidden>Add host</a></div>
- <input type="search" id="filter" placeholder="Search hosts or accounts" aria-label="Search connections">
- <div class="line explorer-filters"><select id="groups" class="grow" aria-label="Filter folder"><option value="">All folders</option></select><button id="reload" class="quiet" aria-label="Refresh connections">Refresh</button></div>
- <div class="line explorer-filters"><label><input type="checkbox" id="favorites">Favorites only</label><span class="grow"></span><button id="toggleFolders" class="quiet" type="button">Collapse all</button></div></div>
+ <div class="explorer-head"><div class="explorer-title"><h2>Connections</h2><button type="button" id="claimServer" class="quiet" hidden>Add server</button><a id="addHost" class="header-link" href="/admin#hosts" hidden>Add host</a></div>
+ <div class="connection-search">
+  <input type="search" id="filter" placeholder="Search…" aria-label="Search connections">
+  <button id="filterOptions" type="button" aria-expanded="false" aria-controls="connectionOptions">Filters</button>
+  <button id="reload" class="quiet" aria-label="Refresh connections" title="Refresh connections"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M14 2v5H9M14 7a6 6 0 1 0-.6 4"/></svg></button>
+ </div>
+ <div id="connectionOptions" hidden>
+  <select id="groups" aria-label="Filter folder"><option value="">All folders</option></select>
+  <label><input type="checkbox" id="favorites">Favorites only</label>
+ </div>
+ </div>
+ <div class="tree-tools"><span id="connectionCount" aria-live="polite"></span><button id="toggleFolders" class="quiet" type="button">Collapse all</button></div>
  <div id="hostList" aria-label="SSH connections"><p class="muted" style="padding:10px">Loading connections…</p></div>
  </div></aside>
  <main><div id="workspace" class="workspace-surface">
- <div class="session-toolbar"><button id="toggleExplorer" type="button" class="quiet" aria-expanded="true" aria-label="Hide connections">Connections</button><button id="openSerial" type="button" class="quiet" hidden>Serial console</button><div id="tabs" class="tabs" aria-label="Terminal sessions"></div><span class="grow"></span><button id="reconnect" type="button" title="Open a new shell in this tab" hidden>Reconnect</button></div>
- <div id="workSplit" class="work-split"><section class="section" data-pane="terminal"><div id="terminalArea"><div id="emptyTerminal"><div><h2>Connect to a host</h2><p>Choose an SSH account in the sidebar.</p><a id="emptyAddHost" href="/admin#hosts" hidden>Add a host</a></div></div></div><div id="terminalKeys" class="terminal-keys" role="group" aria-label="Terminal keys" hidden></div></section>
+ <div class="session-toolbar"><button id="toggleExplorer" type="button" class="quiet" aria-expanded="true" aria-label="Hide connections" title="Toggle connections"><svg width="17" height="16" viewBox="0 0 17 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="1.5" y="2" width="14" height="12" rx="1"/><path d="M6 2v12"/></svg></button><button id="openSerial" type="button" class="quiet" hidden>Serial console</button><div id="tabs" class="tabs" aria-label="Terminal sessions"></div><span class="grow"></span><button id="reconnect" type="button" title="Open a new shell in this tab" hidden>Reconnect</button></div>
+ <div id="workSplit" class="work-split"><section class="section" data-pane="terminal"><div id="terminalArea"><div id="emptyTerminal"><div class="launcher"><h2>Connect to a host</h2>
+ <button class="launch-search" id="findConnection" type="button">Search connections</button>
+ <div id="quickAccounts"></div><a id="emptyAddHost" href="/admin#hosts" hidden>Add a host</a></div></div></div><div id="terminalKeys" class="terminal-keys" role="group" aria-label="Terminal keys" hidden></div></section>
 <div id="splitHandle" class="split-handle" role="separator" aria-label="Resize file split" aria-orientation="vertical" aria-valuemin="25" aria-valuemax="65" aria-valuenow="40" tabindex="0" hidden></div><section class="section" data-pane="files" hidden>
  <div class="file-pathbar file-toolbar"><button id="sftpHome" type="button" title="Return to the current SSH account’s SFTP home" disabled>Home</button><button id="sftpParent" type="button" aria-label="Parent directory">Up</button><label class="file-location"><span class="sr-only">Remote directory</span><input id="remoteDir" value="." aria-label="Remote directory"></label><button id="sftpGo" type="button">Go</button><button id="sftpReload" type="button" title="Reload the current folder">Refresh</button></div>
  <div class="file-operations file-toolbar"><button id="mkdir" type="button">New folder</button><input id="uploadFile" type="file" hidden aria-label="File to upload"><button id="upload" type="button">Upload</button><span class="toolbar-rule"></span><button id="fileOpen" type="button" disabled>Open</button><button id="filePreview" type="button" disabled>Preview</button><button id="fileRename" type="button" disabled>Rename</button><button id="fileDelete" type="button" disabled>Delete</button><span class="grow"></span><span id="fileConnection" class="sr-only">No connection selected</span></div>

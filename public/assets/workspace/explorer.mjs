@@ -37,6 +37,33 @@ function connectIdentity(id){
  if(existing){showView('terminal');activate(existing[0]);return;}
  selectIdentity(id);void createTab();
 }
+$('findConnection').onclick=()=>{
+ if($('toggleExplorer').getAttribute('aria-expanded')==='false')$('toggleExplorer').click();
+ $('filter').focus();
+ $('filter').select();
+};
+$('filterOptions').onclick=()=>{
+ const options=$('connectionOptions');
+ options.hidden=!options.hidden;
+ $('filterOptions').setAttribute('aria-expanded',String(!options.hidden));
+};
+
+function hostAction(label,name,shape){
+ const button=node('button');
+ button.type='button';
+ button.className='quiet host-settings-link';
+ button.title=label+' for '+name;
+ button.setAttribute('aria-label',button.title);
+ const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+ svg.setAttribute('viewBox','0 0 16 16');
+ svg.setAttribute('aria-hidden','true');
+ const path=document.createElementNS(svg.namespaceURI,'path');
+ path.setAttribute('d',shape);
+ svg.append(path);
+ button.append(svg);
+ return button;
+}
+
 function renderHosts(){
  const wrap=$('hostList');wrap.replaceChildren();
  const query=$('filter').value.trim().toLowerCase(),group=$('groups').value,onlyFavorites=$('favorites').checked;
@@ -48,7 +75,24 @@ function renderHosts(){
   const name=h.folder||'Ungrouped';if(!folders.has(name))folders.set(name,[]);
   folders.get(name).push(...(matches.length?matches.map(i=>({h,i})):[{h,i:null}]));
  }
- $('connectionCount').textContent=[...folders.values()].reduce((n,items)=>n+items.filter(x=>x.i).length,0)+' accounts';
+ const entries=[...folders.values()].flat();
+ const total=entries.filter(entry=>entry.i).length;
+ $('connectionCount').textContent=total+(total===1?' account':' accounts');
+ const filters=Number(!!group)+Number(onlyFavorites);
+ $('filterOptions').textContent=filters?'Filters ('+filters+')':'Filters';
+ const quick=$('quickAccounts');
+ quick.replaceChildren();
+ for(const {h,i} of entries){
+  if(!h.favorite||!h.enabled||h.suspended||!i?.enabled||!i.capabilities.includes('ssh:connect'))continue;
+  if(!quick.childElementCount)quick.append(node('h3','Favorites'));
+  const shortcut=node('button');
+  shortcut.type='button';
+  shortcut.append(node('strong',h.name),node('span',i.username),node('small',h.address+':'+h.port));
+  shortcut.title=i.username+'@'+h.address+':'+h.port;
+  shortcut.onclick=()=>connectIdentity(i.id);
+  quick.append(shortcut);
+  if(quick.childElementCount===6)break;
+ }
  $('toggleFolders').disabled=!!query||!folders.size;
  if(!folders.size){const p=node('p',state.hosts.length?'No matching SSH accounts.':'No connections configured.');p.className='muted';p.style.padding='12px';wrap.append(p);return;}
  for(const [folder,items] of [...folders].sort((a,b)=>a[0].localeCompare(b[0]))){
@@ -65,9 +109,9 @@ function renderHosts(){
     if(multi)header.setAttribute('aria-label',h.name+' SSH accounts');
     hostGroup.append(header);details.append(hostGroup);
     const actions=node('div');actions.className='host-group-actions';
-    if(h.can_manage){const settings=node('button','Settings');settings.type='button';settings.className='quiet host-settings-link';settings.setAttribute('aria-label','Host Settings for '+h.name);settings.onclick=()=>void openHostSettings(h.id,load);actions.append(settings);}
+    if(h.can_manage){const settings=hostAction('Host Settings',h.name,'M1 5h3m4 0h7M1 11h7m4 0h3M4 3h4v4H4zM8 9h4v4H8z');settings.onclick=()=>void openHostSettings(h.id,load);actions.append(settings);}
     if(h.can_manage||h.enabled&&!h.suspended&&state.identities.some(account=>account.host_id===h.id&&account.enabled&&account.capabilities.includes('ssh:connect'))){
-     const recovery=node('button','Recovery');recovery.type='button';recovery.className='quiet host-settings-link';recovery.setAttribute('aria-label','Recovery for '+h.name);recovery.onclick=()=>void openRecovery(h.id);actions.append(recovery);
+     const recovery=hostAction('Recovery',h.name,'M15 8a7 7 0 1 1-14 0 7 7 0 1 1 14 0M11 8a3 3 0 1 1-6 0 3 3 0 1 1 6 0M3 3l3 3m4 4 3 3M3 13l3-3m4-4 3-3');recovery.onclick=()=>void openRecovery(h.id);actions.append(recovery);
     }
     if(actions.childElementCount)hostGroup.append(actions);
    }

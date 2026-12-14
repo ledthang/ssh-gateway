@@ -89,3 +89,51 @@
 }
 
 .serial-line-profile{display:block;font-weight:400}
+
+/* Give the inventory the full rail below the search tools. */
+@media(min-width:761px){
+ .workspace-page .app:not(.explorer-hidden):not(.account-view){grid-template-columns:clamp(280px,22vw,340px) minmax(0,1fr)}
+}
+.explorer-body .explorer-head{padding:10px 12px 12px;gap:8px;grid-template-columns:minmax(0,1fr)}
+.explorer-title h2{flex:1}
+.connection-search,.tree-tools,#connectionOptions{display:flex;align-items:center;gap:4px}
+.connection-search button,.tree-tools button{font-size:12px;padding:4px 7px}
+.connection-search #reload,#toggleExplorer{display:grid;place-items:center}
+#connectionOptions select{flex:1}
+#filterOptions[aria-expanded=true]{background:var(--selected);color:var(--accent)}
+.tree-tools{justify-content:space-between;padding:3px 10px 3px 14px;font-size:12px;color:var(--muted)}
+#hostList .host-group{position:relative;margin:0 8px 6px 16px;padding:0 0 0 6px}
+.host-group:has(.host-group-actions)>.host-group-heading{padding-right:70px}
+.host-group-actions{position:absolute;top:2px;right:0;margin:0}
+.host-group-actions .host-settings-link{display:grid;place-items:center;width:32px;height:32px;color:var(--muted)}
+.host-group-actions svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.4}
+.host-group .host-group-heading strong{font-size:13px}
+.host-group .host-group-heading .muted{font:12px/1.5 ui-monospace,monospace}
+#hostList .host-row{padding:0 4px 0 10px}
+#hostList .host-row.selected{padding-left:8px;outline:none}
+#hostList .host-row .identity{padding:4px;min-height:32px}
+.workspace-surface:has(#emptyTerminal:not([hidden])) .session-footer{display:none}
+#terminalArea #emptyTerminal{overflow:auto;align-items:safe center;text-align:left}
+.launcher{width:min(100%,340px);min-width:0}
+#emptyTerminal .launcher h2{font-size:20px;font-weight:600;margin:0 0 14px}
+.launch-search,#quickAccounts button{display:flex;width:100%;align-items:center;text-align:left;min-height:40px}
+.launch-search{background:var(--panel);color:var(--accent);padding:8px 12px}
+.launch-search::before{content:'>_';font:14px monospace;margin-right:10px}
+#quickAccounts h3{font-size:13px;color:var(--muted);margin:20px 0 6px}
+#quickAccounts button{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,auto);border:0;border-bottom:1px solid var(--border);border-radius:0;background:transparent;justify-content:space-between;gap:2px 12px;padding-block:8px}
+#quickAccounts button:hover{background:var(--control)}
+#quickAccounts button>*{overflow:hidden;text-overflow:ellipsis}
+#quickAccounts span{font:13px monospace;color:var(--muted)}
+#quickAccounts small{grid-column:1/-1;color:var(--muted);font:12px monospace;white-space:normal;overflow-wrap:anywhere}
+#emptyAddHost{display:inline-block;margin-top:14px;font-size:13px}
+@media(max-width:760px){
+ .workspace-page .app:not(.account-view):has(#emptyTerminal:not([hidden])){grid-template-rows:auto minmax(0,1fr)}
+ .workspace-page .app.explorer-hidden:has(#emptyTerminal:not([hidden])){grid-template-rows:minmax(0,1fr)}
+ .workspace-page .app:not(.account-view):has(#emptyTerminal:not([hidden]))>main{height:auto;min-height:0}
+ .workspace-page .app>aside{max-height:min(48dvh,380px)}
+ .explorer-body{overflow:auto}
+ .explorer-body #hostList{flex:1 0 116px}
+ .host-group-actions .host-settings-link{width:40px;height:40px}
+ .host-group:has(.host-group-actions)>.host-group-heading{padding-right:86px;min-height:44px}
+ #hostList .host-row .identity,.connection-search button,.connection-search input{min-height:40px}
+}
