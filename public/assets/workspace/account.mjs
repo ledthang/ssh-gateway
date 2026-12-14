@@ -154,8 +154,10 @@ async function refreshRequests(payload){
 }
 $('openRequests').onclick=()=>{
  $('openRequests').closest('details').open=false;
+ // Native dialog restoration runs before the queued close event.
+ $('signedIn').closest('summary').focus({preventScroll:true});
  requests.showModal();void refreshRequests();
 };
 $('refreshRequests').onclick=()=>void refreshRequests();
 $('closeRequests').onclick=()=>requests.close();
-requests.onclose=()=>{if(!requests.open){generation++;list.replaceChildren();statusText.textContent='';$('signedIn').closest('summary').focus();}};
+requests.onclose=()=>{if(!requests.open){generation++;list.replaceChildren();statusText.textContent='';}};
