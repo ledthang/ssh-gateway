@@ -4,7 +4,8 @@ set -euo pipefail
 # Hosted synthetic smoke: /dev/null must never become a live serial console.
 # The dedicated socket and both non-root containers are real. No USB is used.
 root=$(mktemp -d)
-export COMPOSE_PROJECT_NAME="sgserialci$$"
+export COMPOSE_PROJECT_NAME="sgserialci$"
+export BUILD_REVISION="${GITHUB_SHA:-$(git rev-parse HEAD)}"
 export SERIAL_DEVICE=/dev/null SERIAL_DEVICE_GID=65534
 export SERIAL_SOCKET_DIR="$root/socket"
 export SERIAL_PORT_JSON='{"id":"example-console","label":"Example console","enrollment":"d2753586-a40a-4995-9cb9-b11297759c64"}'
@@ -24,6 +25,7 @@ with open(sys.argv[1]) as stream:
     services = json.load(stream)["services"]
 g, w = services["ssh-gateway"], services["serial-worker"]
 assert not g.get("devices") and not g.get("depends_on")
+assert g["build"]["args"]["BUILD_REVISION"] == w["build"]["args"]["BUILD_REVISION"] != ""
 assert g["read_only"] and g["environment"]["WEB_SECURE_COOKIE"] == "true"
 assert g["environment"]["SERIAL_BROWSER_ENABLED"] == "true"
 assert g["environment"]["SERIAL_PORT_JSON"] == w["environment"]["SERIAL_PORT_JSON"]
@@ -46,6 +48,9 @@ assert not w["volumes"][0].get("bind", {}).get("create_host_path")
 PY
 docker tag ssh-gateway:ci "${COMPOSE_PROJECT_NAME}-ssh-gateway:latest"
 "${compose[@]}" --profile serial build serial-worker
+for image in "${COMPOSE_PROJECT_NAME}-ssh-gateway:latest" "${COMPOSE_PROJECT_NAME}-serial-worker:latest"; do
+  test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image")" = "$BUILD_REVISION"
+done
 "${compose[@]}" up -d --no-build ssh-gateway
 test -z "$("${compose[@]}" --profile serial ps -aq serial-worker)"
 
