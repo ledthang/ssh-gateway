@@ -1,13 +1,27 @@
 'use strict';
 const assert=require('node:assert/strict'),test=require('node:test'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+const {EventEmitter}=require('node:events');
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'discord-api-test-'));
 process.env.DATA_DIR=dir;
 const guild='100000000000000001',channel='100000000000000002',bot='100000000000000003',person='100000000000000004';
 const secret=['synthetic','discord','integration','fixture','token'].join('.');
-let discordService;const retired=[];
+let discordService,socket;const retired=[],dmMessages=[];
+const dm='100000000000000010',ownerDiscord='100000000000000011';
+let nextMessage=20;
 let bridge;
 const integration=require('../src/approval/discord'),install=integration.install;
-integration.install=options=>{bridge=options;discordService=install({...options,autoStart:false,transport:async(_token,method,route)=>{
+integration.install=options=>{bridge=options;discordService=install({...options,autoStart:false,connect:()=>{
+ socket=new EventEmitter();socket.readyState=1;socket.send=()=>{};socket.terminate=()=>{};
+ return socket;
+},transport:async(_token,method,route,body)=>{
+ if(method==='POST'&&route==='/users/@me/channels'){
+  assert.equal(body.recipient_id,ownerDiscord);return {id:dm,type:1,recipients:[{id:ownerDiscord}]};
+ }
+ if(method==='GET'&&route==='/channels/'+dm)return {id:dm,type:1,recipients:[{id:ownerDiscord}]};
+ if(method==='POST'&&route==='/channels/'+dm+'/messages'){
+  const id='1000000000000000'+nextMessage++;dmMessages.push({id,body});return {id,channel_id:dm};
+ }
+ if(method==='POST'&&route.endsWith('/callback'))return null;
  if(method==='PATCH'){retired.push(route);return {};}
  assert.equal(method,'GET');
  if(route==='/users/@me')return {id:bot,bot:true};
@@ -17,7 +31,7 @@ integration.install=options=>{bridge=options;discordService=install({...options,
 const log=console.log;let bootstrap;
 console.log=(...args)=>{const line=args.join(' ');if(line.startsWith('Password: '))bootstrap=line.slice(10);};
 const {server,db,adminAPI,request}=require('../server');console.log=log;integration.install=install;
-test('Discord settings cannot disclose or decide commands and legacy deliveries retire',async()=>{
+test('Discord decision settings isolate legacy notices and bind one-shot DMs to an independent owner',async()=>{
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const base='http://127.0.0.1:'+server.address().port,route='/api/settings/discord';
  const get=(path,headers)=>fetch(base+path,{headers});
@@ -88,5 +102,56 @@ test('Discord settings cannot disclose or decide commands and legacy deliveries 
   await discordService.tick();
   assert.deepEqual(new Set(retired),new Set(['/channels/'+channel+'/messages/100000000000000005','/channels/'+channel+'/messages/100000000000000006']));
   assert.equal((await (await get(route,headers)).json()).cleanup_pending,0);
+  // Switch the synthetic host to an independent human owner, not the
+  // requesting API key recipient or the administrator who issued it.
+  const ownerPassword='Synthetic-pairing-owner-27';
+  const {hashPassword}=require('../src/auth/identity'),{hotp}=require('../src/auth/mfa');
+  const owner=Number(exec("INSERT INTO web_users(username,password,kind,role,enabled,must_change) VALUES('fixture-owner',?,'human','operator',1,0)",hashPassword(ownerPassword)).lastInsertRowid);
+  const linkRoute=route+'/link';
+  async function ownerSession(otp){
+   const response=await post('/api/auth/login',{username:'fixture-owner',password:ownerPassword,otp});
+   assert.equal(response.status,200);
+   return {cookie:response.headers.get('set-cookie').split(';')[0],'x-csrf-token':(await response.json()).csrf};
+  }
+  const noMfa=await ownerSession();
+  assert.equal((await post(linkRoute,{action:'start'},noMfa)).status,403,'mapping alone grants no pairing authority');
+  const secret32=(await (await post('/api/auth/mfa/start',{password:ownerPassword},noMfa)).json()).secret;
+  let bits=0,value=0;const bytes=[];
+  for(const char of secret32){value=(value<<5)|'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(char);bits+=5;if(bits>=8){bytes.push((value>>>(bits-8))&255);bits-=8;}}
+  const otp=hotp(Buffer.from(bytes),Math.floor(Date.now()/30000));
+  const recovery=(await (await post('/api/auth/mfa/confirm',{otp},noMfa)).json()).recovery_codes;
+  const ownerHeaders=await ownerSession(recovery[0]);
+  exec('INSERT INTO host_ownership(host_id,owner_id,assigned_at) VALUES(?,?,?)',host,owner,Date.now()-5000);
+  exec("INSERT INTO review_key_issuers(key_id,agent_id,recipient_id,issuer_id) SELECT id,agent_id,user_id,1 FROM web_keys WHERE agent_id=?",agent.agent_id);
+  assert.equal((await post(route,{enabled:true,revision:2,guild_id:guild,channel_id:channel,approvers:[{discord_id:person,username:'admin'},{discord_id:ownerDiscord,username:'fixture-owner'}],disclose:[command],disclose_destination:true,dm_approvals:true},headers)).status,200);
+  const approved=request(agent.agent_id,identity,command).job_id;
+  const denied=request(agent.agent_id,identity,command).job_id;
+  // Advance only the notification fixture; do not mutate the bound request.
+  await discordService.tick();
+  socket.emit('message',JSON.stringify({op:0,t:'READY',d:{user:{id:bot,bot:true}}}));
+  assert.equal(bridge.inspect(approved,discordService.decisionSettings()),null,'no disclosure until owner verifies the DM');
+  assert.equal((await post(linkRoute,{action:'start'},ownerHeaders)).status,200);
+  const pairMessage=dmMessages.shift();
+  const code=pairMessage.body.content.match(/`([0-9a-f]{16})`/)[1];
+  assert.equal((await post(linkRoute,{action:'confirm',code},headers)).status,403);
+  const otherSession=await ownerSession(recovery[1]);
+  assert.equal((await post(linkRoute,{action:'confirm',code},otherSession)).status,409,'code is bound to the session that requested it');
+  assert.equal((await post(linkRoute,{action:'confirm',code},ownerHeaders)).status,200);
+  assert.equal((await post(linkRoute,{action:'confirm',code},ownerHeaders)).status,409);
+  await new Promise(resolve=>setTimeout(resolve,3100));
+  await discordService.tick();
+  assert.equal(dmMessages.length,2);
+  const click=(id,action)=>{
+   const notice=dmMessages.find(v=>v.body.content.includes(id));
+   assert.ok(notice.body.content.includes('operator@192.0.2.10:22'));
+   socket.emit('message',JSON.stringify({op:0,t:'INTERACTION_CREATE',d:{type:3,id:'100000000000000099',token:'synthetic.discord.fixture.interaction',application_id:bot,user:{id:ownerDiscord},channel_id:dm,message:{id:notice.id,author:{id:bot}},data:{custom_id:'sg:'+action+':'+id}}}));
+  };
+  click(approved,'a');click(approved,'a');click(denied,'d');
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual({...one('SELECT status,approval_user,approval_source FROM jobs WHERE id=?',approved)},{status:'failed',approval_user:owner,approval_source:'human_discord'},'valid decision dispatches once; fixture SSH key is absent');
+  assert.deepEqual({...one('SELECT status,approval_user,approval_source FROM jobs WHERE id=?',denied)},{status:'denied',approval_user:owner,approval_source:'human_discord'});
+  assert.equal(one("SELECT count(*) n FROM audit WHERE action='approval.discord.queued' AND actor=? AND target=?",'user:'+owner,approved).n,1);
+  assert.equal(one('SELECT count(*) n FROM command_grants').n,0);
+
  }finally{await server.shutdown();if(server.listening)await new Promise(resolve=>server.close(resolve));db.close();fs.rmSync(dir,{recursive:true,force:true});}
 });

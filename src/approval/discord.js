@@ -42,6 +42,10 @@ function privateChannel(channel,c){
    try{return o.id===c.guild_id&&o.type===0&&(BigInt(o.deny)&1024n)!==0n&&(BigInt(o.allow)&1024n)===0n;}catch{return false;}
   });
 }
+function privateDM(channel,recipient,id=channel?.id){
+ return snow(id)&&channel?.id===id&&channel.type===1&&channel.guild_id==null&&
+  Array.isArray(channel.recipients)&&channel.recipients.length===1&&channel.recipients[0]?.id===recipient&&channel.recipients[0]?.bot!==true;
+}
 function notification(job,c){
  if(job.web_only){
   const buttons=c.web_url?[{type:1,components:[{type:2,style:5,label:'Open owner inbox',url:c.web_url+'/'}]}]:[];
@@ -52,12 +56,15 @@ function notification(job,c){
  const content=['SSH approval requested','Request: '+job.id,'Expires: <t:'+Math.floor(job.expires/1000)+':R>',...(commandVisible?['Command: `'+job.command+'`']:[]),...(destinationVisible&&commandVisible?['Target: '+safeLabel(job.target)]:[]),...(!exact?['Review in WebUI.']:[])].join('\n');
  const buttons=[];
  if(exact)buttons.push({type:2,style:3,label:'Approve once',custom_id:'sg:a:'+job.id},{type:2,style:4,label:'Deny',custom_id:'sg:d:'+job.id});
- if(c.web_url)buttons.push({type:2,style:5,label:'Open WebUI',url:c.web_url+'/admin#jobs'});
+ if(c.web_url)buttons.push({type:2,style:5,label:'Open WebUI',url:c.web_url+'/'});
  return {exact,payload:{content,allowed_mentions:{parse:[]},components:buttons.length?[{type:1,components:buttons}]:[]}};
 }
-function install({db,dir,env=process.env,adminId,inspect,decide,ownerScoped=false,pendingJobs,transport=rest,connect=url=>new WebSocket(url,{maxPayload:1024*1024,followRedirects:false,handshakeTimeout:5000}),autoStart=true}){
+function install({db,dir,env=process.env,adminId,audit,linkedActor=()=>true,inspect,decide,ownerScoped=false,pendingJobs,transport=rest,connect=url=>new WebSocket(url,{maxPayload:1024*1024,followRedirects:false,handshakeTimeout:5000}),autoStart=true}){
  db.exec("CREATE TABLE IF NOT EXISTS discord_settings(id INTEGER PRIMARY KEY CHECK(id=1),revision INTEGER NOT NULL,enabled INTEGER NOT NULL,config TEXT NOT NULL,secret_box TEXT); CREATE TABLE IF NOT EXISTS discord_deliveries(job_id TEXT PRIMARY KEY,revision INTEGER NOT NULL,binding TEXT NOT NULL,exact INTEGER NOT NULL,channel_id TEXT NOT NULL,message_id TEXT,finished INTEGER NOT NULL DEFAULT 0)");
+ db.exec('CREATE TABLE IF NOT EXISTS discord_owner_links(user_id INTEGER PRIMARY KEY,discord_id TEXT NOT NULL,bot_id TEXT NOT NULL)');
  const get=db.prepare('SELECT * FROM discord_settings WHERE id=1');
+ const links=db.prepare('SELECT * FROM discord_owner_links WHERE user_id=?');
+ const pairings=new Map();
  const empty={guild_id:'',channel_id:'',web_url:'',approvers:[],disclose:[],disclose_destination:false};
  // Old actionable messages must not survive the new disclosure policy.
  const prior=get.get();if(prior&&!Object.hasOwn(JSON.parse(prior.config),'disclose_destination')){
@@ -70,7 +77,7 @@ function install({db,dir,env=process.env,adminId,inspect,decide,ownerScoped=fals
  }
  const key=()=>storageKey(env,dir);
  let socket=null,heartbeat=null,handshake=null,reconnectAt=0,ready=false,botId=null,busy=false,closed=false,generation=0,connectRevision=null,seq=null,ack=true,status='Disabled';
- const interactions=new Set();
+ const interactions=new Set(),sessionDecisions=new Map();
  let cleanupOffset=0;
  function cleanupBatch(c){const rows=db.prepare('SELECT * FROM discord_deliveries WHERE message_id IS NOT NULL AND finished=0 ORDER BY revision,job_id').all().filter(row=>retirementNeeded(c,row));if(!rows.length)return [];const start=cleanupOffset%rows.length;cleanupOffset=(start+3)%rows.length;return rows.slice(start).concat(rows.slice(0,start)).slice(0,3);}
  const tickTimer=autoStart?setInterval(()=>void tick(),3000):null;tickTimer?.unref();
@@ -81,19 +88,34 @@ function install({db,dir,env=process.env,adminId,inspect,decide,ownerScoped=fals
  }
  function retirementNeeded(c,row){
   if(!c.enabled||row.revision!==c.revision)return true;
-  try{const j=inspect(row.job_id,c);return (ownerScoped&&row.exact===1)||j?.status!=='pending'||j.expires<=Date.now()||j.binding!==row.binding||!c.approvers.every(a=>adminId(a.username)===a.user_id);}catch{return true;}
+  try{const j=inspect(row.job_id,c);return (ownerScoped&&row.exact===1&&(!c.dm_approvals||!j?.dm_recipient||j.web_only))||j?.status!=='pending'||j.expires<=Date.now()||j.binding!==row.binding||!c.approvers.every(a=>adminId(a.username)===a.user_id);}catch{return true;}
  }
  function summary(){
   const {token,...cfg}=settings();
   const known=db.prepare('SELECT * FROM discord_deliveries WHERE finished=0 AND message_id IS NOT NULL').all();
   return {...cfg,connected:ready&&connectRevision===cfg.revision,status:cfg.enabled?status:'Disabled',can_store_secret:!!key(),cleanup_pending:known.filter(row=>retirementNeeded(cfg,row)).length,delivery_uncertain:db.prepare('SELECT COUNT(*) n FROM discord_deliveries WHERE message_id IS NULL AND finished=0').get().n};
  }
- function authorizedDecision(record){if(closed||ownerScoped)return false;const c=settings();return c.enabled&&c.disclose_destination===true&&record.revision===c.revision&&record.channel_id===c.channel_id&&c.approvers.some(a=>a.discord_id===record.discord_id&&a.user_id===record.user_id&&adminId(a.username)===a.user_id);}
+ function authorizedDecision(record){
+  if(closed||!record)return false;
+  const c=settings();
+  if(!c.enabled||c.disclose_destination!==true||record.revision!==c.revision||
+    !c.approvers.some(a=>a.discord_id===record.discord_id&&a.user_id===record.user_id&&adminId(a.username)===a.user_id))return false;
+  if(!ownerScoped)return record.channel_id===c.channel_id;
+  if(!isLinked(record.user_id,record.discord_id)||!c.dm_approvals||record.channel_id===c.channel_id||!snow(record.channel_id))return false;
+  const permitted=sessionDecisions.get(record.job_id);
+  if(!permitted||permitted.binding!==record.binding||permitted.user_id!==record.user_id||
+    permitted.discord_id!==record.discord_id||permitted.channel_id!==record.channel_id||permitted.revision!==record.revision)return false;
+  const delivery=rowFor(record.job_id);
+  return !!(delivery?.message_id&&delivery.revision===c.revision&&delivery.channel_id===record.channel_id&&delivery.exact===1&&delivery.binding===record.binding);
+ }
+ function consumeDecision(record){
+  const ok=authorizedDecision(record);sessionDecisions.delete(record.job_id);return ok;
+ }
  function save(data){
   const old=settings();
   if(!Number.isInteger(data.revision)||data.revision!==old.revision)bad('Discord settings changed. Refresh before saving.',409);
   if(typeof data.enabled!=='boolean')bad('Invalid Discord mode');
-  let config={guild_id:old.guild_id,channel_id:old.channel_id,web_url:old.web_url,approvers:old.approvers,disclose:old.disclose,disclose_destination:old.disclose_destination===true};
+  let config={guild_id:old.guild_id,channel_id:old.channel_id,web_url:old.web_url,approvers:old.approvers,disclose:old.disclose,disclose_destination:old.disclose_destination===true,dm_approvals:old.dm_approvals===true};
   let box=get.get()?.secret_box??null;
   if(data.enabled){
    if(!snow(data.guild_id)||!snow(data.channel_id))bad('Enter valid server and channel IDs');
@@ -107,7 +129,9 @@ function install({db,dir,env=process.env,adminId,inspect,decide,ownerScoped=fals
    if(new Set(approvers.map(x=>x.discord_id)).size!==approvers.length||new Set(approvers.map(x=>x.user_id)).size!==approvers.length)bad('Duplicate approver mapping');
    if(!Array.isArray(data.disclose)||data.disclose.length>50||data.disclose.some(cmd=>!allowedCommand(cmd)))bad('Disclosure entries must be exact supported command forms (maximum 50)');
    if(data.disclose_destination!==undefined&&typeof data.disclose_destination!=='boolean')bad('Invalid destination disclosure');
-   config={guild_id:data.guild_id,channel_id:data.channel_id,web_url,approvers,disclose:[...new Set(data.disclose)],disclose_destination:data.disclose_destination===true};
+   if(data.dm_approvals!==undefined&&typeof data.dm_approvals!=='boolean')bad('Invalid Discord DM approval mode');
+   if(ownerScoped&&data.dm_approvals&&(!data.disclose_destination||data.disclose.length===0))bad('DM approvals require exact commands and destination disclosure');
+   config={dm_approvals:ownerScoped&&data.dm_approvals===true,guild_id:data.guild_id,channel_id:data.channel_id,web_url,approvers,disclose:[...new Set(data.disclose)],disclose_destination:data.disclose_destination===true};
   }
   if(ownerScoped)config.owner_scoped_notices=true;
   if(Object.hasOwn(data,'token')){
@@ -115,16 +139,74 @@ function install({db,dir,env=process.env,adminId,inspect,decide,ownerScoped=fals
    else{if(!data.enabled||!tokenOk(data.token))bad('Invalid bot token');const root=key();if(!root)bad('Settings encryption key unavailable');box=seal(data.token,root);}
   }
   if(data.enabled&&!unseal(box,key()))bad('A valid saved bot token is required');
+  if(Object.hasOwn(data,'token'))db.exec('DELETE FROM discord_owner_links');
+  for(const link of db.prepare('SELECT user_id,discord_id FROM discord_owner_links').all())
+   if(!config.approvers.some(a=>a.user_id===link.user_id&&a.discord_id===link.discord_id))
+    db.prepare('DELETE FROM discord_owner_links WHERE user_id=?').run(link.user_id);
   db.prepare("INSERT INTO discord_settings VALUES(1,1,?,?,?) ON CONFLICT(id) DO UPDATE SET revision=revision+1,enabled=excluded.enabled,config=excluded.config,secret_box=excluded.secret_box").run(data.enabled?1:0,JSON.stringify(config),box);
   return summary();
  }
  function disconnect(delay=10000){
-  generation++;ready=false;botId=null;connectRevision=null;seq=null;ack=true;
+  generation++;sessionDecisions.clear();pairings.clear();ready=false;botId=null;connectRevision=null;seq=null;ack=true;
   if(heartbeat)clearInterval(heartbeat);heartbeat=null;if(handshake)clearTimeout(handshake);handshake=null;
   if(socket){const old=socket;socket=null;try{old.terminate();}catch{}}
   reconnectAt=Date.now()+delay;status='Disconnected';
  }
  function changed(){disconnect(0);}
+ function isLinked(userId,discordId){
+  if(closed||!ready||!botId||!linkedActor(userId))return false;
+  const link=links.get(userId);
+  return link?.discord_id===discordId&&link.bot_id===botId;
+ }
+ function linkState(userId){
+  const c=settings(),mapped=c.approvers.find(a=>a.user_id===userId&&adminId(a.username)===userId),link=links.get(userId);
+  return {available:!!mapped&&c.enabled&&c.dm_approvals===true,discord_id:mapped?.discord_id??null,linked:!!link&&link.discord_id===mapped?.discord_id&&(!botId||link.bot_id===botId)};
+ }
+ async function startLink(actor,stillActive){
+  const c=settings(),mapped=c.approvers.find(a=>a.user_id===actor.id&&adminId(a.username)===actor.id),now=Date.now();
+  if(!c.enabled||!c.dm_approvals||!ready||!mapped||!stillActive())bad('Discord DM pairing unavailable',409);
+  for(const [uid,item] of pairings)if(item.expires<=now)pairings.delete(uid);
+  if(pairings.size>=100||pairings.get(actor.id)?.resendAfter>now)bad('Wait before requesting another Discord code',429);
+  const code=crypto.randomBytes(8).toString('hex');
+  const challenge={code,session:actor.sessionHash,expires:now+300000,resendAfter:now+60000,tries:0,revision:c.revision,bot:botId,recipient:mapped.discord_id,sent:false};
+  pairings.set(actor.id,challenge);
+  const live=()=>pairings.get(actor.id)===challenge&&current(c)&&ready&&botId===challenge.bot&&stillActive()&&Date.now()<challenge.expires;
+  try{
+   const dm=await transport(c.token,'POST','/users/@me/channels',{recipient_id:mapped.discord_id});
+   if(!privateDM(dm,mapped.discord_id)||!live())throw Error('Pairing unavailable');
+   await transport(c.token,'POST','/channels/'+dm.id+'/messages',{content:'SSH Gateway pairing code: `'+code+'`\nEnter it only in the gateway account where you requested it. It expires in five minutes. Ignore it if you did not request it.',allowed_mentions:{parse:[]}});
+   if(!live())throw Error('Pairing changed');
+   challenge.sent=true;
+  }catch{challenge.code=null;bad('Discord did not complete pairing. Check bot DMs and retry later.',409);}
+  return {ok:true};
+ }
+ function invalidateOwnerDecisions(userId){
+  // Removing or replacing a link permanently revokes any unconsumed consent.
+  // Approval belongs to the previously verified link, not just its user ID.
+  let revoked=0;
+  for(const [id,record] of sessionDecisions)if(record.user_id===userId&&sessionDecisions.delete(id))revoked++;
+  return revoked;
+ }
+ function finishLink(actor,code){
+  const item=pairings.get(actor.id),c=settings();
+  const mapped=c.approvers.find(a=>a.user_id===actor.id&&adminId(a.username)===actor.id);
+  if(!item?.sent||item.session!==actor.sessionHash||item.expires<=Date.now()||!c.enabled||!c.dm_approvals||!ready||
+     item.revision!==c.revision||item.bot!==botId||item.recipient!==mapped?.discord_id||++item.tries>5)bad('Discord code invalid or expired',409);
+  const value=typeof code==='string'?code.trim().toLowerCase():'';
+  if(!/^[0-9a-f]{16}$/.test(value)||!crypto.timingSafeEqual(Buffer.from(value),Buffer.from(item.code)))bad('Discord code invalid or expired',409);
+  pairings.delete(actor.id);
+  invalidateOwnerDecisions(actor.id);
+  db.prepare('INSERT OR REPLACE INTO discord_owner_links(user_id,discord_id,bot_id) VALUES(?,?,?)').run(actor.id,item.recipient,item.bot);
+  audit?.('user:'+actor.id,'discord.link','discord');
+  return linkState(actor.id);
+ }
+ function unlink(userId){
+  pairings.delete(userId);
+  const revoked_pending=invalidateOwnerDecisions(userId);
+  db.prepare('DELETE FROM discord_owner_links WHERE user_id=?').run(userId);
+  audit?.('user:'+userId,'discord.unlink','discord');
+  return {...linkState(userId),revoked_pending};
+ }
  function current(c){if(closed)return false;const live=settings();return live.enabled&&live.revision===c.revision&&live.token===c.token;}
  async function check(c){
   if(!c.enabled)throw Error('Discord is disabled or token unavailable');
@@ -138,15 +220,19 @@ function install({db,dir,env=process.env,adminId,inspect,decide,ownerScoped=fals
  const rowFor=id=>db.prepare('SELECT * FROM discord_deliveries WHERE job_id=?').get(id);
  async function interact(c,interaction){
   // Only the authenticated outbound Gateway dispatch calls this function.
-  if(ownerScoped||!c.disclose_destination||!current(c)||!ready||interaction?.type!==3||!snow(interaction.id)||!interactionTokenOk(interaction.token)||interaction.application_id!==botId)return;
+  if((ownerScoped&&!c.dm_approvals)||!c.disclose_destination||!current(c)||!ready||interaction?.type!==3||!snow(interaction.id)||!interactionTokenOk(interaction.token)||interaction.application_id!==botId)return;
   const match=/^sg:([ad]):([a-f0-9-]{36})$/.exec(interaction.data?.custom_id||'');
   if(!match)return;
-  const id=match[2],uid=interaction.member?.user?.id;
+  const id=match[2],actor=ownerScoped?interaction.user:interaction.member?.user,uid=actor?.id;
+  const eventChannel=interaction.channel_id??interaction.channel?.id;
+  const destination=ownerScoped?eventChannel:c.channel_id;
   const mapped=c.approvers.find(x=>x.discord_id===uid),eventGeneration=generation;
   const authorized=()=>{
-   if(eventGeneration!==generation||!current(c)||!ready||interaction.guild_id!==c.guild_id||interaction.channel_id!==c.channel_id||interaction.message?.author?.id!==botId||!mapped||interaction.member?.user?.bot||adminId(mapped.username)!==mapped.user_id)return false;
+   if(eventGeneration!==generation||!current(c)||!ready||!snow(destination)||eventChannel!==destination||(interaction.channel?.id!=null&&interaction.channel.id!==destination)||
+      (ownerScoped?(interaction.guild_id!=null||interaction.member!=null):interaction.guild_id!==c.guild_id)||
+      interaction.message?.author?.id!==botId||!mapped||actor?.bot||adminId(mapped.username)!==mapped.user_id)return false;
    const delivery=rowFor(id),job=inspect(id,c);
-   return !!(delivery?.message_id&&interaction.message.id===delivery.message_id&&delivery.channel_id===c.channel_id&&delivery.revision===c.revision&&delivery.exact===1&&!delivery.finished&&job&&job.owner_id!==mapped.user_id&&job.binding===delivery.binding&&job.status==='pending'&&job.expires>Date.now());
+   return !!(delivery?.message_id&&interaction.message.id===delivery.message_id&&delivery.channel_id===destination&&delivery.revision===c.revision&&delivery.exact===1&&!delivery.finished&&job&&(ownerScoped?(!job.web_only&&job.dm_recipient===uid&&job.approver_id===mapped.user_id):job.owner_id!==mapped.user_id)&&job.binding===delivery.binding&&job.status==='pending'&&job.expires>Date.now());
   };
   const callback='/interactions/'+interaction.id+'/'+interaction.token+'/callback';
   if(!authorized()){try{await transport(null,'POST',callback,{type:4,data:{content:'Request unavailable or not authorized. Use WebUI.',flags:64,allowed_mentions:{parse:[]}}});}catch{}return;}
@@ -154,10 +240,14 @@ function install({db,dir,env=process.env,adminId,inspect,decide,ownerScoped=fals
   try{await transport(null,'POST',callback,{type:6});}catch{return;}
   if(!authorized())return;
   try{
-   const channel=await transport(c.token,'GET','/channels/'+c.channel_id);
-   if(!privateChannel(channel,c)||!authorized())return;
-   // Revalidate the live immutable request and principal again in the server.
-   decide({job_id:id,binding:rowFor(id).binding,user_id:mapped.user_id,approve:match[1]==='a',discord_id:uid,channel_id:c.channel_id,revision:c.revision});
+   const channel=await transport(c.token,'GET','/channels/'+destination);
+   if(!(ownerScoped?privateDM(channel,uid,destination):privateChannel(channel,c))||!authorized())return;
+   // Live consent may wait for a worker slot, but must never survive
+   // a Discord reconnect or process restart.
+   const decision={job_id:id,binding:rowFor(id).binding,user_id:mapped.user_id,approve:match[1]==='a',discord_id:uid,channel_id:destination,revision:c.revision};
+   if(ownerScoped)sessionDecisions.set(id,{...decision,expires:inspect(id,c).expires});
+   try{decide(decision);}catch(error){sessionDecisions.delete(id);throw error;}
+   if(!decision.approve)sessionDecisions.delete(id);
   }catch{/* A concurrent WebUI decision or revocation wins. */}
  }
  function open(c,expectedBot){
@@ -187,6 +277,8 @@ function install({db,dir,env=process.env,adminId,inspect,decide,ownerScoped=fals
   if(busy||closed)return;busy=true;
   try{
    const c=settings();
+   for(const [id,record] of sessionDecisions)if(record.expires<=Date.now()||record.revision!==c.revision||
+      db.prepare("SELECT status FROM jobs WHERE id=?").get(id)?.status!=='queued')sessionDecisions.delete(id);
    // Retire stale messages even if delivery is disabled or the channel changed.
    // A removed/replaced token may no longer own them; retain the warning rather than pretending deletion succeeded.
    if(c.token)for(const row of cleanupBatch(c)){
@@ -209,16 +301,31 @@ function install({db,dir,env=process.env,adminId,inspect,decide,ownerScoped=fals
    for(const {id} of pending){
     if(!current(c))return;const j=inspect(id,c);if(!j||j.status!=='pending'||!j.binding||j.expires<=Date.now())continue;
     const n=notification(j,c);
-    // Reserve before sending. Uncertain delivery is not retried (no duplicate actionable messages).
-    const reserve=db.prepare('INSERT OR IGNORE INTO discord_deliveries(job_id,revision,binding,exact,channel_id) VALUES(?,?,?,?,?)').run(id,c.revision,j.binding,n.exact?1:0,c.channel_id);
+    let destination=c.channel_id;
+    // Reserve before any request, including DM creation: repeated failures must
+    // not spin or duplicate delivery. A failed DM never falls back to a channel.
+    const reserve=db.prepare('INSERT OR IGNORE INTO discord_deliveries(job_id,revision,binding,exact,channel_id) VALUES(?,?,?,?,?)').run(id,c.revision,j.binding,n.exact?1:0,destination);
     if(!reserve.changes)continue;
-    try{const m=await transport(c.token,'POST','/channels/'+c.channel_id+'/messages',n.payload);
-     if(snow(m?.id)&&m.channel_id===c.channel_id)db.prepare('UPDATE discord_deliveries SET message_id=? WHERE job_id=?').run(m.id,id);
+    if(ownerScoped&&n.exact){
+     try{
+      if(!c.dm_approvals||!snow(j.dm_recipient))throw Error('No DM recipient');
+      const dm=await transport(c.token,'POST','/users/@me/channels',{recipient_id:j.dm_recipient});
+      const fresh=current(c)&&inspect(id,c);
+      if(!privateDM(dm,j.dm_recipient)||!fresh||fresh.web_only||fresh.binding!==j.binding||fresh.dm_recipient!==j.dm_recipient)throw Error('DM recipient unavailable');
+      destination=dm.id;
+      db.prepare('UPDATE discord_deliveries SET channel_id=? WHERE job_id=?').run(destination,id);
+     }catch{
+      db.prepare('UPDATE discord_deliveries SET finished=1 WHERE job_id=?').run(id);
+      continue;
+     }
+    }
+    try{const m=await transport(c.token,'POST','/channels/'+destination+'/messages',n.payload);
+     if(snow(m?.id)&&m.channel_id===destination)db.prepare('UPDATE discord_deliveries SET message_id=? WHERE job_id=?').run(m.id,id);
     }catch{/* Remains available through WebUI. */}
    }
   }catch{status='Discord unavailable';disconnect(30000);}finally{busy=false;}
  }
  async function shutdown(){closed=true;if(tickTimer)clearInterval(tickTimer);disconnect();while(busy)await new Promise(resolve=>setTimeout(resolve,25));await Promise.allSettled([...interactions]);}
- return {summary,save,changed,test,tick,shutdown,authorizedDecision};
+ return {summary,save,changed,test,tick,shutdown,authorizedDecision,consumeDecision,isLinked,linkState,startLink,finishLink,unlink,decisionSettings:()=>{const {token,...config}=settings();return config;}};
 }
 module.exports={install,notification,allowedCommand,privateChannel};

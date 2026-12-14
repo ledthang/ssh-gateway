@@ -4,7 +4,7 @@ const statusRoutes=new Map([
  ['/api/console/cancel','ssh:connect'],['/api/jobs/cancel','agents:manage'],['/api/keys/revoke','users:manage'],['/api/leases/revoke','agents:manage'],['/api/toggle','hosts:manage'],['/api/users/update','users:manage'],['/api/users/reset','users:manage'],['/api/users/grant','users:manage'],['/api/hosts/share','web:read'],['/api/groups/member','users:manage'],['/api/managed-ssh/revoke','hosts:manage']
 ]);
 const ownerReads=new Set(['/api/workspace/state','/api/state','/api/hosts/settings','/api/owner/inbox','/api/access-requests']);
-const ownerWrites=new Set(['/api/hosts/share','/api/users/grant','/api/managed-ssh/revoke','/api/managed-ssh/cancel-rotation','/api/toggle','/api/approvals','/api/access-requests','/api/hosts/archive','/api/identities/archive']);
+const ownerWrites=new Set(['/api/hosts/share','/api/users/grant','/api/managed-ssh/revoke','/api/managed-ssh/cancel-rotation','/api/toggle','/api/approvals','/api/access-requests','/api/hosts/archive','/api/identities/archive','/api/settings/discord/link']);
 function reservedControl(pathname,req,auth){
  if(pathname==='/api/serial/grants'&&req.method==='POST'){
   const actor=auth.authenticate(req,false);
@@ -26,6 +26,7 @@ function isGrowth(path,data){
  if(['/api/toggle','/api/users/update','/api/users/grant','/api/hosts/share','/api/groups/member'].includes(path)&&data.enabled===false)return false;
  if(path==='/api/grants'&&(data.mode==='denied'||data.enabled===false))return false;
  if(path==='/api/approvals'&&data.approve!==true)return false;
+ if(path==='/api/settings/discord/link'&&data.action==='unlink')return false;
  if(path==='/api/settings/discord'&&data.enabled===false||path==='/api/settings/reviewer'&&data.mode==='disabled')return false;
  if(path==='/api/command-policy/deny'&&data.enabled===true)return false;
  return true;

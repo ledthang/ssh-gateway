@@ -44,11 +44,17 @@ const {chromium}=require('playwright');
   await page.locator('#discordWeb').fill('https://gateway.example.com');
   await page.locator('#discordToken').fill(['synthetic','discord','browser','fixture','token'].join('.'));
   await page.locator('#discordApprovers').fill(person+' = admin');
+  assert.equal(await page.locator('#discordDM').isChecked(),false);
+  await page.locator('#discordApprovers').focus();
+  await page.keyboard.press('Tab');
+  assert.equal(await page.locator('#discordDM').evaluate(el=>document.activeElement===el&&el.matches(':focus-visible')),true);
+  await page.keyboard.press('Space');
   await page.locator('#discordDestination').check();
   await page.locator('#discordDisclose').fill('systemctl restart example.service');
   await page.getByRole('button',{name:'Save user approval',exact:true}).click();
   await page.getByText('User approval saved.',{exact:true}).waitFor();
   assert.equal(await page.locator('#discordToken').inputValue(),'');
+  assert.equal(await page.locator('#discordDM').isChecked(),true);
   await page.locator('#discordTest').click();
   await page.getByText('Discord bot and private channel validated.',{exact:true}).waitFor();
   assert.match(await page.locator('#reviewerPolicyVersion').innerText(),/Policy v1-[a-f0-9]{12}.*20\/100/);
@@ -99,6 +105,28 @@ const {chromium}=require('playwright');
   await page.locator('#discordRemove').click();await page.getByRole('button',{name:'Confirm',exact:true}).click();
   await page.getByText('Bot token removed.',{exact:true}).waitFor();
   assert.equal(db.prepare('SELECT secret_box FROM discord_settings').get().secret_box,null);
+  // Drive the actual account UI; the authenticated pairing API is exercised
+  // separately with a real MFA session and synthetic Discord transport.
+  let linked=false;
+  await page.route('**/api/settings/discord/link',async route=>{
+   const request=route.request();
+   if(request.method()==='POST'){
+    const data=request.postDataJSON();
+    if(data.action==='confirm'){assert.equal(data.code,'0123456789abcdef');linked=true;}
+    if(data.action==='unlink')linked=false;
+   }
+   await route.fulfill({json:{available:true,discord_id:person,linked}});
+  });
+  await page.goto(base+'/#account');
+  await page.getByRole('button',{name:'Send pairing code',exact:true}).click();
+  await page.getByLabel('Code from bot DM').fill('0123456789abcdef');
+  await page.locator('#discordOwnerLink').screenshot({path:path.join(screenshots,'discord-pair-mobile.png')});
+  await page.getByRole('button',{name:'Verify code',exact:true}).click();
+  await page.getByText('Linked Discord user '+person+'. You can unlink at any time.',{exact:true}).waitFor();
+  await page.setViewportSize({width:1280,height:800});
+  await page.locator('#discordOwnerLink').screenshot({path:path.join(screenshots,'discord-pair-desktop.png')});
+  await page.getByRole('button',{name:'Unlink Discord',exact:true}).click();
+  await page.getByRole('button',{name:'Send pairing code',exact:true}).waitFor();
   assert.deepEqual(errors,[]);
  }finally{
   if(browser)await browser.close();

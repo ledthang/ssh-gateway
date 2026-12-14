@@ -80,7 +80,7 @@ function render(state){
   }
  }else if(['jobs','audit'].includes(adminState.adminView)){
   section(root,views[adminState.adminView].title,'activityTable');
-  const sources=new Map([['built_in','Built-in policy'],['remembered','Remembered within lease'],['ai_reviewer','AI reviewer'],['human_webui','Owner via WebUI']]);
+  const sources=new Map([['built_in','Built-in policy'],['remembered','Remembered within lease'],['ai_reviewer','AI reviewer'],['human_webui','Owner via WebUI'],['human_discord','Owner via Discord DM']]);
   const items=state[adminState.adminView].map(j=>({...j,review_summary:[
    sources.get(j.approval_source)??'Decision source not recorded',
    j.review_reason?j.classification+' ('+(j.risk_score??'—')+'/100): '+j.review_reason.replaceAll('_',' '):''

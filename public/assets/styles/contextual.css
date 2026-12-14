@@ -1,3 +1,9 @@
 /* Contextual actions and host account disclosure. */
 .inline-row-actions{white-space:normal;min-width:150px}.inline-row-actions button{margin:2px 4px 2px 0;white-space:normal}.host-group>summary.host-group-heading{display:list-item;list-style-position:inside;cursor:pointer}.host-group>summary.host-group-heading .muted{display:block;padding-left:14px}.approval-policy{max-width:760px;margin-top:22px;border-top:1px solid var(--border);padding-top:16px}.approval-policy h3{font-size:15px}.approval-policy dl{display:grid;grid-template-columns:minmax(135px,1fr) minmax(0,2fr);gap:0;margin:10px 0}.approval-policy dt,.approval-policy dd{border-bottom:1px solid var(--border);padding:9px 4px;margin:0;overflow-wrap:anywhere}.approval-policy dt{font-weight:600}.approval-policy dd{color:var(--muted)}@media(max-width:480px){.approval-policy dl{grid-template-columns:1fr}.approval-policy dt{border-bottom:0;padding-bottom:0}.approval-policy dd{padding-top:4px}}
 
+#discordForm{grid-template-columns:minmax(0,500px);align-items:start}
+#discordFields{min-width:0;margin:0;display:grid;gap:8px;border:1px solid var(--border);padding:10px 12px}
+#discordFields legend{font-size:12px;color:var(--muted)}
+#discordFields .discord-option{display:flex;align-items:flex-start;gap:7px}
+#discordFields .discord-option input{flex:none;margin-top:3px}
+#discordFields .description{margin:2px 0}

@@ -12,29 +12,32 @@ class FakeSocket extends EventEmitter{
  terminate(){this.readyState=3;this.emit('close');}
  event(t,d){this.emit('message',JSON.stringify({op:0,t,d,s:1}));}
 }
-function fixture(t){
+function fixture(t,ownerScoped=false){
+ const dm='100000000000000099';
  const db=new DatabaseSync(':memory:'),dir=fs.mkdtempSync(path.join(os.tmpdir(),'discord-approval-test-'));
  db.exec('CREATE TABLE jobs(id TEXT PRIMARY KEY,status TEXT,created INTEGER,expires INTEGER)');
- const job={id:jobId,status:'pending',binding:'immutable-request',owner_id:2,command:'systemctl restart example.service',target:'operator@example',requester:'fixture-key',expires:Date.now()+60000,reason:'human review'};
+ const job={id:jobId,status:'pending',binding:'immutable-request',owner_id:2,command:'systemctl restart example.service',target:'operator@example',requester:'fixture-key',expires:Date.now()+60000,reason:'human review',...(ownerScoped?{dm_recipient:person,approver_id:1,web_only:false}:{})};
  db.prepare('INSERT INTO jobs VALUES(?,?,?,?)').run(job.id,job.status,Date.now()-5000,job.expires);
- let socket,active=true,privacy=true,callbacksFail=false,decisions=0;const failedPatches=new Set();const calls=[];
- const cfg={revision:0,enabled:true,guild_id:guild,channel_id:channel,web_url:'https://gateway.example.com',approvers:[{discord_id:person,username:'admin'}],disclose:[job.command],disclose_destination:true,token:credential};
+ let socket,active=true,privacy=true,dmAudited=true,callbacksFail=false,decisions=0;const failedPatches=new Set();const calls=[];
+ const cfg={revision:0,enabled:true,guild_id:guild,channel_id:channel,web_url:'https://gateway.example.com',approvers:[{discord_id:person,username:'admin'}],disclose:[job.command],disclose_destination:true,dm_approvals:ownerScoped,token:credential};
  const transport=async(token,method,route,body)=>{
   calls.push({method,route,body});
   if(route==='/users/@me')return {id:bot,bot:true};
   if(route==='/channels/'+channel)return privacy?channelInfo:{...channelInfo,permission_overwrites:[]};
+  if(route==='/users/@me/channels'){assert.equal(body.recipient_id,person);return {id:dm,type:1,recipients:[{id:person}]};}
+  if(route==='/channels/'+dm)return {id:dm,type:dmAudited?1:3,recipients:[{id:person}]};
   if(route.endsWith('/callback')){if(callbacksFail)throw Error('callback failed');return null;}
-  if(method==='POST'&&route.endsWith('/messages'))return {id:message,channel_id:channel};
+  if(method==='POST'&&route.endsWith('/messages'))return {id:message,channel_id:ownerScoped?dm:channel};
   if(method==='PATCH'){if(failedPatches.has(route))throw Error('fixture retirement failure');return {};}
   throw Error('Unexpected route');
  };
- const service=install({db,dir,env:{},autoStart:false,adminId:name=>active&&name==='admin'?1:null,inspect:id=>id===job.id?{...job}:null,
+ const service=install({db,dir,env:{},autoStart:false,ownerScoped,adminId:name=>active&&name==='admin'?1:null,inspect:id=>id===job.id?{...job}:null,
   decide:data=>{if(job.status!=='pending')throw Error('already resolved');decisions++;job.status=data.approve?'queued':'denied';db.prepare('UPDATE jobs SET status=? WHERE id=?').run(job.status,job.id);},
   transport,connect:url=>{assert.equal(url,'wss://gateway.discord.gg/?v=10&encoding=json');socket=new FakeSocket();return socket;}});
  t.after(async()=>{await service.shutdown();db.close();fs.rmSync(dir,{recursive:true,force:true});});
- const start=async()=>{service.save(cfg);await service.tick();socket.emit('message',JSON.stringify({op:10,d:{heartbeat_interval:40000}}));socket.emit('message','{"op":11}');socket.event('READY',{user:{id:bot,bot:true}});await service.tick();};
- const click=(overrides={})=>socket.event('INTERACTION_CREATE',{id:interactionId,token:'synthetic.interaction.fixture.token',application_id:bot,type:3,guild_id:guild,channel_id:channel,member:{user:{id:person}},message:{id:message,author:{id:bot}},data:{custom_id:'sg:a:'+jobId},...overrides});
- return {db,service,cfg,job,calls,start,click,decisions:()=>decisions,socket:()=>socket,active:v=>active=v,privacy:v=>privacy=v,failCallback:v=>callbacksFail=v,failedPatches};
+ const start=async()=>{service.save(cfg);if(ownerScoped)db.prepare('INSERT INTO discord_owner_links VALUES(1,?,?)').run(person,bot);await service.tick();socket.emit('message',JSON.stringify({op:10,d:{heartbeat_interval:40000}}));socket.emit('message','{"op":11}');socket.event('READY',{user:{id:bot,bot:true}});await service.tick();};
+ const click=(overrides={})=>socket.event('INTERACTION_CREATE',{id:interactionId,token:'synthetic.interaction.fixture.token',application_id:bot,type:3,...(ownerScoped?{channel_id:dm,user:{id:person}}:{guild_id:guild,channel_id:channel,member:{user:{id:person}}}),message:{id:message,author:{id:bot}},data:{custom_id:'sg:a:'+jobId},...overrides});
+ return {db,service,cfg,job,calls,start,click,dm,dmPrivacy:v=>dmAudited=v,decisions:()=>decisions,socket:()=>socket,active:v=>active=v,privacy:v=>privacy=v,failCallback:v=>callbacksFail=v,failedPatches};
 }
 const settle=()=>new Promise(resolve=>setImmediate(resolve));
 test('explicit disclosure only; arbitrary and compound commands are never sent or actionable',()=>{
@@ -112,4 +115,29 @@ test('missing history can retire; a failed message cleanup does not starve other
  assert.equal(f.db.prepare('SELECT finished FROM discord_deliveries WHERE job_id=?').get(absent).finished,1);
  f.failedPatches.delete(failedRoute);await f.service.tick();
  assert.equal(f.service.summary().cleanup_pending,0);
+});
+
+test('mapped owner sees exact one-shot buttons only in a verified DM',async t=>{
+ const f=fixture(t,true);await f.start();
+ const delivery=f.calls.filter(c=>c.method==='POST'&&c.route.endsWith('/messages'));
+ assert.equal(delivery.length,1);
+ assert.equal(delivery[0].route,'/channels/'+f.dm+'/messages');
+ assert.ok(delivery[0].body.content.includes(f.job.command));
+ assert.ok(delivery[0].body.content.includes(f.job.target));
+ assert.deepEqual(delivery[0].body.components[0].components.map(x=>x.label),['Approve once','Deny','Open WebUI']);
+ f.click({user:{id:bot}});f.click({guild_id:guild});await settle();
+ f.dmPrivacy(false);f.click();await settle();assert.equal(f.decisions(),0);
+ f.dmPrivacy(true);f.click({data:{custom_id:'sg:d:'+jobId}});f.click();await settle();
+ assert.equal(f.decisions(),1);assert.equal(f.job.status,'denied');
+ await f.service.tick();assert.ok(f.calls.some(x=>x.method==='PATCH'&&x.route.startsWith('/channels/'+f.dm+'/')&&x.body.components.length===0));
+});
+
+test('unlink revokes the owner’s pending Discord consent before dispatch',async t=>{
+ const f=fixture(t,true);await f.start();
+ f.click();await settle();
+ assert.equal(f.job.status,'queued');
+ const result=f.service.unlink(1);
+ assert.equal(result.linked,false);
+ assert.equal(result.revoked_pending,1);
+ assert.equal(f.service.unlink(1).revoked_pending,0);
 });

@@ -3,7 +3,7 @@ const path=require('node:path');
 const {spawn}=require('node:child_process');
 const approval=require('../approval/policy');
 const {prepareCommand}=require('../ssh/connection');
-function createExecution({one,many,exec,audit,transaction,uuid,hash,err,str,num,DIR,webAuth,reviewer,accessRequests,retention,target,activeAgent,allowed,reviewOwner,destinationBinding,requestBinding,validJob,activeLease,leaseValid}){
+function createExecution({one,many,exec,audit,transaction,uuid,hash,err,str,num,DIR,webAuth,reviewer,accessRequests,retention,getDiscord,target,activeAgent,allowed,reviewOwner,destinationBinding,requestBinding,validJob,activeLease,leaseValid}){
 const running=new Map(),tasks=new Set();
 let stopping=false;
 function track(task){tasks.add(task);task.then(()=>tasks.delete(task),()=>tasks.delete(task));return task;}
@@ -101,7 +101,7 @@ function reviewBinding(j,t){
  return hash(JSON.stringify([j.id,j.agent_id,principal.user_id,j.identity_id,j.command,j.lease_id,j.access_mode,j.created,j.expires,t.username,t.address,t.port,t.key_path]));
 }
 const activeReviews=new Map();
-const approvalSources=new Set(['built_in','remembered','ai_reviewer','human_webui']);
+const approvalSources=new Set(['built_in','remembered','ai_reviewer','human_webui','human_discord']);
 function approvalReuseOptions(job,target,now=Date.now()){
  if(job.access_mode!=='temporary'||!target||target.username==='root'||manualApproval(job.agent_id,job.identity_id)||hardDenied(job.agent_id,job.identity_id,job.command))return null;
  const lease=one('SELECT expires FROM leases WHERE id=? AND agent_id=? AND identity_id=? AND revoked=0 AND expires>?',job.lease_id,job.agent_id,job.identity_id,now);
@@ -196,7 +196,7 @@ async function executeJob(id){
  if(hardDenied(j.agent_id,j.identity_id,j.command)){exec("UPDATE jobs SET status='denied' WHERE id=?",id);return;}
  if(j.expires<=Date.now()){exec("UPDATE jobs SET status='expired' WHERE id=?",id);return;}
  const external=one('SELECT * FROM discord_decisions WHERE job_id=?',id);
- if(external){
+ if((external||j.approval_source==='human_discord')&&(!external||j.approval_source!=='human_discord'||external.binding!==j.request_binding||external.user_id!==j.approval_user||!getDiscord?.()?.consumeDecision(external))){
   transaction(()=>{exec("UPDATE jobs SET status='pending',standing_approver=NULL,approval_user=NULL,approval_source=NULL WHERE id=?",id);exec('DELETE FROM discord_decisions WHERE job_id=?',id);audit('system','approval.discord.stale',id);});return;
  }
  const review=one('SELECT * FROM command_reviews WHERE job_id=? AND auto_approved=1',id);
