@@ -119,7 +119,7 @@ function renderAccess(){
  if(adminState.detailTab==='keys'){
   section(root,'API keys','keysList');
   if(adminState.keysLoadedFor!==u.id){$('keysList').append(text('p','Loading keys…'));return;}
-  createTable('keysList',adminState.userKeys.map(k=>({...k,key_status:k.revoked?'Revoked':k.expires<=Date.now()?'Expired':'Active'})),['name','scopes','expires','key_status'],(k,td)=>{
+  createTable('keysList',adminState.userKeys.map(k=>({...k,key_status:k.revoked?'Revoked':k.expires<=Date.now()?'Expired':'Active'})),['name','scopes','expires','last_used','key_status'],(k,td)=>{
    
    if(!k.revoked)td.append(button('Revoke',async()=>{if(await UI.confirm('Revoke '+k.name+'?', 'Applications using this key for '+u.username+' will lose access.'))await action('/api/keys/revoke',{id:k.id});}));
   });
