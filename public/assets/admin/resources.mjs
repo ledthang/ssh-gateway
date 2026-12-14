@@ -3,7 +3,7 @@ import {UI} from '../shared/dialog.mjs';
 import {adminState,notify,api} from './state.mjs';
 import {views,agentLabel,updatePage,navigate,applyFilter} from './navigation.mjs';
 import {closeEditor,openEditor} from './editors.mjs';
-import {schema,button,createTable,section} from './tables.mjs';
+import {schema,button,createTable,renderAuditTable,section} from './tables.mjs';
 import {identityLabel,refreshChoices} from './choices.mjs';
 import {managedAction} from './managed.mjs';
 import {renderAccess,refreshIdentities,refreshKeys} from './accounts.mjs';
@@ -110,12 +110,15 @@ function render(state){
   }
  }else if(['jobs','audit'].includes(adminState.adminView)){
   section(root,views[adminState.adminView].title,'activityTable');
+  if(adminState.adminView==='audit')renderAuditTable('activityTable',state.audit);
+  else{
   const sources=new Map([['built_in','Built-in policy'],['remembered','Remembered within lease'],['ai_reviewer','AI reviewer'],['human_webui','Owner via WebUI'],['human_discord','Owner via Discord DM']]);
   const items=state[adminState.adminView].map(j=>({...j,review_summary:[
    sources.get(j.approval_source)??'Decision source not recorded',
    j.review_reason?j.classification+' ('+(j.risk_score??'—')+'/100): '+j.review_reason.replaceAll('_',' '):''
   ].filter(Boolean).join(' / '),agent_id:agentLabel(state.agents.find(a=>a.id===j.agent_id)),identity_id:state.identities.find(i=>i.id===j.identity_id)?identityLabel(state.identities.find(i=>i.id===j.identity_id)):j.identity_id}));
-  createTable('activityTable',items,schema[adminState.adminView],adminState.adminView==='jobs'?(j,td)=>{if(['queued','running'].includes(j.status))td.append(button('Cancel',()=>action('/api/jobs/cancel',{job_id:j.id})));}:null);
+  createTable('activityTable',items,schema[adminState.adminView],(j,td)=>{if(['queued','running'].includes(j.status))td.append(button('Cancel',()=>action('/api/jobs/cancel',{job_id:j.id})));});
+  }
  }
  const pending=state.jobs.filter(j=>j.status==='pending').length;$('pendingCount').hidden=!pending;$('pendingCount').textContent=pending;
  applyFilter();

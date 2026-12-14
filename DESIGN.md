@@ -39,10 +39,12 @@ For delegated enrollment, User Overview displays the pending Add server permissi
 ## Administration
 
 User and group SSH assignments are read-only in Administration. Owners change sharing in Host Settings. Host administration displays the current owner and requires explicit confirmation before transfer to another human account.
-Shared header/account menu and a stable sidebar:
+Shared header/account menu uses vertically centered brand mark, title and version with consistent spacing. A stable sidebar:
 - Manage: Hosts; Users (including Groups).
 - Operations: Jobs & approvals; Audit log; Command console.
 - Settings: Command approval.
+
+Audit keeps Time, Actor and Action columns readable; details display a one-line summary with a keyboard-accessible full-event dialog and copy action. Classifier summaries show model, mode, decision, hypothetical approval and latency when present. Current user/key labels are secondary to immutable recorded actor IDs, retained in the detail and original exports. Other long table values truncate with an explicit full-value action; narrow activity rows use labeled fields without page overflow.
 
 Resource lists lead to details with contextual actions and named selectors. Routine execution and approval actions are directly visible in their rows; complex SSH credential lifecycle operations retain contextual menus. Group membership and account grants are managed from their owning resource. Use native modal editors for creation and sensitive changes, and one-time credential dialogs for generated secrets. Preserve grouped host → SSH account onboarding, explicit host-key verification, connection test, activation and rotation. Confirm destructive operations. Never render private SSH key material.
 
