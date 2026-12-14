@@ -62,14 +62,14 @@ function notification(job,c){
  }
  if(job.kind==='lease'){
   const exact=c.lease_approvals===true&&c.disclose_destination===true;
-  const content=['SSH temporary access requested','Requester: '+job.requester,'Key: '+job.key,'Target: '+job.target,'Purpose: '+job.purpose,'Duration: '+job.minutes+' minutes','Request: '+job.id.slice(6),'Expires: <t:'+Math.floor(job.expires/1000)+':R>'].join('\n');
+  const content=['SSH temporary access requested','Requester: `'+job.requester+'`','Key: `'+job.key+'`','Target: `'+job.target+'`','Purpose: '+job.purpose,'Duration: '+job.minutes+' minutes','Request: '+job.id.slice(6),'Expires: <t:'+Math.floor(job.expires/1000)+':R>'].join('\n');
   const buttons=exact?[{type:2,style:3,label:'Grant '+job.minutes+' minutes',custom_id:'sg:a:'+job.id},{type:2,style:4,label:'Deny',custom_id:'sg:d:'+job.id}]:[];
   if(c.web_url)buttons.push({type:2,style:5,label:'Open WebUI',url:c.web_url+'/'});
   return {exact,payload:{content:exact?content:'An SSH temporary access request is pending. Review it in the authenticated WebUI owner inbox.',allowed_mentions:{parse:[]},components:buttons.length?[{type:1,components:buttons}]:[]}};
  }
  const commandVisible=canDiscloseCommand(job.command,c),destinationVisible=c.disclose_destination===true;
  const exact=commandVisible&&destinationVisible;
- const content=['SSH approval requested','Request: '+job.id,'Expires: <t:'+Math.floor(job.expires/1000)+':R>',...(commandVisible?[(c.command_mode==='all'?'Command:\n```\n'+job.command+'\n```':'Command: `'+job.command+'`')]:[]),...(destinationVisible&&commandVisible?['Target: '+safeLabel(job.target)]:[]),...(job.requester&&job.key?['Requester: '+job.requester,'Key: '+job.key]:[]),...(!exact?['Review in WebUI.']:[])].join('\n');
+ const content=['SSH approval requested','Request: '+job.id,'Expires: <t:'+Math.floor(job.expires/1000)+':R>',...(commandVisible?[(c.command_mode==='all'?'Command:\n```\n'+job.command+'\n```':'Command: `'+job.command+'`')]:[]),...(destinationVisible&&commandVisible?['Target: '+safeLabel(job.target)]:[]),...(exact&&job.requester&&job.key?['Requester: `'+job.requester+'`','Key: `'+job.key+'`']:[]),...(!exact?['Review in WebUI.']:[])].join('\n');
  const buttons=[];
  if(exact)buttons.push({type:2,style:3,label:'Approve once',custom_id:'sg:a:'+job.id},{type:2,style:4,label:'Deny',custom_id:'sg:d:'+job.id});
  if(c.web_url)buttons.push({type:2,style:5,label:'Open WebUI',url:c.web_url+'/'});
