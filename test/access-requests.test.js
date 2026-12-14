@@ -64,6 +64,18 @@ test('access requests are bounded and isolated; only a human can resolve, and no
  assert.match(denied(await call('request_access',input,other.token)),/not granted/);
  assert.match(denied(await call('request_access',{...input,minutes:241})),/1–240/);
  assert.match(denied(await call('request_access',{...input,extra:'no'})),/fields/);
+ // No request should be accepted when no live human owner can receive it.
+ db.prepare('DELETE FROM host_ownership WHERE host_id=?').run(host);
+ assert.match(denied(await call('request_access',input)),/No eligible host owner/);
+ db.prepare('INSERT INTO host_ownership VALUES(?,?,?)').run(host,ownerId,Date.now());
+ db.prepare('UPDATE web_users SET enabled=0 WHERE id=?').run(ownerId);
+ assert.match(denied(await call('request_access',input)),/No eligible host owner/);
+ db.prepare('UPDATE web_users SET enabled=1,must_change=1 WHERE id=?').run(ownerId);
+ assert.match(denied(await call('request_access',input)),/No eligible host owner/);
+ db.prepare('UPDATE web_users SET must_change=0 WHERE id=?').run(ownerId);
+ assert.equal(db.prepare('SELECT COUNT(*) n FROM access_requests').get().n,0);
+ // Synthetic provenance fixture: the host owner issued the requesting key.
+ db.prepare('UPDATE review_key_issuers SET issuer_id=? WHERE key_id=?').run(ownerId,agent.keyId);
  const [ticket,repeated]=await Promise.all([call('request_access',input),call('request_access',input)]).then(r=>r.map(data));
  assert.equal(ticket.status,'pending');
  assert.equal(repeated.request_id,ticket.request_id);
