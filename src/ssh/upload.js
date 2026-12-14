@@ -5,6 +5,7 @@ const {err}=require('../core/validation');
 
 const STAGE_PREFIX='.ssh-gateway-upload-';
 const CHUNK_BYTES=32768;
+const unknownPublication=(status=502)=>Object.assign(Error('Upload outcome unknown. Refresh and inspect the destination before retrying.'),{status});
 
 // SFTP v3 rename is not a portable atomic no-replace operation. Publish with
 // an OpenSSH hard link instead, and never fall back to writing the final path.
@@ -34,8 +35,11 @@ async function uploadNewFile({sftp,call,guard,remotePath,bytes,beforePublish=()=
   beforePublish();
   try{await call(sftp,'ext_openssh_hardlink',stage,remotePath);}
   catch(error){
-   guard();
+   // Only an explicit SFTP rejection proves that the hardlink failed. A lost
+   // reply (including a post-call authority failure) cannot prove nonpublication.
+   try{guard();}catch(e){throw unknownPublication(e.status);}
    if(error.code===8||error.message==='Server does not support this extended request')err('This SFTP server does not support safe uploads',501);
+   if(![2,3,4,5].includes(error.code))throw unknownPublication();
    let exists=false;
    try{await call(sftp,'lstat',remotePath);exists=true;}catch{guard();}
    if(exists)err('Destination already exists; choose another filename',409);
@@ -47,4 +51,4 @@ async function uploadNewFile({sftp,call,guard,remotePath,bytes,beforePublish=()=
  }
  return {cleanupPending};
 }
-module.exports={uploadNewFile};
+module.exports={uploadNewFile,unknownPublication};
