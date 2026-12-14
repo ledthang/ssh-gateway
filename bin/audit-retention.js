@@ -31,9 +31,11 @@ function run(argv=process.argv.slice(2)){
    db.prepare('INSERT INTO audit(ts,actor,action,target) VALUES(?,?,?,?)').run(Date.now(),'local-operator',emergency?'audit.retention.emergency':'audit.retention',JSON.stringify({exported,cutoff}));
    db.exec('COMMIT');console.log(JSON.stringify({dry_run:false,exported,cutoff}));
   }catch(e){
-   db.exec('ROLLBACK');
-   if(fd!==undefined)fs.closeSync(fd);
-   if(created&&!durable)fs.rmSync(values.export,{force:true});
+   // SQLite may already have rolled back (e.g. RAISE(ROLLBACK) or SQLITE_FULL).
+   // Finish each cleanup independently; never replace the original failure.
+   try{db.exec('ROLLBACK');}catch(error){if(!/no transaction is active/i.test(error.message))console.error('Offline audit transaction rollback failed');}
+   if(fd!==undefined)try{fs.closeSync(fd);}catch{console.error('Offline audit archive close failed');}
+   if(created&&!durable)try{fs.rmSync(values.export,{force:true});}catch{console.error('Incomplete audit archive cleanup failed; inspect the export destination');}
    throw e;
   }
  }finally{db.close();}
