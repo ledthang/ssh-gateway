@@ -2,7 +2,7 @@
 
 ## Deployment
 
-Prerequisites: Docker Engine and Compose, a private persistent volume, and network access to the SSH hosts you intend to manage. For native development use Node.js 22.13+ and system OpenSSH client tools.
+Prerequisites: Docker Engine and Compose, a private persistent volume, and network access to the SSH hosts you intend to manage. For native development use Node.js 22.13+ (22.x, 24.x or 26.x) and system OpenSSH client tools.
 
 ```sh
 docker compose -f compose.example.yml up -d --build
