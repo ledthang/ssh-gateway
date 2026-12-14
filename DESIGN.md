@@ -4,7 +4,7 @@ A dense, terminal-first remote-access client for operators. MCP is an optional a
 
 ## Connection and inventory layout
 
-Keep search visible in the rail. Filters discloses folder and favorite controls and reports active filter count. The idle terminal offers search and up to five matching favorite SSH accounts with connection access. Use the same session activation path as the explorer. Show the session footer only with an open tab. On narrow screens, arrange host inventory rows over multiple lines. Keep routine storage information below administration content and blocked admission warnings above it.
+Keep search visible in the rail. Filters discloses folder and favorite controls and reports active filter count. The idle terminal searches all eligible SSH accounts independently of rail filters, with favorites first. The plus button opens the same search with open sessions first. Arrow keys navigate results and Enter in search selects a sole match. Switching to an existing tab never retries a failed connection. Use the same session activation path as the explorer. Show the session footer only with an open tab. On narrow screens, arrange host inventory rows over multiple lines. Keep routine storage information below administration content and blocked admission warnings above it.
 
 ## Visual system
 - Canvas #171919, panels #202323, controls #292d2d, dividers #3a4140.
