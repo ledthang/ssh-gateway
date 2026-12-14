@@ -31,48 +31,52 @@ function selectIdentity(id){
  state.selected=id;
  for(const row of $('hostList').querySelectorAll('.host-row')){const selected=Number(row.dataset.identity)===id;row.classList.toggle('selected',selected);row.querySelector('.identity').setAttribute('aria-pressed',String(selected));}
 }
-function connectIdentity(id){
+function connectIdentity(id,newSession=false){
  const account=state.identities.find(i=>i.id===id);if(!account?.enabled||!account.capabilities.includes('ssh:connect')||!hostFor(account.host_id)?.enabled)return notice('Terminal access not granted.',true);
- const existing=[...state.tabs].find(([,t])=>t.identity===id);
- if(existing){showView('terminal');activate(existing[0]);return;}
+ const current=state.tabs.get(state.current);
+ const existing=current?.identity===id?[state.current,current]:[...state.tabs].find(([,t])=>t.identity===id);
+ if(existing&&!newSession){showView('terminal');activate(existing[0]);return;}
  selectIdentity(id);void createTab();
 }
 // Search scoped accounts independently of the explorer's folder and favorite filters.
 function renderPicker(input,results){
  const query=input.value.trim().toLowerCase();
  const hosts=new Map(state.hosts.map(h=>[h.id,h]));
- const sessions=new Map([...state.tabs.values()].filter(t=>!t.serial).map(t=>[t.identity,t]));
- const sections=[[],[],[]];
+ const matching=[];
  for(const i of state.identities){
   const h=hosts.get(i.host_id);
   if(!h?.enabled||h.suspended||!i.enabled||!i.capabilities.includes('ssh:connect'))continue;
   if(![h.name,h.folder,i.username+'@'+h.address+':'+h.port].join(' ').toLowerCase().includes(query))continue;
-  const tab=sessions.get(i.id);
-  sections[tab?0:h.favorite?1:2].push({h,i,tab});
+  matching.push({h,i});
  }
- const focused=results.contains(document.activeElement)?document.activeElement.dataset.account:null;
+ matching.sort((a,b)=>Number(b.h.favorite)-Number(a.h.favorite)||a.h.name.localeCompare(b.h.name)||a.i.username.localeCompare(b.i.username));
+ const focused=results.contains(document.activeElement)?document.activeElement.dataset.choice:null;
  results.replaceChildren();
- const headings=['Open sessions','Favorites','Available accounts'];
- sections.forEach((rows,index)=>{
-  if(!rows.length)return;
-  results.append(node('h3',headings[index]));
-  rows.sort((a,b)=>a.h.name.localeCompare(b.h.name)||a.i.username.localeCompare(b.i.username));
-  for(const {h,i,tab} of rows){
-   const row=node('button');
-   row.type='button';
-   row.dataset.account=String(i.id);
-   const target=node('span');
-   target.append(node('strong',h.name),node('small',i.username+'@'+h.address+':'+h.port));
-   row.append(target,node('span',tab?tab.status:h.folder||'Ungrouped'));
-   row.onclick=()=>{
-    if($('sessionDialog').open)$('sessionDialog').close();
-    connectIdentity(i.id);
-   };
-   results.append(row);
+ const picker=results.id==='sessionResults';
+ const add=({h,i},choice,label,detail,action)=>{
+  const row=node('button');row.type='button';row.dataset.account=String(i.id);row.dataset.choice=choice;
+  const target=node('span');target.append(node('strong',label),node('small',i.username+'@'+h.address+':'+h.port));
+  row.append(target,node('span',detail));
+  row.onclick=()=>{if($('sessionDialog').open)$('sessionDialog').close();action();};
+  results.append(row);
+ };
+ if(picker){
+  const open=[...state.tabs].filter(([,tab])=>matching.some(({i})=>i.id===tab.identity));
+  if(open.length)results.append(node('h3','Open sessions'));
+  for(const [id,tab] of open){
+   const account=matching.find(({i})=>i.id===tab.identity);
+   add(account,'tab:'+id,tab.label,tab.status,()=>{showView('terminal');activate(id);});
   }
- });
+  if(matching.length)results.append(node('h3','New session'));
+ }
+ for(const favorite of [true,false]){
+  const rows=matching.filter(({h})=>!!h.favorite===favorite);
+  if(!rows.length)continue;
+  if(!picker)results.append(node('h3',favorite?'Favorites':'Available accounts'));
+  for(const account of rows)add(account,'new:'+account.i.id,account.h.name,picker?'New session':account.h.folder||'Ungrouped',()=>connectIdentity(account.i.id,picker));
+ }
  if(focused){
-  const previous=[...results.querySelectorAll('button')].find(row=>row.dataset.account===focused);
+  const previous=[...results.querySelectorAll('button')].find(row=>row.dataset.choice===focused);
   (previous||input).focus({preventScroll:true});
  }
  if(!results.childElementCount)results.append(node('p',query?'No matching SSH accounts.':'No SSH accounts available.'));

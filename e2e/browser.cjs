@@ -353,6 +353,24 @@ const {chromium}=require('playwright');
   await page.locator('#hostList .identity').click();await page.locator('#hostList .identity').click();
   await page.locator('#tabs').getByText(/Connected/).waitFor();assert.equal(await page.locator('#tabs .tab').count(),1);assert.equal(await page.locator('#toggleFiles').isEnabled(),true);
   const terminalSession=await page.evaluate(async()=>{const {state}=await import('/assets/workspace/state.mjs');return state.tabs.get(state.current).sessionId;});assert.ok(terminalSession);
+  await page.locator('#sessionPicker').click();
+  await page.locator('#sessionResults button[data-choice^="new:"]').click();
+  await page.locator('#tabs .tab').nth(1).getByText('Connected',{exact:true}).waitFor();
+  await page.locator('#tabs .tab').first().getByText('Connected',{exact:true}).waitFor();
+  const duplicate=await page.evaluate(async()=>{const {state}=await import('/assets/workspace/state.mjs');const [id,tab]=[...state.tabs.entries()][1];return {id,active:state.current,session:tab.sessionId};});
+  assert.ok(duplicate.session,'second SSH session must have a ready session ID');
+  assert.equal(duplicate.active,duplicate.id);
+  assert.notEqual(duplicate.session,terminalSession);
+  await page.keyboard.type("printf 'duplicate-shell-ok\\n'");await page.keyboard.press('Enter');
+  await page.waitForFunction(async()=>{const {state}=await import('/assets/workspace/state.mjs');const b=state.tabs.get(state.current).terminal.buffer.active;return Array.from({length:b.length},(_,i)=>b.getLine(i)?.translateToString(true)||'').some(l=>l.trim()==='duplicate-shell-ok');});
+  await page.screenshot({path:'browser-screenshots/duplicate-sessions.png'});
+  await page.locator('#toggleFiles').click();await page.locator('#files table').waitFor();
+  assert.equal(await page.evaluate(async()=>{const {state}=await import('/assets/workspace/state.mjs');return state.fileSession;}),duplicate.session);
+  await page.locator('#tabs .tab').first().locator('.tab-label').click();
+  assert.equal(await page.locator('[data-pane=files]').isVisible(),false);
+  assert.equal(await page.evaluate(async()=>{const {state}=await import('/assets/workspace/state.mjs');return state.tabs.get(state.current).sessionId;}),terminalSession);
+  await page.locator('#tabs .tab').last().locator('.close-tab').click();
+  assert.equal(await page.locator('#tabs .tab').count(),1);
   await page.locator('#hostMetrics').getByText('Linux',{exact:true}).waitFor({timeout:20000});await page.waitForFunction(async()=>{const {state}=await import('/assets/workspace/state.mjs');return Number.isFinite(state.tabs.get(state.current)?.telemetry?.cpu);},{},{timeout:25000});assert.ok(await page.evaluate(async()=>{const {state}=await import('/assets/workspace/state.mjs');return state.tabs.get(state.current).telemetry.memory.total>0;}));
   const otherContext=await browser.newContext();try{const other=await otherContext.newPage();await other.goto(base+'/');await other.locator('#username').fill('admin');await other.locator('#loginPassword').fill('Browser_Test_New_Password_1234');await other.locator('#loginForm button[type=submit]').click();await other.locator('#terminalArea').waitFor();const cross=await other.evaluate(async ({id,session})=>{try{const {GatewayAuth}=await import('/assets/shared/auth.mjs');await GatewayAuth.ready;await GatewayAuth.request('/api/sftp/list',{identity_id:id,session_id:session,path:'.'});return 'allowed';}catch(e){return e.message;}},{id:draft.id,session:terminalSession});assert.match(cross,/Connected terminal session required/,'another login cannot borrow a terminal session');}finally{await otherContext.close();}
   const mismatched=await page.evaluate(async id=>{try{const {GatewayAuth}=await import('/assets/shared/auth.mjs');await GatewayAuth.ready;await GatewayAuth.request('/api/sftp/list',{identity_id:id,session_id:'invalid-session',path:'.'});return 'allowed';}catch(e){return e.message;}},draft.id);assert.match(mismatched,/Connected terminal session required/);
@@ -458,6 +476,10 @@ const {chromium}=require('playwright');
   const row=page.locator('#files tr').filter({hasText:'browser-fixture-dir'});
   await row.getByRole('checkbox',{name:'Select browser-fixture-dir',exact:true}).check();await page.locator('#fileDelete').click();await page.getByRole('button',{name:'Confirm',exact:true}).click();
   await page.locator('#files table').waitFor();await page.locator('#files').getByRole('button',{name:/browser-fixture-dir/}).waitFor({state:'detached'});
+  // Xterm can reflow logical lines when the file split changes width. Read
+  // wrapped rows together rather than mistaking a visual wrap for lost history.
+  const hasHistory=async()=>{const {state}=await import('/assets/workspace/state.mjs'),buffer=state.tabs.get(state.current).terminal.buffer.normal;let logical='';for(let i=0;i<buffer.length;i++){const line=buffer.getLine(i);logical+=(line?.isWrapped?'':'\n')+(line?.translateToString(true)||'');}return logical.includes('browser-ssh-ok');};
+  await page.waitForFunction(hasHistory);
   const tabBefore=await page.evaluate(async()=>{const {state}=await import('/assets/workspace/state.mjs');return state.current;});
   await page.locator('.terminal-instance.active .xterm-helper-textarea').focus();
   await page.keyboard.type('exit');await page.keyboard.press('Enter');
@@ -467,10 +489,10 @@ const {chromium}=require('playwright');
   await page.locator('#tabs').getByText('Connected',{exact:true}).waitFor();
   const freshShell=await page.evaluate(async()=>{
    const {state}=await import('/assets/workspace/state.mjs'),tab=state.tabs.get(state.current);
-   const buffer=tab.terminal.buffer.active;
-   return {tab:state.current,session:tab.sessionId,oldOutput:Array.from({length:buffer.length},(_,index)=>buffer.getLine(index)?.translateToString(true)||'').join('\n').includes('browser-ssh-ok')};
+   return {tab:state.current,session:tab.sessionId};
   });
-  assert.equal(freshShell.tab,tabBefore);assert.notEqual(freshShell.session,terminalSession);assert.equal(freshShell.oldOutput,true);
+  assert.equal(freshShell.tab,tabBefore);assert.ok(freshShell.session);assert.notEqual(freshShell.session,terminalSession);
+  await page.waitForFunction(hasHistory);
   assert.equal(await page.locator('[data-pane=files]').isVisible(),false);
   await page.locator('#tabs .close-tab').click();await page.locator('#emptyTerminal').waitFor();assert.equal(await page.locator('#toggleFiles').isDisabled(),true);assert.equal(await page.locator('#hostMetrics').isVisible(),false);assert.equal(await page.locator('[data-pane=files]').isVisible(),false);await page.waitForFunction(async ({id,session})=>{try{const {GatewayAuth}=await import('/assets/shared/auth.mjs');await GatewayAuth.ready;await GatewayAuth.request('/api/sftp/list',{identity_id:id,session_id:session,path:'.'});return false;}catch(e){return /Connected terminal session required/.test(e.message);}},{id:draft.id,session:terminalSession});
   // A multi-account host expands without connecting, including disabled accounts.
