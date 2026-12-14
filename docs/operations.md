@@ -42,6 +42,8 @@ Open **Recovery** by the host name or **Open Recovery** from the failed terminal
 
 Pin a tested image digest/tag. Back up first, stop service, deploy candidate, then check both health endpoints, first login/session, representative host connect/SFTP, user/group permissions, MCP and optional approval paths. SQLite migrations run at startup. Do not downgrade against a migrated database; restore the matching pre-upgrade volume and image together. Treat existing queued/running/cancelling jobs as interrupted after restart; never blindly retry mutating commands.
 
+Reload the workspace after upgrading. The terminal runtime, stylesheet and fit addon share a content-derived URL revision so a cached previous build cannot be mixed with the new terminal bundle. Vendor asset responses are not stored.
+
 Breaking development migrations already shipped: MCP listener separated from Web; legacy standalone agent keys retired; account/group SSH grants authoritative; old leases/cached approvals/pending jobs invalidated on migration and standing reset to denied. Provider environment mode is retired and prior configurations are disabled until explicitly reviewed. Recreate explicit account access and lease, confirm provider settings.
 
 ## Administrator recovery
