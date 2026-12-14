@@ -95,6 +95,9 @@ test('access requests are bounded and isolated; only a human can resolve, and no
  const list=await send(webURL,'/api/access-requests',undefined,headers);
  assert.equal(list.status,200);
  assert.equal((await list.json())[0].id,ticket.request_id);
+ const inbox=await send(webURL,'/api/owner/inbox',undefined,headers);
+ assert.equal(inbox.status,200);
+ assert.deepEqual((await inbox.json()).access_requests.map(r=>r.id),[ticket.request_id]);
  const reviewed=await send(webURL,'/api/access-requests',resolution,headers);
  assert.equal(reviewed.status,200);
  assert.equal((await reviewed.json()).status,'reviewed');
@@ -119,4 +122,13 @@ test('access requests are bounded and isolated; only a human can resolve, and no
   assert.equal(response.status,200);
  }
  assert.match(denied(await call('request_access',input)),/limit reached/);
+ // A separately granted lease does not make the issuing owner an independent
+ // command approver. The actual HTTP decision endpoint must still reject.
+ adminAPI('POST','/api/leases',{agent_id:agent.id,identity_id:identity,minutes:5});
+ const command=data(await call('execute',{identity_id:identity,command:'systemctl restart example.service'}));
+ assert.equal(command.status,'pending_approval');
+ const commandInbox=await send(webURL,'/api/owner/inbox',undefined,headers);
+ assert.deepEqual((await commandInbox.json()).commands,[]);
+ assert.equal((await send(webURL,'/api/approvals',{job_id:command.job_id,approve:true},headers)).status,403);
+ assert.equal(db.prepare('SELECT status FROM jobs WHERE id=?').get(command.job_id).status,'pending');
 });
