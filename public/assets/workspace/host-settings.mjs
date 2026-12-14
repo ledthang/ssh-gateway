@@ -5,6 +5,7 @@ import {api,notice} from './state.mjs';
 const dialog=$('hostSettings'),form=$('hostShareForm'),recoveryForm=$('recoveryForm'),recoverySettings=$('recoverySettings');
 const labels=[['ssh:connect','Terminal',1],['sftp:read','Read files',2],['sftp:write','Write files',4],['mcp:call','MCP',8]];
 let context=null;
+const editor=$('shareEditor');
 const account=$('shareAccount'),recipient=$('shareRecipient');
 function selected(){const [subject_type,subject_id]=recipient.value.split(':');return {identity_id:Number(account.value),subject_type,subject_id:Number(subject_id)};}
 function error(message){$('hostSettingsStatus').textContent=message||'';}
@@ -107,7 +108,7 @@ function render(data){
  options(recipient,[...data.users.map(u=>['user:'+u.id,u.username+(u.kind==='service'?' (service account)':'')]),...data.groups.map(g=>['group:'+g.id,g.name+' (group)'])]);
  if([...account.options].some(o=>o.value===priorAccount))account.value=priorAccount;
  if([...recipient.options].some(o=>o.value===priorRecipient))recipient.value=priorRecipient;
- form.hidden=!data.identities.length||!recipient.options.length;
+ editor.hidden=!data.identities.length||!recipient.options.length;
  const root=$('hostShareRows');root.replaceChildren();
  if(!data.identities.length)root.append(node('p','No SSH accounts yet.'));
  else if(!data.grants.length)root.append(node('p','No shares. Ownership does not grant connection access.'));
@@ -118,7 +119,7 @@ function render(data){
   const description=node('span',(person?.username||person?.name||'Unavailable '+g.subject_type)+' · '+labels.filter(([, ,bit])=>g.capabilities&bit).map(([,label])=>label).join(', '));description.className='muted';
   const info=node('div');info.className='grow';info.append(name,description);
   const edit=node('button','Edit');edit.type='button';edit.disabled=!person;edit.dataset.unavailable=String(!person);edit.setAttribute('aria-label','Edit share for '+(person?.username||person?.name||'unavailable recipient'));
-  edit.onclick=()=>{account.value=String(g.identity_id);recipient.value=g.subject_type+':'+g.subject_id;sync();account.focus();};
+  edit.onclick=()=>{editor.open=true;account.value=String(g.identity_id);recipient.value=g.subject_type+':'+g.subject_id;sync();account.focus();};
   const revoke=node('button','Revoke');revoke.type='button';revoke.setAttribute('aria-label','Revoke share for '+(person?.username||person?.name||'unavailable recipient'));
   revoke.onclick=async()=>{const current=context;if(!current||current.busy)return;if(!await UI.confirm('Revoke this share?','Access depending on this share is revoked immediately.'))return;if(context!==current)return;await mutate(current,{identity_id:g.identity_id,subject_type:g.subject_type,subject_id:g.subject_id,enabled:false});};
   row.append(info,edit,revoke);root.append(row);
@@ -141,7 +142,7 @@ async function mutate(current,payload){
 export async function openHostSettings(host,refresh){
  if(dialog.open)return;
  const current={host,refresh,data:null,busy:false};context=current;
- $('hostSettingsTitle').textContent='Host Settings';$('hostSettingsOwner').textContent='';$('hostSettingsAddress').textContent='';$('hostShareRows').replaceChildren();form.hidden=true;error('Loading…');dialog.showModal();
+ $('hostSettingsTitle').textContent='Host Settings';$('hostSettingsOwner').textContent='';$('hostSettingsAddress').textContent='';$('hostShareRows').replaceChildren();editor.hidden=true;editor.open=false;error('Loading…');dialog.showModal();
  try{if(await fetchSettings(current))error('');}
  catch(e){if(context===current&&dialog.open)error(e.message);}
 }
@@ -164,4 +165,4 @@ recoveryForm.onsubmit=async event=>{
  finally{if(context===current&&dialog.open)busy(false);}
 };
 $('closeHostSettings').onclick=()=>dialog.close();
-dialog.addEventListener('close',()=>{context=null;recoverySettings.hidden=true;recoverySettings.open=false;recoveryForm.reset();credentials.replaceChildren();account.replaceChildren();recipient.replaceChildren();form.hidden=true;$('hostShareRows').replaceChildren();});
+dialog.addEventListener('close',()=>{context=null;recoverySettings.hidden=true;recoverySettings.open=false;recoveryForm.reset();credentials.replaceChildren();account.replaceChildren();recipient.replaceChildren();editor.hidden=true;editor.open=false;$('hostShareRows').replaceChildren();});

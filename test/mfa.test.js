@@ -16,6 +16,12 @@ test('administrator MFA gate, enrollment, replay and one-time recovery',async()=
   let bits=0,value=0,bytes=[];for(const char of secret){value=(value<<5)|'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(char);bits+=5;if(bits>=8){bytes.push((value>>>(bits-8))&255);bits-=8;}}
   const key=Buffer.from(bytes),step=Math.floor(Date.now()/30000),otp=hotp(key,step);
   const confirmed=await auth.apiHTTP(first.actor,'/api/auth/mfa/confirm',{otp});assert.equal(confirmed.recovery_codes.length,8);assert.equal(auth.stillActive(first.actor),false);
+  const promptLogin=(pass,otp)=>auth.login({headers:{}},{setHeader(){assert.fail('No cookie before MFA');}},{username:'admin',password:pass,prompt_mfa:true,otp},()=>assert.fail('No successful login before MFA'));
+  await assert.rejects(promptLogin('wrong'),/Invalid username/);
+  assert.deepEqual(await promptLogin(password),{factor_required:true});
+  await assert.rejects(promptLogin('wrong',confirmed.recovery_codes[0]),/Invalid username/);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM web_sessions').get().n,0);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM web_mfa_recovery').get().n,8);
   await assert.rejects(login(),/Invalid username/);await assert.rejects(login(otp),/Invalid username/);
   const second=await login(confirmed.recovery_codes[0]);assert.equal(second.result.user.mfa_enabled,true);assert.equal(auth.scope(second.actor,'hosts:manage'),true);
   await assert.rejects(login(confirmed.recovery_codes[0]),/Invalid username/);

@@ -7,3 +7,42 @@
 #discordFields .discord-option{display:flex;align-items:flex-start;gap:7px}
 #discordFields .discord-option input{flex:none;margin-top:3px}
 #discordFields .description{margin:2px 0}
+
+.account-security{border-block:1px solid var(--border);padding:18px 0;margin-bottom:24px}
+.account-security>div{display:flex;justify-content:space-between;align-items:center;gap:12px;min-height:46px;flex-wrap:wrap}
+.account-security a{padding-block:8px}
+#factorEnabled{color:var(--good)}
+#shareEditor,#recoverySettings{border-top:1px solid var(--border);padding-block:6px}
+#shareEditor summary,#recoverySettings summary{cursor:pointer;padding:8px 0;color:var(--accent)}
+#shareEditor .form-grid{margin-block:10px}
+#hostSettings #hostShareRows{margin-bottom:0}
+#hostSettings .host-share-row:last-child{border-bottom:0}
+.admin-editor [data-scopes]{grid-template-columns:repeat(2,minmax(0,1fr));gap:0 14px;margin:14px 0}
+.admin-editor [data-scopes] label{display:flex;align-items:center;gap:9px;min-height:50px;border-top:1px solid var(--border);font-size:13px;overflow-wrap:anywhere;cursor:pointer}
+.admin-editor [data-scopes] small{display:block;color:var(--muted);font:12px/1.5 ui-monospace,monospace}
+.admin-editor [data-scopes] input[type=checkbox]{flex:none;width:15px;height:15px;min-height:0;margin:0}
+@media(max-width:760px){
+ #userList table{display:block;width:100%;min-width:0}
+ #userList tr:first-child{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+ #userList .resource-row:not([hidden]){display:grid;grid-template-columns:minmax(0,1fr) auto;padding:10px;gap:4px 12px;border-bottom:1px solid var(--border)}
+ #userList .resource-row td{border:0;padding:0;white-space:normal;overflow-wrap:anywhere}
+ #userList td:nth-child(4){grid-area:1/2}
+ #userList td:nth-child(3){grid-column:1/-1;color:var(--muted)}
+ #userList td:nth-child(3)::before{content:'Groups: '}
+}
+@media(max-width:420px){
+ .admin-editor [data-scopes]{grid-template-columns:minmax(0,1fr)}
+}
+.approval-policy details summary{color:var(--accent);cursor:pointer;padding-block:8px}
+#activityTable table:has(.empty-row) tr:first-child{display:none}
+#activityTable table:has(.empty-row){min-width:0;width:100%}
+@media(max-width:760px){
+ #myKeys table{display:block;min-width:0;width:100%}
+ #myKeys tr:first-child{position:absolute;clip-path:inset(50%);height:1px;width:1px;overflow:hidden}
+ #myKeys tr:not(:first-child){display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 10px;align-items:center;padding:12px 0;border-bottom:1px solid var(--border)}
+ #myKeys td{padding:0;white-space:normal;overflow-wrap:anywhere;border:0}
+ #myKeys td:first-child{font-weight:600}
+ #myKeys td:nth-child(4){grid-area:1/2}
+ #myKeys td:nth-child(2){grid-column:1/-1;color:var(--muted)}
+ #myKeys td:nth-child(3)::before{content:'Expires ';color:var(--muted)}
+}
