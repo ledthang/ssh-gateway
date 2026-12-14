@@ -365,6 +365,17 @@ const {chromium}=require('playwright');
    db.prepare('DELETE FROM leases WHERE identity_id=?').run(inboxAccount);
    await readerPage.keyboard.press('Escape');
    await readerPage.locator('#ownerRequests').waitFor({state:'hidden'});
+   await readerPage.locator('.account-menu summary').click();
+   await readerPage.locator('#openRequests').click();
+   const restored=await readerPage.locator('#ownerRequests').evaluate(async dialog=>{
+    const closed=new Promise(resolve=>dialog.addEventListener('close',resolve,{once:true}));
+    dialog.close();
+    const atMenu=document.activeElement===document.querySelector('.account-menu summary');
+    document.getElementById('toggleExplorer').focus();
+    await closed;
+    return [atMenu,document.activeElement.id];
+   });
+   assert.deepEqual(restored,[true,'toggleExplorer']);
    db.prepare('DELETE FROM access_requests WHERE id=?').run(requestId);
    db.prepare('DELETE FROM identities WHERE id=?').run(inboxAccount);
    db.prepare('UPDATE hosts SET enabled=0 WHERE id=?').run(ownDraft);
