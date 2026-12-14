@@ -8,8 +8,8 @@ import {refreshSerialPort} from './serial.mjs';
 import {openRecovery} from './recovery.mjs';
 import {openHostSettings} from './host-settings.mjs';
 
-async function load(){
- const result=await api('/api/workspace/state');state.hosts=result.hosts;state.identities=result.identities;
+async function load({signal}={}){
+ const result=await api('/api/workspace/state',undefined,signal);state.hosts=result.hosts;state.identities=result.identities;
  const grant=result.enrollment,claim=$('claimServer');
  claim.hidden=!grant;
  claim.onclick=grant?async()=>{

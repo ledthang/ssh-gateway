@@ -149,7 +149,13 @@ async function copyDetails(field,command=false){
 $('copyConnectionFailure').onclick=()=>void copyDetails('connectionFailure');
 $('copyNativeSsh').onclick=()=>void copyDetails('nativeSshCommand',true);
 
+const READY_TIMEOUT_MS=30000;
+function stopDeadline(tab){
+ clearTimeout(tab.readyTimer);
+ tab.readyTimer=null;
+}
 function failTab(tab,stage,fromGateway=false){
+ stopDeadline(tab);
  if(!tab.failure||fromGateway&&!tab.failureFromGateway){
   tab.failure=connectionFailure(stage);tab.failureFromGateway=fromGateway;
   tab.terminal.writeln('\r\n\x1b[31m'+tab.failure.message+'\x1b[0m');
@@ -197,6 +203,9 @@ function tabTargetAvailable(tab){
 }
 
 async function connectTab(id,tab,reconnect=false){
+ stopDeadline(tab);
+ const controller=new AbortController();
+ tab.pendingRequest=controller;
  const attempt=Symbol('terminal attempt'),previous=tab.ws;
  tab.attempt=attempt;tab.ws={readyState:0,close:()=>{}};
  const live=()=>state.tabs.get(id)===tab&&tab.attempt===attempt;
@@ -214,7 +223,14 @@ async function connectTab(id,tab,reconnect=false){
   if(state.current===id&&state.view==='terminal')terminal.focus();
  }else terminal.writeln('\x1b[36mConnecting…\x1b[0m');
  try{
-  const ticket=await api('/api/terminal/ticket',{identity_id:tab.identity,cols:terminal.cols,rows:terminal.rows});
+  tab.readyTimer=setTimeout(()=>{
+   if(!live()||tab.status!=='Connecting')return;
+   tab.attempt=null;
+   controller.abort();
+   tab.ws.close();
+   failTab(tab,'ready_timeout');
+  },READY_TIMEOUT_MS);
+  const ticket=await api('/api/terminal/ticket',{identity_id:tab.identity,cols:terminal.cols,rows:terminal.rows},controller.signal);
   if(!live())return;
   if(!tabTargetAvailable(tab)){closeTab(id);return;}
   const protocol=location.protocol==='https:'?'wss:':'ws:';
@@ -228,7 +244,7 @@ async function connectTab(id,tab,reconnect=false){
     const data=JSON.parse(event.data);
     if(data.type==='data'&&['Connecting','Connected'].includes(tab.status))terminal.write(data.data);
     if(data.type==='ready'&&tab.status==='Connecting'){
-     tab.sessionId=data.session_id;tab.status='Connected';renderTabs();requestMetrics();
+     stopDeadline(tab);tab.sessionId=data.session_id;tab.status='Connected';renderTabs();requestMetrics();
      terminal.writeln(reconnect?'\r\n\x1b[32mConnected to a new SSH shell.\x1b[0m':'\r\n\x1b[32mConnected.\x1b[0m');
     }
     if(data.type==='telemetry'&&tab.status==='Connected'){
@@ -316,7 +332,10 @@ async function reconnectActive(){
  if(state.view!=='terminal'||!tab||tab.serial||tab.checkingAccess||!['Failed','Disconnected'].includes(tab.status))return;
  tab.checkingAccess=true;updateSelection();
  try{
-  await load();
+  const controller=new AbortController();
+  tab.pendingRequest=controller;
+  const timer=setTimeout(()=>controller.abort(),READY_TIMEOUT_MS);
+  try{await load({signal:controller.signal});}finally{clearTimeout(timer);}
   if(state.tabs.get(id)!==tab){notice('Connection settings or access changed. Select an available SSH account.',true);return;}
   if(state.current!==id||state.view!=='terminal')return;
   if(!tabTargetAvailable(tab)){closeTab(id);return;}
@@ -327,6 +346,7 @@ async function reconnectActive(){
 function closeTab(id){
  const tab=state.tabs.get(id);if(!tab)return;
  const wasActive=state.current===id;state.tabs.delete(id);
+ stopDeadline(tab);tab.pendingRequest?.abort();
  try{tab.cancelSerial?.();tab.ws.close();}catch{}
  tab.terminal.dispose();tab.container.remove();
  if(wasActive){state.current=null;state.selected=null;closeFiles();selectIdentity(null);if(state.tabs.size)activate(state.tabs.keys().next().value);else renderTabs();}else renderTabs();

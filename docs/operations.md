@@ -17,6 +17,8 @@ Restore to an empty private volume with original owner (UID 10001 in the image) 
 ## Terminal connection diagnostics
 
 A failed SSH terminal attempt reports a fixed message for a known stage: gateway admission/configuration, DNS, TCP connect, host trust, authentication or terminal startup/channel. Ambiguous handshake or socket failures remain unknown. A WebSocket that never opens is reported separately as a browser-to-gateway failure. Device-to-host reachability is not tested. Open **Details** on the failed tab to copy the fixed diagnostic, which excludes gateway logs, private paths, and credentials. **Copy SSH command** is available for valid metadata on the authorized connection; use your own SSH credential and an independently reachable network. Host-trust failures withhold the command and require independent fingerprint verification. These controls never reconnect or probe the host.
+The browser allows 30 seconds from ticket request to shell readiness, even if the WebSocket has already opened. Reconnect first rechecks access with its own 30-second limit. A timeout leaves the tab available for manual retry and discards input typed before readiness.
+
 
 A failed or disconnected tab remains open with its local scrollback. Selecting the account focuses an existing tab; use the plus picker’s New session choice to open an independent shell for the same account. The picker lists each open session separately. **Reconnect** rechecks the authorized account and destination and opens a **new shell** in the same tab; it does not resume the old process or replay keystrokes. Files stays closed until explicitly opened on the new connection. Closing the tab or refreshing the page discards its local scrollback.
 

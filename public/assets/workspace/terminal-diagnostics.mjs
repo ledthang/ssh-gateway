@@ -1,4 +1,5 @@
 const failures=new Map([
+ ['ready_timeout',['Connection timeout','The SSH shell was not ready within 30 seconds. Check the connection and select Reconnect.']],
  ['gateway',['Gateway','The gateway could not open this terminal connection.']],
  ['browser',['Browser to gateway','The browser could not open the terminal WebSocket.']],
  ['dns',['Name resolution','The gateway could not resolve the host name.']],
