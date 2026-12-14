@@ -619,7 +619,7 @@ test('standing access uses a distinct human decision for each exact command',asy
   const result=()=>tool({id:key.agent_id},'get_job',{job_id:first.job_id});
   assert.match(result().stderr,/SSH configuration/);
   assert.equal((await post('/api/grants',{...named,mode:'temporary'},reviewSession)).status,200);
-  assert.deepEqual(result(),{id:first.job_id,status:'failed',stdout:null,stderr:null,exit_code:null});
+  assert.deepEqual(result(),{id:first.job_id,status:'failed',result_availability:'unavailable',stdout:null,stderr:null,exit_code:null});
   assert.equal(db.prepare('SELECT status FROM jobs WHERE id=?').get(second.job_id).status,'denied');
   assert.throws(()=>request(key.agent_id,identity,'id'),/active lease/);
   assert.equal((await post('/api/grants',{...named,mode:'standing'},reviewSession)).status,200);
