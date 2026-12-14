@@ -88,9 +88,13 @@ test('provider requests are globally bounded and transport failures leave review
  const unblock=[];
  const {settings:s,save}=fixture(t,{},()=>new Promise(resolve=>unblock.push(resolve)));
  save(config);const a=s.query(s.settings(),[]),b=s.query(s.settings(),[]);
- assert.equal(await s.query(s.settings(),[]),null);assert.equal(unblock.length,2);
+ let busy=false;
+ assert.equal(await s.query(s.settings(),[],{onBusy:()=>{busy=true;}}),null);assert.equal(busy,true);
+ assert.match((await s.test()).error,/capacity is busy/);assert.equal(unblock.length,2);
  for(const release of unblock)release(new Response(null,{status:503}));
  assert.deepEqual(await Promise.all([a,b]),[null,null]);
+ busy=false;const next=s.query(s.settings(),[],{onBusy:()=>{busy=true;}});unblock[2](new Response(null,{status:503}));
+ assert.equal(await next,null);assert.equal(busy,false,'transport failure is not saturation');
 });
 
 test('native transport pins address, preserves TLS identity, never follows redirects and bounds body',async t=>{

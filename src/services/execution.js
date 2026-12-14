@@ -118,7 +118,7 @@ function describeApproval(job){
   if(config&&reviewer.unchanged(config))return {phase:'reviewer_in_progress',source:null,reason:'reviewer_processing'};
   const review=one('SELECT reason FROM command_reviews WHERE job_id=?',job.id);
   const reason=!review?'owner_required':review.reason==='provider_unavailable'?'reviewer_unavailable':
-   review.reason==='policy_changed'?'reviewer_decision_stale':'reviewer_referred';
+   review.reason==='provider_busy'?'reviewer_busy':review.reason==='policy_changed'?'reviewer_decision_stale':'reviewer_referred';
   return {phase:'waiting_for_owner',source:null,reason};
  }
  const known=approvalSources.has(job.approval_source);
@@ -136,11 +136,11 @@ async function reviewJob(id) {
   const shape=approval.candidateShape(j.command,t.username),binding=reviewBinding(j,t);
   if(!shape||!binding)return;
   activeReviews.set(id,config);
-  const reviewStarted=performance.now();
+  const reviewStarted=performance.now();let busy=false;
   const verdict=await reviewer.query(config,[
    {role:'system',content:approval.prompt},
    {role:'user',content:JSON.stringify({operation:shape})}
-  ]);
+  ],{onBusy:()=>{busy=true;}});
   const latency=Math.max(0,Math.round(performance.now()-reviewStarted));
   if(stopping)return;
   // Compare exact immutable job/principal/destination snapshot and live policy.
@@ -150,10 +150,11 @@ async function reviewJob(id) {
    const current=allowed(live.agent_id,live.identity_id);
    if(!reviewer.unchanged(config)||live.access_mode!=='temporary'||!validJob(live,current)||hardDenied(live.agent_id,live.identity_id,live.command)||manualApproval(live.agent_id,live.identity_id)||!aiCandidate(live.command,current.username)||reviewBinding(live,current)!==binding)return false;
    const wouldApprove=approval.autoAllow(verdict,config.protocol),auto=config.review_mode==='enforce'&&wouldApprove;
+   const reason=busy?'provider_busy':verdict?.reason??'provider_unavailable';
    const revision=approval.revisionFor(config.protocol);
-   exec('INSERT INTO command_reviews(job_id,policy_revision,settings_revision,binding,classification,risk_score,reason,auto_approved) VALUES(?,?,?,?,?,?,?,?)',id,revision,config.revision,binding,verdict?.classification??'unknown',verdict?.risk_score??null,verdict?.reason??'provider_unavailable',auto?1:0);
+   exec('INSERT INTO command_reviews(job_id,policy_revision,settings_revision,binding,classification,risk_score,reason,auto_approved) VALUES(?,?,?,?,?,?,?,?)',id,revision,config.revision,binding,verdict?.classification??'unknown',verdict?.risk_score??null,reason,auto?1:0);
    audit('ai-reviewer',auto?'approval.allow':'approval.review',id);
-   audit('ai-reviewer','approval.classifier',JSON.stringify({job:id,policy:revision,settings:config.revision,protocol:config.protocol,mode:config.review_mode,model:config.model,classification:verdict?.classification??'unknown',score:verdict?.risk_score??null,reason:verdict?.reason??'provider_unavailable',would_approve:wouldApprove,latency_ms:latency,...(config.protocol==='systemone'&&verdict?.signals?{signals:verdict.signals}:{})}));
+   audit('ai-reviewer','approval.classifier',JSON.stringify({job:id,policy:revision,settings:config.revision,protocol:config.protocol,mode:config.review_mode,model:config.model,classification:verdict?.classification??'unknown',score:verdict?.risk_score??null,reason,would_approve:wouldApprove,latency_ms:latency,...(config.protocol==='systemone'&&verdict?.signals?{signals:verdict.signals}:{})}));
    if(!auto)return false;
    return exec("UPDATE jobs SET status='queued',approval_source='ai_reviewer' WHERE id=? AND status='pending'",id).changes===1;
   });
