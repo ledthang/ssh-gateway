@@ -13,6 +13,7 @@ function visibleEntries(entries,filter,sort,showHidden=false){
   const byName=()=>a.name.localeCompare(b.name);
   switch(sort){
    case 'size':return b.size-a.size||byName();
+   case 'size-asc':return a.size-b.size||byName();
    case 'modified':return b.mtime-a.mtime||byName();
    case 'name-desc':return b.name.localeCompare(a.name);
    default:return byName();
