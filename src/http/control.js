@@ -26,6 +26,7 @@ function isGrowth(path,data){
  if(['/api/toggle','/api/users/update','/api/users/grant','/api/hosts/share','/api/groups/member'].includes(path)&&data.enabled===false)return false;
  if(path==='/api/grants'&&(data.mode==='denied'||data.enabled===false))return false;
  if(path==='/api/approvals'&&data.approve!==true)return false;
+ if(path==='/api/access-requests'&&data.decision==='denied')return false;
  if(path==='/api/settings/discord/link'&&data.action==='unlink')return false;
  if(path==='/api/settings/discord'&&data.enabled===false||path==='/api/settings/reviewer'&&data.mode==='disabled')return false;
  if(path==='/api/command-policy/deny'&&data.enabled===true)return false;

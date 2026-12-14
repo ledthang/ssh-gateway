@@ -1,5 +1,6 @@
 'use strict';
 const path=require('node:path');
+const {createLease}=require('../access/leases');
 const {createHostLifecycle}=require('../services/host-lifecycle');
 function createAdminAPI({one,many,exec,audit,transaction,uuid,hash,err,str,num,webAuth,managed,target,activeAgent,allowed,humanAdmin,reviewOwner,destinationBinding,validJob,executionPolicies,clearStanding,revoke,revokeLease,invalidCommand,hardDenied,manualApproval,approvalReuseOptions,running,terminate,execute,cancelJob,revokeConsole,getWebFeatures,retention}){
 const lifecycle=createHostLifecycle({one,many,exec,audit,transaction,str,num,err,managed,clearStanding,revoke,revokeConsole,getWebFeatures});
@@ -110,12 +111,7 @@ function dispatch(method,route,d,actor,source){
   audit(actor,'toggle.'+d.type,id);return{ok:true};
  }
  if(route==='/api/leases'){
-  const a=num(d.agent_id),i=num(d.identity_id),mins=num(d.minutes,1,240);
-  if(allowed(a,i)?.mode!=='temporary')err('Temporary grant required',403);
-  if(one('SELECT COUNT(*) n FROM leases WHERE agent_id=? AND identity_id=? AND revoked=0 AND expires>?',a,i,Date.now()).n>=16||one('SELECT COUNT(*) n FROM leases').n>=50000)err('Lease metadata capacity reached',429);
-  const id=uuid(),expires=Date.now()+mins*60000;
-  exec('INSERT INTO leases(id,agent_id,identity_id,expires) VALUES(?,?,?,?)',id,a,i,expires);
-  audit(actor,'lease.create',id);return{id,expires};
+  return createLease({one,exec,audit,allowed:(a,i)=>allowed(a,i)?.mode==='temporary'},actor,d.agent_id,d.identity_id,d.minutes);
  }
  if(route==='/api/leases/revoke'){
   const id=str(d.id,80),l=one('SELECT * FROM leases WHERE id=?',id);if(!l)err('Lease missing',404);

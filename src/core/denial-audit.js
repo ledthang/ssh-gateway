@@ -8,7 +8,7 @@ const routes=new Map([
  ['/api/console/execute','identity_id'],['/api/console/cancel','job_id'],['/api/hosts/settings','host_id'],['/api/hosts/recovery','host_id'],['/api/hosts/recovery/console','host_id'],
  ['/api/hosts/share','identity_id'],['/api/users/grant','identity_id'],['/api/hosts/transfer','id'],['/api/hosts/update','id'],['/api/hosts/archive','id'],['/api/identities/archive','id'],['/api/toggle','id'],
  ['/api/managed-ssh/generate','host_id'],['/api/managed-ssh/details','id'],['/api/managed-ssh/scan','id'],['/api/managed-ssh/pin','id'],['/api/managed-ssh/test','id'],['/api/managed-ssh/activate','id'],['/api/managed-ssh/rotate','id'],['/api/managed-ssh/revoke','id'],['/api/managed-ssh/cancel-rotation','id'],['/api/managed-ssh/regenerate','id'],
- ['/api/approvals','job_id'],['/api/access-requests','id'],['/api/keys/revoke','id'],['/api/keys/create','user_id'],['/api/users/update','id'],['/api/users/reset','id'],['/api/groups/member','user_id'],['/api/jobs/cancel','job_id'],['/api/leases/revoke','id'],
+ ['/api/approvals','job_id'],['/api/access-requests','request_id'],['/api/keys/revoke','id'],['/api/keys/create','user_id'],['/api/users/update','id'],['/api/users/reset','id'],['/api/groups/member','user_id'],['/api/jobs/cancel','job_id'],['/api/leases/revoke','id'],
  ['/api/state',null],['/api/workspace/state',null],['/api/owner/inbox',null],['/api/hosts',null],['/api/users',null],['/api/groups',null]
 ]);
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

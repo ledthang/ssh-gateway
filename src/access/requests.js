@@ -1,5 +1,6 @@
 'use strict';
 const {rollbackAndThrow}=require('../core/storage');
+const {createLease}=require('./leases');
 
 const {randomUUID}=require('node:crypto');
 const {canResolveAccess,accessReviewer}=require('../approval/owner-inbox');
@@ -12,20 +13,37 @@ function validate(input,keys){
   fail('Invalid access request fields');
 }
 function install({db,one,webAuth,exec,audit,allowed,admit=()=>{}}){
- db.exec(`CREATE TABLE IF NOT EXISTS access_requests(
+ const schema=`CREATE TABLE IF NOT EXISTS access_requests(
   id TEXT PRIMARY KEY,agent_id INTEGER NOT NULL,identity_id INTEGER NOT NULL,
   minutes INTEGER NOT NULL,purpose TEXT NOT NULL,created INTEGER NOT NULL,expires INTEGER NOT NULL,
-  status TEXT NOT NULL CHECK(status IN ('pending','reviewed','dismissed','expired','revoked'))
- );
- CREATE INDEX IF NOT EXISTS access_requests_agent_created ON access_requests(agent_id,created);
- CREATE UNIQUE INDEX IF NOT EXISTS access_requests_pending_pair ON access_requests(agent_id,identity_id) WHERE status='pending';`);
+  status TEXT NOT NULL CHECK(status IN ('pending','approved','denied','reviewed','dismissed','expired','revoked')),
+  lease_id TEXT, CHECK(status<>'approved' OR lease_id IS NOT NULL)
+ );`;
+ // Preserve historical acknowledgments without inventing a lease or approval.
+ transaction(()=>{
+  db.exec(schema);
+  if(!db.prepare('PRAGMA table_info(access_requests)').all().some(c=>c.name==='lease_id')){
+   db.exec('ALTER TABLE access_requests RENAME TO access_requests_legacy');
+   db.exec(schema);
+   db.exec('INSERT INTO access_requests(id,agent_id,identity_id,minutes,purpose,created,expires,status) SELECT id,agent_id,identity_id,minutes,purpose,created,expires,status FROM access_requests_legacy');
+   db.exec('DROP TABLE access_requests_legacy');
+  }
+  db.exec("CREATE INDEX IF NOT EXISTS access_requests_agent_created ON access_requests(agent_id,created); CREATE UNIQUE INDEX IF NOT EXISTS access_requests_pending_pair ON access_requests(agent_id,identity_id) WHERE status='pending';");
+ });
  function transaction(fn){
   db.exec('BEGIN IMMEDIATE');
   try{const value=fn();db.exec('COMMIT');return value;}
   catch(e){rollbackAndThrow(db,e);}
  }
  function expire(now){exec("UPDATE access_requests SET status='expired' WHERE status='pending' AND expires<=?",now);}
- function view(row){return {request_id:row.id,identity_id:row.identity_id,minutes:row.minutes,purpose:row.purpose,status:row.status,created:row.created,expires:row.expires};}
+ function view(row){
+  const result={request_id:row.id,identity_id:row.identity_id,minutes:row.minutes,purpose:row.purpose,status:row.status,created:row.created,expires:row.expires};
+  if(row.status==='approved'){
+   const lease=one('SELECT expires,revoked FROM leases WHERE id=? AND agent_id=? AND identity_id=?',row.lease_id,row.agent_id,row.identity_id);
+   return {...result,lease_expires:lease?.expires??null,lease_active:!!lease&&!lease.revoked&&lease.expires>Date.now()};
+  }
+  return result;
+ }
  function submit(agent,input){
   validate(input,['identity_id','minutes','purpose']);
   const {identity_id:id,minutes,purpose}=input;
@@ -48,7 +66,7 @@ function install({db,one,webAuth,exec,audit,allowed,admit=()=>{}}){
       one("SELECT COUNT(*) n FROM access_requests WHERE status='pending'").n>=200||one('SELECT COUNT(*) n FROM access_requests').n>=10000)
     fail('Access request limit reached',429);
    const request={id:randomUUID(),identity_id:id,minutes,purpose,created:now,expires:now+ttl,status:'pending'};
-   exec('INSERT INTO access_requests VALUES(?,?,?,?,?,?,?,?)',request.id,agent,id,minutes,purpose,now,request.expires,request.status);
+   exec('INSERT INTO access_requests(id,agent_id,identity_id,minutes,purpose,created,expires,status) VALUES(?,?,?,?,?,?,?,?)',request.id,agent,id,minutes,purpose,now,request.expires,request.status);
    audit('agent:'+agent,'access.request',request.id);
    return view(request);
   });
@@ -62,17 +80,22 @@ function install({db,one,webAuth,exec,audit,allowed,admit=()=>{}}){
   return view(row);
  }
  function resolve(actor,input){
-  validate(input,['request_id','decision']);
-  const {request_id:id,decision}=input;
-  if(!idPattern.test(typeof id==='string'?id:'')||!['reviewed','dismissed'].includes(decision))fail('Invalid access request resolution');
-  expire(Date.now());
+  validate(input,['request_id','decision','minutes']);
+  const {request_id:id,decision,minutes}=input;
+  if(!idPattern.test(typeof id==='string'?id:'')||!['approved','denied'].includes(decision)||
+     (decision==='approved'?(!Number.isInteger(minutes)||minutes<1||minutes>240):minutes!==undefined))
+   fail('Invalid access request resolution');
+  if(decision==='approved')admit();
   return transaction(()=>{
    const row=one('SELECT * FROM access_requests WHERE id=?',id);
    if(!row||!canResolveAccess({one,webAuth},actor,id)||!allowed(row.agent_id,row.identity_id))fail('Access request is no longer pending',409);
-   const result=exec("UPDATE access_requests SET status=? WHERE id=? AND status='pending' AND expires>?",decision,id,Date.now());
+   if(decision==='approved'&&minutes>row.minutes)fail('Duration cannot exceed the requested access');
+   const actorName='user:'+actor.id;
+   const lease=decision==='approved'?createLease({one,exec,audit,allowed},actorName,row.agent_id,row.identity_id,minutes):null;
+   const result=exec("UPDATE access_requests SET status=?,lease_id=? WHERE id=? AND status='pending' AND expires>?",decision,lease?.id??null,id,Date.now());
    if(result.changes!==1)fail('Access request is no longer pending',409);
-   audit('user:'+actor.id,'access.request.'+decision,id);
-   return view({...row,status:decision});
+   audit(actorName,'access.request.'+decision,id);
+   return view({...row,status:decision,lease_id:lease?.id??null});
   });
  }
  function revoke(agent,identity){

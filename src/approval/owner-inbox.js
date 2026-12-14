@@ -13,9 +13,9 @@ const commandEligible=` JOIN identities i ON i.id=r.identity_id AND i.enabled=1 
    AND ${commandReviewerPrincipal}
    AND NOT EXISTS(SELECT 1 FROM web_keys other WHERE other.agent_id=k.agent_id AND other.id<>k.id) `;
 
-// Lease requests are notifications, not authorization decisions. A host owner
-// may acknowledge requests from their own key or a key they issued. The
-// command-review predicate above remains exclusive to command approvals.
+// A human host owner may grant a bounded temporary lease to an already
+// assigned identity, including a key they own or issued. Command approvals
+// are a separate decision and use the stricter predicate above.
 const accessRoute=` JOIN identities i ON i.id=r.identity_id AND i.enabled=1 AND i.archived=0
   JOIN hosts h ON h.id=i.host_id AND h.enabled=1 AND h.archived=0 AND h.suspended=0
   JOIN host_ownership o ON o.host_id=h.id AND o.assigned_at<=r.created
