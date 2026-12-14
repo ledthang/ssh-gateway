@@ -122,9 +122,12 @@ test('Discord decision settings isolate legacy notices and bind one-shot DMs to 
   const ownerHeaders=await ownerSession(recovery[0]);
   exec('INSERT INTO host_ownership(host_id,owner_id,assigned_at) VALUES(?,?,?)',host,owner,Date.now()-5000);
   exec("INSERT INTO review_key_issuers(key_id,agent_id,recipient_id,issuer_id) SELECT id,agent_id,user_id,? FROM web_keys WHERE agent_id=?",owner,agent.agent_id);
-  assert.equal((await post(route,{enabled:true,revision:2,guild_id:guild,channel_id:channel,approvers:[{discord_id:person,username:'admin'},{discord_id:ownerDiscord,username:'fixture-owner'}],disclose:[command],disclose_destination:true,dm_approvals:true},headers)).status,200);
+  assert.equal((await post(route,{enabled:true,revision:2,guild_id:guild,channel_id:channel,approvers:[{discord_id:person,username:'admin'},{discord_id:ownerDiscord,username:'fixture-owner'}],disclose:[command],disclose_destination:true,dm_approvals:true,command_mode:'all',lease_approvals:true},headers)).status,200);
   const approved=request(agent.agent_id,identity,command).job_id;
   const denied=request(agent.agent_id,identity,command).job_id;
+  const broad=request(agent.agent_id,identity,'systemctl status example.service --no-pager').job_id;
+  const leaseId='33333333-4444-4555-8666-777777777777',leaseCreated=Date.now();
+  exec("INSERT INTO access_requests(id,agent_id,identity_id,minutes,purpose,created,expires,status) VALUES(?,?,?,?,?,?,?,'pending')",leaseId,agent.agent_id,identity,15,'diagnostics',leaseCreated,leaseCreated+60000);
   // Advance only the notification fixture; do not mutate the bound request.
   await discordService.tick();
   socket.emit('message',JSON.stringify({op:0,t:'READY',d:{user:{id:bot,bot:true}}}));
@@ -139,18 +142,32 @@ test('Discord decision settings isolate legacy notices and bind one-shot DMs to 
   assert.equal((await post(linkRoute,{action:'confirm',code},ownerHeaders)).status,409);
   await new Promise(resolve=>setTimeout(resolve,3100));
   await discordService.tick();
-  assert.equal(dmMessages.length,2);
-  const click=(id,action)=>{
-   const notice=dmMessages.find(v=>v.body.content.includes(id));
+  assert.equal(dmMessages.length,4);
+  assert.ok(dmMessages.some(v=>v.body.content.includes('systemctl status example.service --no-pager')));
+  assert.ok(dmMessages.some(v=>v.body.content.includes(leaseId)&&v.body.content.includes('Duration: 15 minutes')));
+  const click=(id,action,actor=ownerDiscord)=>{
+   const notice=dmMessages.find(v=>v.body.content.includes(id.replace(/^lease:/,'')));
    assert.ok(notice.body.content.includes('operator@192.0.2.10:22'));
-   socket.emit('message',JSON.stringify({op:0,t:'INTERACTION_CREATE',d:{type:3,id:'100000000000000099',token:'synthetic.discord.fixture.interaction',application_id:bot,user:{id:ownerDiscord},channel_id:dm,message:{id:notice.id,author:{id:bot}},data:{custom_id:'sg:'+action+':'+id}}}));
+   socket.emit('message',JSON.stringify({op:0,t:'INTERACTION_CREATE',d:{type:3,id:'100000000000000099',token:'synthetic.discord.fixture.interaction',application_id:bot,user:{id:actor},channel_id:dm,message:{id:notice.id,author:{id:bot}},data:{custom_id:'sg:'+action+':'+id}}}));
   };
-  click(approved,'a');click(approved,'a');click(denied,'d');
+  click('lease:'+leaseId,'a',person);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(one('SELECT status FROM access_requests WHERE id=?',leaseId).status,'pending');
+  const beforeLeases=one('SELECT count(*) n FROM leases').n;
+  click(approved,'a');click(approved,'a');click(denied,'d');click(broad,'d');click('lease:'+leaseId,'a');click('lease:'+leaseId,'a');
   await new Promise(resolve=>setImmediate(resolve));
   assert.deepEqual({...one('SELECT status,approval_user,approval_source FROM jobs WHERE id=?',approved)},{status:'failed',approval_user:owner,approval_source:'human_discord'},'valid decision dispatches once; fixture SSH key is absent');
   assert.deepEqual({...one('SELECT status,approval_user,approval_source FROM jobs WHERE id=?',denied)},{status:'denied',approval_user:owner,approval_source:'human_discord'});
   assert.equal(one("SELECT count(*) n FROM audit WHERE action='approval.discord.queued' AND actor=? AND target=?",'user:'+owner,approved).n,1);
   assert.equal(one('SELECT count(*) n FROM command_grants').n,0);
+  assert.equal(one('SELECT status FROM jobs WHERE id=?',broad).status,'denied');
+  const granted=one('SELECT status,lease_id FROM access_requests WHERE id=?',leaseId);
+  assert.equal(granted.status,'approved');
+  assert.equal(one('SELECT count(*) n FROM leases').n,beforeLeases+1);
+  const grantedLease=one('SELECT * FROM leases WHERE id=?',granted.lease_id);
+  assert.equal(grantedLease.agent_id,agent.agent_id);assert.equal(grantedLease.identity_id,identity);
+  assert.ok(grantedLease.expires>Date.now()+14*60000&&grantedLease.expires<=Date.now()+15*60000);
+  assert.equal(one("SELECT count(*) n FROM audit WHERE action='access.request.discord.approved' AND actor=? AND target=?",'user:'+owner,leaseId).n,1);
 
  }finally{await server.shutdown();if(server.listening)await new Promise(resolve=>server.close(resolve));db.close();fs.rmSync(dir,{recursive:true,force:true});}
 });
