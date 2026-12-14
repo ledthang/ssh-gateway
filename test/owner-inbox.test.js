@@ -48,10 +48,17 @@ test('owner inbox filters by live ownership, key provenance, effective access an
  const expected={host:'fixture',account:'operator',requester:'worker',created:now,expires:end};
  const full={commands:[{...expected,id:'job',command:'fixture',address:'example.com',port:22,key:'fixture',mode:'temporary',approval_phase:'waiting_for_owner',reuse_options:null}],access_requests:[{...expected,id:'request',minutes:5,purpose:'other'}]};
  assert.deepEqual(inbox(owner),full);
- // Issuing the requesting key excludes command approval, not lease review.
+ // A human owner may review a service key they issued, but not a human key they issued.
  exec('UPDATE review_key_issuers SET issuer_id=? WHERE key_id=?',owner.id,key.id);
+ assert.deepEqual(inbox(owner),full);
+ assert.equal(auth.reviewOwner(agent,1,owner.id,now),true);
+ assert.ok(auth.validJob(approved,target));
+ // Changing only the synthetic recipient kind exercises the human restriction.
+ db.exec("UPDATE web_users SET kind='human' WHERE id=3");
  assert.deepEqual(inbox(owner),{commands:[],access_requests:full.access_requests});
  assert.equal(auth.reviewOwner(agent,1,owner.id,now),false);
+ assert.equal(auth.validJob(approved,target),false);
+ db.exec("UPDATE web_users SET kind='service' WHERE id=3");
  exec('UPDATE review_key_issuers SET issuer_id=? WHERE key_id=?',admin.id,key.id);
  assert.deepEqual(inbox(owner),full);
  db.exec("UPDATE leases SET revoked=1");

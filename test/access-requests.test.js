@@ -122,13 +122,21 @@ test('access requests are bounded and isolated; only a human can resolve, and no
   assert.equal(response.status,200);
  }
  assert.match(denied(await call('request_access',input)),/limit reached/);
- // A separately granted lease does not make the issuing owner an independent
- // command approver. The actual HTTP decision endpoint must still reject.
+ // A service key's human issuer can review it as the host owner, but
+ // the service key itself cannot approve and lease review alone never executes.
  adminAPI('POST','/api/leases',{agent_id:agent.id,identity_id:identity,minutes:5});
  const command=data(await call('execute',{identity_id:identity,command:'systemctl restart example.service'}));
  assert.equal(command.status,'pending_approval');
  const commandInbox=await send(webURL,'/api/owner/inbox',undefined,headers);
- assert.deepEqual((await commandInbox.json()).commands,[]);
- assert.equal((await send(webURL,'/api/approvals',{job_id:command.job_id,approve:true},headers)).status,403);
+ assert.deepEqual((await commandInbox.json()).commands.map(r=>r.id),[command.job_id]);
+ const decision={job_id:command.job_id,approve:true};
+ assert.equal((await send(webURL,'/api/approvals',decision,authHeader(agent.token))).status,403);
+ assert.equal((await send(webURL,'/api/approvals',decision,adminHeaders)).status,403);
  assert.equal(db.prepare('SELECT status FROM jobs WHERE id=?').get(command.job_id).status,'pending');
+ assert.equal((await send(webURL,'/api/approvals',decision,headers)).status,200);
+ const approved=db.prepare('SELECT status,approval_user,approval_source FROM jobs WHERE id=?').get(command.job_id);
+ assert.equal(approved.approval_user,ownerId);
+ assert.equal(approved.approval_source,'human_webui');
+ assert.ok(['queued','running','failed'].includes(approved.status));
+ assert.equal((await send(webURL,'/api/approvals',decision,headers)).status,404);
 });

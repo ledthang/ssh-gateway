@@ -31,7 +31,7 @@ integration.install=options=>{bridge=options;discordService=install({...options,
 const log=console.log;let bootstrap;
 console.log=(...args)=>{const line=args.join(' ');if(line.startsWith('Password: '))bootstrap=line.slice(10);};
 const {server,db,adminAPI,request}=require('../server');console.log=log;integration.install=install;
-test('Discord decision settings isolate legacy notices and bind one-shot DMs to an independent owner',async()=>{
+test('Discord decision settings isolate legacy notices and bind one-shot DMs to the eligible service key issuer and owner',async()=>{
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const base='http://127.0.0.1:'+server.address().port,route='/api/settings/discord';
  const get=(path,headers)=>fetch(base+path,{headers});
@@ -102,8 +102,7 @@ test('Discord decision settings isolate legacy notices and bind one-shot DMs to 
   await discordService.tick();
   assert.deepEqual(new Set(retired),new Set(['/channels/'+channel+'/messages/100000000000000005','/channels/'+channel+'/messages/100000000000000006']));
   assert.equal((await (await get(route,headers)).json()).cleanup_pending,0);
-  // Switch the synthetic host to an independent human owner, not the
-  // requesting API key recipient or the administrator who issued it.
+  // Assign the synthetic host to a human owner who also issued the service key.
   const ownerPassword='Synthetic-pairing-owner-27';
   const {hashPassword}=require('../src/auth/identity'),{hotp}=require('../src/auth/mfa');
   const owner=Number(exec("INSERT INTO web_users(username,password,kind,role,enabled,must_change) VALUES('fixture-owner',?,'human','operator',1,0)",hashPassword(ownerPassword)).lastInsertRowid);
@@ -122,7 +121,7 @@ test('Discord decision settings isolate legacy notices and bind one-shot DMs to 
   const recovery=(await (await post('/api/auth/mfa/confirm',{otp},noMfa)).json()).recovery_codes;
   const ownerHeaders=await ownerSession(recovery[0]);
   exec('INSERT INTO host_ownership(host_id,owner_id,assigned_at) VALUES(?,?,?)',host,owner,Date.now()-5000);
-  exec("INSERT INTO review_key_issuers(key_id,agent_id,recipient_id,issuer_id) SELECT id,agent_id,user_id,1 FROM web_keys WHERE agent_id=?",agent.agent_id);
+  exec("INSERT INTO review_key_issuers(key_id,agent_id,recipient_id,issuer_id) SELECT id,agent_id,user_id,? FROM web_keys WHERE agent_id=?",owner,agent.agent_id);
   assert.equal((await post(route,{enabled:true,revision:2,guild_id:guild,channel_id:channel,approvers:[{discord_id:person,username:'admin'},{discord_id:ownerDiscord,username:'fixture-owner'}],disclose:[command],disclose_destination:true,dm_approvals:true},headers)).status,200);
   const approved=request(agent.agent_id,identity,command).job_id;
   const denied=request(agent.agent_id,identity,command).job_id;
