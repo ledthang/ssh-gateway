@@ -35,7 +35,8 @@ function tool(a,name,args){
   if(!j)err('Job not found',404);
   const redact=retention.failed()||!validJob(j,allowed(a.id,j.identity_id))||j.status==='revoked';
   const {id,status,stdout,stderr,exit_code}=j;
-  const result_availability=redact?'unavailable':['pending','queued','running','cancelling'].includes(status)?'pending':stdout!=null||stderr!=null||exit_code!=null?'available':'unavailable';
+  const waiting=status==='pending'&&!retention.failed()&&validJob(j,allowed(a.id,j.identity_id),false);
+  const result_availability=waiting?'pending':redact?'unavailable':['queued','running','cancelling'].includes(status)?'pending':stdout!=null||stderr!=null||exit_code!=null?'available':'unavailable';
   return {id,status,result_availability,stdout:redact?null:stdout,stderr:redact?null:stderr,exit_code:redact?null:exit_code,...(name==='get_approval_status'?{approval:describeApproval(j)}:{})};
  }
  err('Tool not found',404);
