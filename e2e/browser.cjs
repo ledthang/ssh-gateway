@@ -696,7 +696,7 @@ const {chromium}=require('playwright');
    const disclosure=hostGroup.locator('summary');
    await disclosure.waitFor();
    assert.equal(await hostGroup.locator('.identity').count(),2);
-   assert.equal(await hostGroup.getByRole('button',{name:'fixture-disabled',exact:true}).isDisabled(),true);
+   assert.equal(await hostGroup.getByRole('button',{name:'New SSH connection: example-host / fixture-disabled',exact:true}).isDisabled(),true);
    await disclosure.focus();await page.keyboard.press('Enter');
    assert.equal(await hostGroup.locator('.identity:visible').count(),0);
    for(const width of [1440,390]){
