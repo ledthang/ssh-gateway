@@ -70,7 +70,7 @@ Page markup lives in `login.html`, `app.html` and `ui.html`. Shared auth, dialog
 
 ## Authentication and settings
 
-Show a password-only sign-in form first. A native modal asks enrolled users for an authenticator code, with an explicit switch to recovery. Optional enrollment starts under My account. Keep mandatory administrator setup gated. Offer a local QR code with a manual fallback, then a one-time numbered list of recovery codes. Separate account security from API keys. Show readable permission names with their scope strings. Host owners see existing grants before opening Manage access. Keep the approval policy summary visible above the expandable rules.
+Show a password-only sign-in form first. A native modal asks enrolled users for an authenticator code, with an explicit switch to recovery. Optional enrollment starts under My account. Keep mandatory administrator setup gated. Offer a local QR code with a manual fallback, then a one-time numbered list of recovery codes. Separate account security from API keys. Show readable permission names with their scope strings. Host owners see existing grants before opening Manage access. Keep the approval policy summary visible above the expandable rules. After factor acceptance, retry only the session check. Expired or exhausted enrollment returns to password confirmation and clears the QR code and setup key.
 
 ## Contextual actions
 
