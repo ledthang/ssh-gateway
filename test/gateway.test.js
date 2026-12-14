@@ -168,13 +168,14 @@ test('Web and MCP listeners reject cross-surface requests and use separate crede
 
 test('AI auto-approval is scoped to exact bounded read-only commands',async()=>{
  const http=require('node:http');
- let decision='allow',providerCalls=0;
+ let decision='allow',providerCalls=0;const held=[];
  const ai=http.createServer(async(req,res)=>{
   providerCalls++;
   const chunks=[];for await(const chunk of req)chunks.push(chunk);
   const input=JSON.parse(Buffer.concat(chunks)).messages[1].content;
   assert.ok(!input.includes('sshd.service'),'provider receives operation shape only');
   if(decision==='failure'){res.writeHead(503);res.end();return;}
+  if(decision==='hold'){held.push(res);return;}
   res.writeHead(200,{'content-type':'application/json'});
   res.end(JSON.stringify({choices:[{finish_reason:'stop',message:{role:'assistant',content:JSON.stringify(decision==='allow'?{classification:'safe',risk_score:10,reason:'read_only'}:{classification:'unknown',risk_score:100,reason:'uncertain'})}}]}));
  });
@@ -211,6 +212,17 @@ test('AI auto-approval is scoped to exact bounded read-only commands',async()=>{
   const failed=request(a.id,i,'systemctl is-enabled example.service');
   for(let n=0;n<30&&approvalFor(failed).phase==='reviewer_in_progress';n++)await new Promise(resolve=>setTimeout(resolve,20));
   assert.deepEqual(approvalFor(failed),{phase:'waiting_for_owner',source:null,reason:'reviewer_unavailable'});
+  decision='hold';
+  const heldA=request(a.id,i,'systemctl is-enabled fixture-one.service');
+  const heldB=request(a.id,i,'systemctl is-enabled fixture-two.service');
+  const busyJob=request(a.id,i,'systemctl is-enabled fixture-three.service');
+  for(let n=0;n<30&&(held.length<2||approvalFor(busyJob).phase==='reviewer_in_progress');n++)await new Promise(resolve=>setTimeout(resolve,20));
+  assert.equal(held.length,2);assert.deepEqual(approvalFor(busyJob),{phase:'waiting_for_owner',source:null,reason:'reviewer_busy'});
+  assert.equal(db.prepare('SELECT reason FROM command_reviews WHERE job_id=?').get(busyJob.job_id).reason,'provider_busy');
+  assert.match((await fixtureReviewer.test()).error,/capacity is busy/);
+  for(const response of held){response.writeHead(503);response.end();}
+  for(let n=0;n<30&&[heldA,heldB].some(j=>approvalFor(j).phase==='reviewer_in_progress');n++)await new Promise(resolve=>setTimeout(resolve,20));
+  assert.equal(approvalFor(heldA).reason,'reviewer_unavailable');assert.equal(approvalFor(heldB).reason,'reviewer_unavailable');
   const priorCalls=providerCalls;
   const sensitive=request(a.id,i,'journalctl -u sshd.service -n 10 --no-pager');
   const harmful=request(a.id,i,'systemctl restart sshd.service');
