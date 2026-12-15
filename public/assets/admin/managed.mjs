@@ -17,8 +17,9 @@ function displaySetup(value){
  $('hostFingerprint').value='';$('scanResult').textContent='';setupMessage(value.verified?'Connection test passed.':'');$('sshSetup').scrollIntoView({block:'nearest'});
 }
 async function task(button,fn){if(setupBusy)return;setupBusy=true;adminState.editorBusy=true;button.disabled=true;notify('');try{await fn();}catch(e){if(setup)setupMessage(e.message,true);else notify(e.message,true);}finally{setupBusy=false;adminState.editorBusy=false;button.disabled=false;if(setup){$('testSSH').disabled=!setup.pinned;$('activateSSH').disabled=!setup.verified||!setup.pinned;}}}
-async function copyText(value){try{await navigator.clipboard.writeText(value);setupMessage('Copied.');}catch{$('installCommand').focus();$('installCommand').select();setupMessage('Clipboard unavailable; select and copy the command manually.');}}
+async function copyText(value,field=$('installCommand')){try{await navigator.clipboard.writeText(value);setupMessage('Copied.');}catch{field.focus();field.select();setupMessage('Clipboard unavailable; select and copy the command manually.');}}
 $('copyInstall').onclick=()=>setup&&copyText(setup.install_command);
+$('copyVerifyHost').onclick=()=>setup&&copyText($('verifyHostCommand').value,$('verifyHostCommand'));
 $('copyPublic').onclick=async()=>{if(!setup)return;try{await navigator.clipboard.writeText(setup.public_key);setupMessage('Public key copied.');}catch{await UI.publicText(setup.public_key);}};
 function closeSetup(){setup=null;$('sshSetup').hidden=true;if(setupDialog.open)setupDialog.close();}
 $('setupClose').onclick=()=>{if(!setupBusy)closeSetup();};

@@ -170,8 +170,8 @@ const server=configureListener(http.createServer({...listenerOptions,requestTime
    const isIdentity=pathname.startsWith('/api/identities/');
    if(!(isIdentity?webAuth.ownsIdentity(actor,data.id):webAuth.ownsHost(actor,data.id)))return send(res,403,{error:'Host owner session required'});
    if(pathname==='/api/hosts/update'){
-    const host=one('SELECT address,port FROM hosts WHERE id=?',data.id);
-    if(data.address!==host.address||Number(data.port)!==host.port)return send(res,409,{error:'Destination changes require a new enrollment'});
+    const host=one('SELECT address FROM hosts WHERE id=?',data.id);
+    if(data.address!==host.address)return send(res,409,{error:'Address changes require a new enrollment'});
    }
    return send(res,200,adminAPI(req.method,pathname,data,actorName(actor)));
   }

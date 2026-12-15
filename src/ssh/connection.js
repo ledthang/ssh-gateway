@@ -40,10 +40,11 @@ function promiseSSH(identity, getTarget, knownHosts, DIR,signal) {
     if (!/^[A-Za-z0-9][A-Za-z0-9.-]*$/.test(t.address) ||
         !/^[a-z_][a-z0-9_-]{0,31}$/.test(t.username) ||
         !path.isAbsolute(t.key_path)) return reject(stagedError('Invalid SSH identity','gateway'));
-    try{knownHosts=managed.knownHostsFor(DIR,t.key_path,knownHosts);}catch(e){return reject(e);}
+    const fallback=knownHosts;
+    try{knownHosts=managed.knownHostsFor(DIR,t.key_path,fallback);}catch(e){return reject(e);}
     if (!fs.existsSync(knownHosts)) return reject(stagedError('Pinned known_hosts is missing','host_trust'));
     let trust;
-    try{trust=snapshot(knownHosts,t.address,t.port);}catch{return reject(stagedError('Pinned SSH host trust is unavailable','host_trust'));}
+    try{trust=snapshot(knownHosts,t.address,t.port,{managedPort:knownHosts!==fallback});}catch{return reject(stagedError('Pinned SSH host trust is unavailable','host_trust'));}
     const {keys,algorithms}=trust;trust.cleanup();
     let key;
     try { key = vault.load(DIR,t.key_path); }
@@ -85,9 +86,10 @@ function promiseSSH(identity, getTarget, knownHosts, DIR,signal) {
 }
 
 function prepareCommand(DIR,t,command){
- const known=managed.knownHostsFor(DIR,t.key_path,process.env.SSH_KNOWN_HOSTS||path.resolve(DIR,'known_hosts'));
+ const fallback=process.env.SSH_KNOWN_HOSTS||path.resolve(DIR,'known_hosts');
+ const known=managed.knownHostsFor(DIR,t.key_path,fallback);
  if(!fs.existsSync(known)||!path.isAbsolute(t.key_path)||!fs.existsSync(t.key_path)||!/^[a-z_][a-z0-9_-]{0,31}$/.test(t.username)||!/^[A-Za-z0-9][A-Za-z0-9.-]*$/.test(t.address))return null;
- const trust=snapshot(known,t.address,t.port);let runtime;
+ const trust=snapshot(known,t.address,t.port,{managedPort:known!==fallback});let runtime;
  try{runtime=vault.materialize(DIR,t.key_path);}catch(e){trust.cleanup();throw e;}
  return {cleanup:()=>{try{runtime.cleanup();}finally{trust.cleanup();}},args:['-F','/dev/null','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','UserKnownHostsFile='+trust.file,'-o','HostKeyAlgorithms='+trust.algorithms.join(','),'-o','UpdateHostKeys=no','-o','GlobalKnownHostsFile=/dev/null','-o','IdentitiesOnly=yes','-o','PasswordAuthentication=no','-o','KbdInteractiveAuthentication=no','-o','IdentityAgent=none','-o','ConnectTimeout=8','-i',runtime.file,'-p',String(t.port),'--',t.username+'@'+t.address,command]};
 }
