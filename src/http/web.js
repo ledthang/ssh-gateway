@@ -100,7 +100,7 @@ const server=configureListener(http.createServer({...listenerOptions,requestTime
   if(pathname==='/api/auth/mfa/start'||pathname==='/api/auth/mfa/confirm'){
    if(req.method!=='POST')return send(res,405,{error:'POST required'});
    const result=await webAuth.apiHTTP(actor,pathname,data);
-   if(pathname.endsWith('/confirm')){getWebFeatures().revokeUserSessions(actor.id,actorName(actor));audit('user:'+actor.id,'web.mfa.enrolled',actor.id);}
+   if(pathname.endsWith('/confirm'))getWebFeatures().revokeUserSessions(actor.id,actorName(actor));
    return send(res,200,result);
   }
   if(webAuth.mfaRequired(actor.id))return send(res,403,{error:'Administrator authenticator enrollment required'});

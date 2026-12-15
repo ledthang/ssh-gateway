@@ -44,7 +44,11 @@ function install(db,dir,onEnroll=()=>{}){
    db.prepare('DELETE FROM web_sessions WHERE user_id=?').run(actor.id);
    onEnroll(actor.id);
    db.exec('COMMIT');
-  }catch(e){rollbackAndThrow(db,e);}finally{p.secret.fill(0);pending.delete(actor.id);}
+  }catch(e){rollbackAndThrow(db,e);}
+  // Only consume the enrollment challenge after a successful commit.
+  // A rolled-back audit/storage write leaves the original session and its
+  // bounded challenge available for retry until the existing expiry.
+  p.secret.fill(0);pending.delete(actor.id);
   return {recovery_codes:codes};
  }
  function verify(id,code){

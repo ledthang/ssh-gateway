@@ -51,3 +51,46 @@ test('exhausted enrollment requires a fresh challenge on the fifth failed verifi
   assert.equal(mfa.enabled(1),false);
  }finally{db.close();}
 });
+
+test('MFA confirmation rolls back enrollment and preserves retry on audit failure',async t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'mfa-audit-fixture-'));
+ let app;
+ t.after(async()=>{if(app)await app.close();fs.rmSync(dir,{recursive:true,force:true});});
+ app=createApplication(loadConfig({DATA_DIR:dir}));
+ const {db,server}=app,auth=server.auth;
+ const password='Synthetic_fixture_password_1234';
+ db.prepare('UPDATE web_users SET must_change=0,password=? WHERE id=1').run(hashPassword(password));
+ let cookie;
+ const login=await auth.login({headers:{}},{setHeader(_k,v){cookie=v.split(';')[0];}},{username:'admin',password});
+ const actor=auth.authenticate({headers:{cookie}});assert.ok(actor);
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ const base='http://127.0.0.1:'+server.address().port+'/api/auth/mfa/';
+ const post=(action,data)=>fetch(base+action,{method:'POST',headers:{cookie,'x-csrf-token':login.csrf,'content-type':'application/json'},body:JSON.stringify(data)});
+ const started=await post('start',{password});assert.equal(started.status,200);
+ const {secret}=await started.json();
+ let bits=0,value=0;const bytes=[];
+ for(const char of secret){value=(value<<5)|'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(char);bits+=5;if(bits>=8){bytes.push((value>>>(bits-8))&255);bits-=8;}}
+ const key=Buffer.from(bytes);
+ const confirm=()=>post('confirm',{otp:hotp(key,Math.floor(Date.now()/30000))});
+ const count=table=>db.prepare('SELECT COUNT(*) n FROM '+table).get().n;
+ const auditRows=()=>db.prepare("SELECT actor,target FROM audit WHERE action='web.mfa.enrolled'").all().map(r=>({...r}));
+ db.exec("CREATE TEMP TRIGGER fail_mfa_audit BEFORE INSERT ON audit WHEN NEW.action='web.mfa.enrolled' BEGIN SELECT RAISE(ABORT,'fixture audit failure'); END");
+ const failed=await confirm();assert.equal(failed.status,500);
+ assert.equal(Object.hasOwn(await failed.json(),'recovery_codes'),false);
+ assert.equal(count('web_mfa'),0);assert.equal(count('web_mfa_recovery'),0);
+ assert.equal(auth.stillActive(actor),true);assert.deepEqual(auditRows(),[]);
+ db.exec('DROP TRIGGER fail_mfa_audit');
+ const success=await confirm();assert.equal(success.status,200);
+ const {recovery_codes}=await success.json();
+ assert.equal(recovery_codes.length,8);assert.equal(new Set(recovery_codes).size,8);
+ assert.equal(count('web_mfa'),1);assert.equal(count('web_mfa_recovery'),8);
+ assert.deepEqual(auditRows(),[{actor:'user:1',target:'1'}]);assert.equal(auth.stillActive(actor),false);
+ for(const code of recovery_codes){
+  const digest=crypto.createHash('sha256').update(code).digest('hex');
+  assert.ok(db.prepare('SELECT 1 FROM web_mfa_recovery WHERE user_id=1 AND digest=?').get(digest));
+ }
+ const repeated=await confirm();assert.equal(repeated.status,401);
+ assert.equal(Object.hasOwn(await repeated.json(),'recovery_codes'),false);
+ assert.equal(count('web_mfa_recovery'),8);assert.equal(auditRows().length,1);
+ key.fill(0);
+});
