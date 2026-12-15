@@ -16,7 +16,15 @@ function createWeb({recovery,serialWeb,enrollment,one,many,webAuth,allowed,valid
   const activeHosts=new Set(hosts.map(h=>h.id));
   const identities=many('SELECT id,host_id,username,enabled FROM identities WHERE archived=0').filter(i=>activeHosts.has(i.host_id)).map(i=>({...i,can_manage:owned.has(i.host_id),capabilities:webAuth.identityCapabilities(actor,i.id)})).filter(i=>i.can_manage||i.capabilities.length);
   const visible=new Set(identities.map(i=>i.host_id));
-  return {enrollment:enrollment.pending(actor),hosts:hosts.filter(h=>owned.has(h.id)||visible.has(h.id)).map(({owner_id,...h})=>({...h,can_manage:owned.has(h.id)})),identities,
+  const terminalHosts=new Set(identities.filter(i=>i.enabled&&i.capabilities.includes('ssh:connect')).map(i=>i.host_id));
+  const inventory=hosts.filter(h=>owned.has(h.id)||visible.has(h.id)).map(({owner_id,...h})=>{
+   const can_manage=owned.has(h.id);
+   // Reuse the detail route's visibility rules. Never include private console
+   // URLs, notes or grant metadata in the workspace inventory.
+   const recovery_available=!!(human&&!h.suspended&&(can_manage||h.enabled&&terminalHosts.has(h.id))&&recovery.read(actor,h.id).configured);
+   return {...h,can_manage,recovery_available};
+  });
+  return {enrollment:enrollment.pending(actor),hosts:inventory,identities,
    agents:[],grants:[],leases:[],jobs:[],audit:[],managed_ssh:[]};
  }
  const admit=gate(32,4,8),recordDenial=createDenialAudit({audit,retention});

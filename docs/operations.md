@@ -28,7 +28,7 @@ The **Terminal keys** row appears only for the active connected shell. **Esc**, 
 
 ## Host recovery
 
-Use **Recovery settings** in Host Settings to write up to 500 characters of plain-text instructions and enable the approved KVM or hypervisor landing pages for that host. Do not put passwords, tokens or private keys in notes. Only the current owner can edit. To share the card, explicitly enable sharing with people who have Terminal access to an enabled account on that host; SFTP-only access, administrator status by itself, and API keys do not qualify. A host transfer clears these settings.
+Use **Console & recovery** in Host Settings to write up to 500 characters of plain-text instructions and enable the approved KVM or hypervisor landing pages for that host. Do not put passwords, tokens or private keys in notes. Only the current owner can edit. To share the card, explicitly enable sharing with people who have Terminal access to an enabled account on that host; SFTP-only access, administrator status by itself, and API keys do not qualify. A host transfer clears these settings.
 
 A deployment operator can optionally pin console origins in `RECOVERY_CONSOLES_JSON` (a JSON array). A record must match the host ID and its SSH address and port. Only HTTPS origins are supported; do not include paths, user information, query strings or fragments. Keep this deployment-specific variable out of source control. Example with synthetic values:
 
@@ -36,7 +36,7 @@ A deployment operator can optionally pin console origins in `RECOVERY_CONSOLES_J
 [{"host_id":1,"address":"example-host.example.com","port":22,"kvm":"https://kvm.example.com/","hypervisor":"https://hypervisor.example.com:8443/"}]
 ```
 
-Open **Recovery** by the host name or **Open Recovery** from the failed terminal's **Details** when shared or configured for you. External consoles open separately with no gateway referrer and require their own sign-in. The gateway does not test, proxy or embed them. The card is not evidence that a console is reachable.
+Open **Console & recovery** by the host name or from the failed terminal's **Connection details**. The shortcut is shown only when the current user has a configured console or recovery instructions available. Owners can always configure them in Host Settings; other users need explicit sharing and Terminal access, with a separate serial grant for serial access. External consoles open separately with no gateway referrer and require their own sign-in. The gateway does not test, proxy or embed them. The card is not evidence that a console is reachable.
 
 ## Upgrade and rollback
 

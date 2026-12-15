@@ -55,10 +55,20 @@ test('recovery API isolates hosts and owners, requires explicit sharing, and cle
   return {status:r.status,value:await r.json()};
  }
  const read=(headers,id=first)=>request(headers,'/api/hosts/recovery?host_id='+id);
+ async function visible(headers,id=first){
+  const result=await request(headers,'/api/workspace/state');
+  assert.equal(result.status,200);
+  const host=result.value.hosts.find(h=>h.id===id);
+  if(!host)return false;
+  assert.equal(typeof host.recovery_available,'boolean');
+  for(const field of ['notes','links','serial','shared','recovery'])assert.equal(Object.hasOwn(host,field),false);
+  return host.recovery_available;
+ }
  const data={host_id:first,notes:'Use independent sign-in. <plain-text>',shared:false,kvm:true,hypervisor:false};
  const link=(headers,id=first,kind='kvm')=>fetch(base+'/api/hosts/recovery/console?host_id='+id+'&kind='+kind,{headers,redirect:'manual'});
  const update=(headers,payload=data)=>request(headers,'/api/hosts/recovery',payload);
  assert.deepEqual((await read(owner)).value,{configured:false});
+ assert.equal(await visible(owner),false);
  assert.equal((await update(admin)).status,403);
  assert.equal((await update(other)).status,403);
  assert.equal((await update(key)).status,403);
@@ -68,6 +78,10 @@ test('recovery API isolates hosts and owners, requires explicit sharing, and cle
  assert.equal((await update(owner,{...data,hypervisor:true})).status,409);
  assert.equal((await update(owner)).status,200);
  assert.deepEqual((await read(owner)).value,{configured:true,links:[{kind:'kvm',url:destination.kvm}],notes:data.notes});
+ assert.equal(await visible(owner),true);
+ assert.equal(await visible(reader),false,'SFTP-only access does not expose recovery');
+ assert.equal(await visible(other),false);
+ assert.equal(await visible(admin),false);
  assert.deepEqual((await request(owner,'/api/hosts/settings?host_id='+first)).value.recovery,{available:['kvm','serial'],notes:data.notes,shared:false,kvm:true,hypervisor:false});
  assert.equal((await read(owner,second)).status,404);
  assert.equal((await read(other)).status,404);
@@ -75,8 +89,10 @@ test('recovery API isolates hosts and owners, requires explicit sharing, and cle
  assert.equal((await read(reader)).status,404);
  run("UPDATE web_permissions SET capabilities=1 WHERE identity_id=10 AND subject_type='user' AND subject_id=3");
  assert.deepEqual((await read(reader)).value,{configured:false});
+ assert.equal(await visible(reader),false);
  assert.equal((await update(owner,{...data,shared:true})).status,200);
  assert.equal((await read(reader)).value.links[0].url,destination.kvm);
+ assert.equal(await visible(reader),true);
  const opened=await link(reader);
  assert.equal(opened.status,303);
  assert.equal(opened.headers.get('location'),destination.kvm);
@@ -100,7 +116,8 @@ test('recovery API isolates hosts and owners, requires explicit sharing, and cle
  assert.deepEqual((await read(readerMfa)).value,{configured:false});
  assert.equal((await update(owner,{...data,notes:'',kvm:false,shared:true})).status,200);
  assert.deepEqual((await read(readerMfa)).value,{configured:true,links:[],notes:'',serial});
- setGrant(3,false);assert.deepEqual((await read(readerMfa)).value,{configured:false});setGrant(3,true);
+ assert.equal(await visible(readerMfa),true);assert.equal(await visible(reader),false);
+ setGrant(3,false);assert.deepEqual((await read(readerMfa)).value,{configured:false});assert.equal(await visible(readerMfa),false);setGrant(3,true);
  assert.equal((await update(owner,{...data,shared:true})).status,200);
  run('UPDATE hosts SET suspended=1 WHERE id=?',first);
  assert.equal((await read(reader)).status,404);

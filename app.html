@@ -85,11 +85,11 @@
   <label class="field">Native SSH command<textarea id="nativeSshCommand" rows="2" readonly></textarea></label>
   <button id="copyNativeSsh" type="button">Copy SSH command</button>
  </div>
- <button id="connectionRecovery" type="button" hidden>Open Recovery</button>
+ <button id="connectionRecovery" type="button" hidden>Console & recovery</button>
  <p id="connectionCopyStatus" role="status"></p>
 </dialog>
 <dialog id="hostRecovery" aria-labelledby="hostRecoveryTitle">
- <form method="dialog"><div class="dialog-heading"><h2 id="hostRecoveryTitle">Recovery</h2><button type="submit" class="quiet">Close</button></div></form>
+ <form method="dialog"><div class="dialog-heading"><h2 id="hostRecoveryTitle">Console &amp; recovery</h2><button type="submit" class="quiet">Close</button></div></form>
  <p id="hostRecoveryName"></p>
  <p id="hostRecoveryStatus" role="status"></p>
  <ul id="hostRecoveryLinks"></ul>
@@ -102,16 +102,16 @@
 
 </dialog>
 <dialog id="hostSettings" aria-labelledby="hostSettingsTitle"><div class="dialog-heading"><h2 id="hostSettingsTitle">Host Settings</h2><button type="button" id="closeHostSettings" class="quiet">Close</button></div><p id="hostSettingsOwner"></p><p id="hostSettingsAddress"></p><h3>Sharing</h3><p>Access is granted per SSH account. Owners also need an explicit grant to connect.</p><div id="hostShareRows"></div><details id="shareEditor" hidden><summary>Manage access</summary><form id="hostShareForm"><div class="form-grid"><label class="field">SSH account<select id="shareAccount" required></select></label><label class="field">Recipient<select id="shareRecipient" required></select></label></div><fieldset class="scope-options"><legend>Capabilities</legend><label><input type="checkbox" value="ssh:connect">Terminal</label><label><input type="checkbox" value="sftp:read">Read files</label><label><input type="checkbox" value="sftp:write">Write files</label><label><input type="checkbox" value="mcp:call">MCP</label></fieldset><button type="submit" class="primary">Save share</button></form></details><details id="recoverySettings" hidden>
- <summary>Recovery settings</summary>
+ <summary>Console &amp; recovery</summary>
  <form id="recoveryForm">
-  <p>Choose approved consoles. Notes are plain text. Do not include credentials or tokens.</p>
-  <label id="recoveryKvmRow" hidden><input type="checkbox" id="recoveryKvm"> Show KVM console</label>
-  <label id="recoveryHypervisorRow" hidden><input type="checkbox" id="recoveryHypervisor"> Show hypervisor console</label>
-  <p id="recoverySerialNote" hidden>Serial is configured by the deployment. Sharing this card does not grant serial access.</p>
-  <p id="recoveryNoConsoles" hidden>No approved console destinations are configured for this host.</p>
-  <label class="field">Recovery notes<textarea id="recoveryNotes" maxlength="500" rows="3"></textarea></label>
-  <label><input type="checkbox" id="recoveryShared"> Share with users who have Terminal access to this host</label>
-  <button type="submit">Save recovery settings</button>
+  <p>Choose an alternative way to access this host if SSH is unavailable. Do not include passwords or tokens in instructions.</p>
+  <label id="recoveryKvmRow" hidden><input type="checkbox" id="recoveryKvm"> Enable remote KVM</label>
+  <label id="recoveryHypervisorRow" hidden><input type="checkbox" id="recoveryHypervisor"> Enable VM console</label>
+  <p id="recoverySerialNote" hidden>Serial console is configured by the deployment. Users also need their own serial access grant.</p>
+  <p id="recoveryNoConsoles" hidden>No console configured by the deployment. You can still add recovery instructions.</p>
+  <label class="field">Recovery instructions<textarea id="recoveryNotes" maxlength="500" rows="3"></textarea></label>
+  <label><input type="checkbox" id="recoveryShared"> Share these consoles and instructions with users who have Terminal access to this host</label>
+  <button type="submit">Save console &amp; recovery settings</button>
  </form>
 </details><p id="hostSettingsStatus" role="status" aria-live="polite"></p></dialog>
 <dialog id="sessionDialog" aria-labelledby="sessionHeading">

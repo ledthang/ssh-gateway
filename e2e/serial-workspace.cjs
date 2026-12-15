@@ -76,11 +76,9 @@ test('Workspace serial is manual, binary, scoped, and never reconnects by itself
  await signIn(operator);
  await launch.waitFor();await launch.focus();
  assert.ok(await launch.evaluate(el=>el.matches(':focus-visible')));
- const card=page.getByRole('dialog',{name:'Recovery',exact:true}),open=card.getByRole('button',{name:'Open Serial',exact:true});
- const recovery=name=>page.getByRole('button',{name:'Recovery for '+name,exact:true});
- await recovery('Example test').click();
- await card.getByText('No recovery options configured or shared with you.').waitFor();
- assert.equal(await open.count(),0);await page.keyboard.press('Escape');
+ const card=page.getByRole('dialog',{name:'Console & recovery',exact:true}),open=card.getByRole('button',{name:'Open serial console',exact:true});
+ const recovery=name=>page.getByRole('button',{name:'Console & recovery for '+name,exact:true});
+ assert.equal(await recovery('Example test').count(),0);
 
  await recovery('Example build').press('Enter');await open.waitFor();
  fs.mkdirSync('browser-screenshots',{recursive:true});
