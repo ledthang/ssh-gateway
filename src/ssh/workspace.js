@@ -7,6 +7,7 @@ const crypto = require('node:crypto');
 const {StringDecoder}=require('node:string_decoder');
 const { WebSocketServer, WebSocket } = require('ws');
 const telemetry=require('./telemetry');
+const {createTerminalInput}=require('./terminal-input');
 const {actorName}=require('../core/principal');
 const {sshFailureStage,terminalFailureFrame,promiseSSH,parseKnownHostKeys}=require('./connection');
 const {rawUpload,attachment}=require('../http/file-transfer');
@@ -54,12 +55,13 @@ function installWebFeatures(server, deps) {
     const actor=entry?.actor;
     try{return actor&&webAuth.stillActive(actor)&&webAuth.scope(actor,'ssh:connect')&&webAuth.canIdentity(actor,entry.identity)&&!!getTarget(entry.identity);}catch{return false;}
   }
-  function stopSession(id,session,reason,initiator='system'){
+  function stopSession(id,session,reason,initiator='system',closeReason){
+    session.input?.stop();
     sessions.delete(id);
     handleSftp.revoke(slot=>slot.session===session);
     session.controller?.abort();
+    try{if(closeReason)session.ws.close(1008,closeReason);else session.ws.terminate();}catch{}
     try{session.conn?.end();}catch{}
-    try{session.ws.terminate();}catch{}
     backgroundAudit(initiator,'terminal.revoke',JSON.stringify({session_id:id,identity_id:session.identity,owner:actorName(session.actor),reason}));
   }
   function revokeMatching(matches,reason,initiator){
@@ -108,6 +110,7 @@ function installWebFeatures(server, deps) {
         };
         ws.on('close', () => {
           sessions.delete(sessionId);
+          session.input?.stop();
           handleSftp.revoke(slot=>slot.session===session);
           try { session.conn?.end(); } catch {}
           session.controller.abort();backgroundAudit(actorName(session.actor), 'terminal.close', sessionId);
@@ -125,6 +128,13 @@ function installWebFeatures(server, deps) {
             if (error) { emit(terminalFailureFrame('terminal_startup')); return ws.close(1011); }
             if(sessions.get(sessionId)!==session||!authorized(session)){stream.close();conn.end();return;}
             session.channel = stream;
+            session.input=createTerminalInput(stream,{
+              pause:()=>ws.pause(),resume:()=>ws.resume(),overflow:()=>{
+                const reason='Terminal input buffer limit exceeded';
+                emit({type:'data',data:'\r\n['+reason+']\r\n'});
+                stopSession(sessionId,session,'input-overflow','system',reason);
+              }
+            });
             try{exec('UPDATE hosts SET last_connected=? WHERE id=?', Date.now(), t.host_id);}catch{retention?.fault();stopSession(sessionId,session,'storage');return;}
             try{safeAudit(actorName(session.actor), 'terminal.open', sessionId);}catch{retention?.fault();stopSession(sessionId,session,'audit');return;}
             emit({ type: 'ready', session_id: sessionId });
@@ -134,10 +144,10 @@ function installWebFeatures(server, deps) {
             stream.stderr.on('data', data => sendText(stderr.write(data)));
             stream.on('close', () => {
               if(sessions.get(sessionId)===session&&authorized(session)&&ws.readyState===WebSocket.OPEN){sendText(stdout.end());if(sessions.get(sessionId)===session&&authorized(session)&&ws.readyState===WebSocket.OPEN)sendText(stderr.end());}
-              session.channel=null;sessions.delete(sessionId);handleSftp.revoke(slot=>slot.session===session);conn.end();ws.close(1000, 'SSH shell closed');});
+              session.input?.stop();session.channel=null;sessions.delete(sessionId);handleSftp.revoke(slot=>slot.session===session);conn.end();ws.close(1000, 'SSH shell closed');});
             stream.on('error', () => emit(terminalFailureFrame('terminal_io')));
           });
-          conn.on('close', () => {session.channel=null;sessions.delete(sessionId);handleSftp.revoke(slot=>slot.session===session);ws.close(1000, 'SSH disconnected');});
+          conn.on('close', () => {session.input?.stop();session.channel=null;sessions.delete(sessionId);handleSftp.revoke(slot=>slot.session===session);ws.close(1000, 'SSH disconnected');});
         }).catch(error => {
           emit(terminalFailureFrame(sshFailureStage(error)));
           ws.close(1011, 'SSH connection failed');
@@ -145,7 +155,8 @@ function installWebFeatures(server, deps) {
         ws.on('message', raw => {
           let value;
           try { value = JSON.parse(raw.toString()); } catch { return ws.close(1003); }
-          if(sessions.get(sessionId)!==session||!authorized(session)){stopSession(sessionId,session,'authority');return;}
+          if(sessions.get(sessionId)!==session)return;
+          if(!authorized(session)){stopSession(sessionId,session,'authority');return;}
           if(value?.type==='telemetry'){
             const live=()=>sessions.get(sessionId)===session&&session.channel&&ws.readyState===WebSocket.OPEN&&authorized(session)&&getTarget(session.identity);
             telemetry.sampleSession(session,live).then(result=>{
@@ -155,7 +166,7 @@ function installWebFeatures(server, deps) {
           }
           session.lastActive=Date.now();
           if (value?.type === 'input' && typeof value.data === 'string' && value.data.length <= 16384)
-            session.channel?.write(value.data);
+            session.input?.write(value.data);
           else if (value?.type === 'resize' &&
                    Number.isInteger(value.cols) && value.cols >= 10 && value.cols <= 500 &&
                    Number.isInteger(value.rows) && value.rows >= 5 && value.rows <= 250)
@@ -231,7 +242,7 @@ function installWebFeatures(server, deps) {
     shuttingDown=true;clearInterval(sessionMonitor);
     tickets.clear();handleSftp.revoke(()=>true);
     for(const session of sessions.values()){
-      session.controller.abort();try{session.ws.terminate();}catch{}
+      session.input?.stop();session.controller.abort();try{session.ws.terminate();}catch{}
       try{session.conn?.end();}catch{}
     }
     sessions.clear();
