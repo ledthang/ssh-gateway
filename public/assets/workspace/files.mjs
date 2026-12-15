@@ -108,7 +108,7 @@ source.addEventListener('input',()=>{
  if(!editor?.token)return;
  const tooLarge=new TextEncoder().encode(source.value).length>PREVIEW_LIMIT;
  save.disabled=tooLarge||!dirty();
- status.textContent=tooLarge?'File exceeds 64 KiB.':dirty()?'Unsaved changes. Switching tabs or disconnecting clears this draft.':'';
+ status.textContent=tooLarge?'File exceeds 64 KiB.':(dirty()?'Unsaved changes. Switching tabs or disconnecting clears this draft. ':'')+(editor.optimistic?'Concurrent changes after the final check may be overwritten. ACLs, extended attributes and hardlinks are not preserved.':'');
 });
 $('filePreview').onclick=()=>openText(false);
 $('fileEdit').onclick=()=>openText(true);
@@ -133,10 +133,11 @@ async function openText(edit){
   if(!edit)return;
   $('textPreviewName').textContent=result.account+'@'+result.host+' · '+result.path;
   if(!result.token||!result.host||!result.account||!result.path){
-   status.textContent='Read-only. This server or file cannot prevent overwriting someone else’s changes.';
+   status.textContent='Read-only. This server or file does not support the required save checks.';
    return;
   }
-  editor={path,token:result.token,initial:source.value};
+  editor={path,token:result.token,initial:source.value,optimistic:result.optimistic===true};
+  if(editor.optimistic)status.textContent='Concurrent changes after the final check may be overwritten. ACLs, extended attributes and hardlinks are not preserved.';
   $('textPreviewTitle').textContent='Edit text file';
   $('textEditActions').hidden=false;
   source.readOnly=false;source.focus();

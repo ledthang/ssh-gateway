@@ -9,7 +9,22 @@ module.exports=async function checkEditor(page){
   await page.locator('#textPreview').waitFor({state:'hidden'});
   assert.equal(await source.inputValue(),'');
  };
- // Stock OpenSSH has no atomic conditional replacement.
+ // Exercise the actual OpenSSH transport, including a re-read after save.
+ await edit.press('Enter');
+ await status.filter({hasText:'Concurrent changes after the final check'}).waitFor();
+ await save.waitFor();
+ assert.ok(await save.isDisabled());
+ const original=await source.inputValue();
+ await source.fill(original+'\nEdited through OpenSSH');
+ await save.click();await status.filter({hasText:'Saved.'}).waitFor();await close();
+ await edit.press('Enter');await save.waitFor();
+ assert.equal(await source.inputValue(),original+'\nEdited through OpenSSH');
+ await close();
+
+ // Unsupported transports still expose a read-only editor.
+ await page.route('**/api/sftp/edit',route=>route.fulfill({json:{
+  host:'example-host',account:'operator',path:'/example.txt',text:'read only'
+ }}),{times:1});
  await edit.press('Enter');
  await status.filter({hasText:'Read-only'}).waitFor();
  assert.equal(await source.getAttribute('readonly'),'');
