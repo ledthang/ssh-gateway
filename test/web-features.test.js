@@ -122,7 +122,7 @@ process.env.TEST_ADMIN_API_KEY=server.auth.api(adminAccount,'/api/keys/create',{
   assert.ok(ticket.ticket);
   const origin=base;
   ws=new WebSocket(base.replace('http','ws')+'/ws/terminal',
-    ['ssh-gateway','sgt.'+ticket.ticket],{origin,handshakeTimeout:7000});
+    ['ssh-gateway','sgt.'+ticket.ticket],{origin,headers:auth,handshakeTimeout:7000});
   let output='';
   const complete=await new Promise((resolve,reject)=>{
    const timeout=setTimeout(()=>reject(new Error('PTY output timeout: '+output.slice(-400))),12000);
@@ -145,7 +145,7 @@ process.env.TEST_ADMIN_API_KEY=server.auth.api(adminAccount,'/api/keys/create',{
   assert.ok(db.prepare("SELECT 1 FROM audit WHERE action='terminal.revoke' AND actor='user:1'").get());
   assert.ok(db.prepare("SELECT 1 FROM audit WHERE action='sftp.upload' AND actor LIKE 'key:%:user:1'").get());
   const reuse=new WebSocket(base.replace('http','ws')+'/ws/terminal',
-    ['ssh-gateway','sgt.'+ticket.ticket],{origin,handshakeTimeout:5000});
+    ['ssh-gateway','sgt.'+ticket.ticket],{origin,headers:auth,handshakeTimeout:5000});
   const refused=await new Promise(resolve=>{
    reuse.on('error',()=>resolve(true));
    reuse.on('unexpected-response',()=>resolve(true));
@@ -157,9 +157,25 @@ process.env.TEST_ADMIN_API_KEY=server.auth.api(adminAccount,'/api/keys/create',{
   const revocable=server.auth.api(adminAccount,'/api/keys/create',{name:'fixture-revocable',scopes:['ssh:connect'],expires_days:1});
   const revocableHeaders={Authorization:'Bearer '+revocable.token,'Content-Type':'application/json'};
   const sessionHeaders={Cookie:login.headers.get('set-cookie').split(';')[0],'X-CSRF-Token':logged.csrf,'Content-Type':'application/json'};
+  const refusedTicket=async (ticket,headers)=>{
+   const socket=new WebSocket(base.replace('http','ws')+'/ws/terminal',['ssh-gateway','sgt.'+ticket],{origin,headers,handshakeTimeout:3000});
+   await new Promise((resolve,reject)=>{
+    socket.once('error',resolve);
+    socket.once('open',()=>{socket.terminate();reject(Error('Mismatched terminal credential accepted'));});
+   });
+  };
+  const secondLogin=await fetch(base+'/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:'admin',password})});
+  assert.equal(secondLogin.status,200);
+  const otherSession={Cookie:secondLogin.headers.get('set-cookie').split(';')[0]};
+  await refusedTicket((await post('/api/terminal/ticket',{identity_id:i},sessionHeaders)).ticket,otherSession);
+  await refusedTicket((await post('/api/terminal/ticket',{identity_id:i},sessionHeaders)).ticket,{});
+  await refusedTicket((await post('/api/terminal/ticket',{identity_id:i},auth)).ticket,revocableHeaders);
+  const revokedSessionTicket=await post('/api/terminal/ticket',{identity_id:i},{...otherSession,'X-CSRF-Token':(await secondLogin.json()).csrf,'Content-Type':'application/json'});
+  await post('/api/auth/logout',{}, {...otherSession,'X-CSRF-Token':(await fetch(base+'/api/auth/session',{headers:otherSession}).then(r=>r.json())).csrf,'Content-Type':'application/json'});
+  await refusedTicket(revokedSessionTicket.ticket,otherSession);
   const openTerminal=async headers=>{
    const {ticket}=await post('/api/terminal/ticket',{identity_id:i},headers);
-   const socket=new WebSocket(base.replace('http','ws')+'/ws/terminal',['ssh-gateway','sgt.'+ticket],{origin,handshakeTimeout:7000});
+   const socket=new WebSocket(base.replace('http','ws')+'/ws/terminal',['ssh-gateway','sgt.'+ticket],{origin,headers,handshakeTimeout:7000});
    try{await new Promise((resolve,reject)=>{
     const timeout=setTimeout(()=>reject(Error('Fixture terminal did not become ready')),12000);
     socket.once('error',e=>{clearTimeout(timeout);reject(e);});
@@ -179,7 +195,7 @@ process.env.TEST_ADMIN_API_KEY=server.auth.api(adminAccount,'/api/keys/create',{
    await victimClosed;
    assert.equal(survivor.readyState,WebSocket.OPEN);
    assert.equal(server.webFeatures.sessions.size,1);
-   const staleSocket=new WebSocket(base.replace('http','ws')+'/ws/terminal',['ssh-gateway','sgt.'+stale.ticket],{origin,handshakeTimeout:3000});
+   const staleSocket=new WebSocket(base.replace('http','ws')+'/ws/terminal',['ssh-gateway','sgt.'+stale.ticket],{origin,headers:revocableHeaders,handshakeTimeout:3000});
    await new Promise((resolve,reject)=>{
     staleSocket.once('error',resolve);
     staleSocket.once('open',()=>{staleSocket.terminate();reject(Error('Revoked ticket was accepted'));});
