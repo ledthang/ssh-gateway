@@ -89,7 +89,12 @@ function install(db,log=console.log,revokeRunning=()=>{},onAccessRemoved=()=>{},
   log('Change this password immediately after login.');
   log('==============================================');
  }
- const mfa=require('./mfa').install(db,dir,id=>revokeOwnerKeys(id)),requiredMfa=process.env.REQUIRE_ADMIN_MFA==='true';
+ // Enrollment owns its transaction. Record the event before revoking keys
+ // so an audit failure cannot commit a factor or destroy the recovery receipt.
+ const mfa=require('./mfa').install(db,dir,id=>{
+  run('INSERT INTO audit(ts,actor,action,target) VALUES(?,?,?,?)',N(),'user:'+id,'web.mfa.enrolled',String(id));
+  revokeOwnerKeys(id);
+ }),requiredMfa=process.env.REQUIRE_ADMIN_MFA==='true';
  const mfaRequired=id=>requiredMfa&&!!get("SELECT 1 FROM web_users WHERE id=? AND kind='human' AND role='admin'",id)&&!mfa.enabled(id);
  const requireId=id=>{if(!Number.isSafeInteger(id)||id<1)fail('Invalid ID');return id};
  const str=(v,name,max=64)=>{if(typeof v!=='string'||!v.trim()||v.length>max)fail('Invalid '+name);return v.trim()};
