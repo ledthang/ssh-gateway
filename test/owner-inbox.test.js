@@ -87,6 +87,34 @@ test('owner inbox filters by live ownership, key provenance, effective access an
  assert.equal(auth.reviewOwner(ownKey.agent_id,1,owner.id,now),false);
  db.exec('DELETE FROM review_key_issuers');
  assert.deepEqual(inbox(owner),{commands:[],access_requests:both});
+ // Pagination advances through ineligible rows, not only visible results.
+ db.exec("DELETE FROM jobs; DELETE FROM access_requests");
+ exec('INSERT INTO review_key_issuers(key_id,agent_id,recipient_id,issuer_id) VALUES(?,?,?,?)',key.id,agent,3,admin.id);
+ db.exec("UPDATE leases SET revoked=1 WHERE id='original'");
+ const addJob=(id,lease)=>{
+  exec("INSERT INTO jobs(id,agent_id,identity_id,command,status,created,expires,lease_id) VALUES(?,?,1,'fixture','pending',?,?,?)",id,agent,now,end,lease);
+  const row=one('SELECT * FROM jobs WHERE id=?',id);
+  exec('UPDATE jobs SET request_binding=? WHERE id=?',auth.requestBinding(row,auth.allowed(agent,1)),id);
+ };
+ for(let n=0;n<201;n++)addJob('a-'+String(n).padStart(3,'0'),'original');
+ for(let n=0;n<55;n++)addJob('b-'+String(n).padStart(3,'0'),'replacement');
+ for(let n=0;n<55;n++)exec("INSERT INTO access_requests(id,agent_id,identity_id,minutes,purpose,created,expires,status) VALUES(?,?,1,5,'other',?,?,'pending')",'r-'+String(n).padStart(3,'0'),agent,now,end);
+ const paged=(actor,cursor)=>ownerInbox({...storage,webAuth,...auth,approvalReuseOptions:()=>null,describeApproval:()=>({phase:'waiting_for_owner'})},actor,{cursor});
+ const first=paged(owner,null);
+ assert.equal(first.commands.length,0);assert.equal(first.access_requests.length,50);assert.ok(first.next_cursor);
+ assert.throws(()=>paged(other,first.next_cursor),{status:400});
+ assert.throws(()=>paged(owner,'invalid!'),{status:400});
+ const second=paged(owner,first.next_cursor);
+ assert.equal(second.commands.length,50);assert.equal(second.commands[0].id,'b-000');
+ assert.equal(second.access_requests.length,5);assert.equal(second.access_requests[0].id,'r-050');assert.ok(second.next_cursor);
+ const third=paged(owner,second.next_cursor);
+ assert.deepEqual(third.commands.map(r=>r.id),['b-050','b-051','b-052','b-053','b-054']);
+ assert.deepEqual(third.access_requests,[]);assert.equal(third.next_cursor,undefined);
+ assert.deepEqual(paged(other,null),empty);
+ // A formerly visible row is still checked against current ownership on replay.
+ db.exec('UPDATE host_ownership SET owner_id=4');
+ assert.deepEqual(paged(owner,first.next_cursor),empty);
+ db.exec('UPDATE host_ownership SET owner_id=2');
  db.exec('UPDATE web_users SET enabled=0 WHERE id=2');
  assert.throws(()=>inbox(owner),{status:403});
 });
