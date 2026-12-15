@@ -126,11 +126,11 @@ const server=configureListener(http.createServer({...listenerOptions,requestTime
    if(!webAuth.liveHuman(actor))return send(res,403,{error:'Live human session required'});
    if(req.method==='POST')return send(res,200,accessRequests.resolve(actor,data));
    if(req.method!=='GET')return send(res,405,{error:'GET or POST required'});
-   return send(res,200,ownerInbox({many,webAuth,allowed,validJob,describeApproval,approvalReuseOptions},actor).access_requests);
+   return send(res,200,ownerInbox({many,webAuth,allowed,validJob,describeApproval,approvalReuseOptions},actor,{legacy:true}).access_requests);
   }
   if(pathname==='/api/owner/inbox'){
    if(req.method!=='GET')return send(res,405,{error:'GET required'});
-   return send(res,200,ownerInbox({many,webAuth,allowed,validJob,describeApproval,approvalReuseOptions},actor));
+   return send(res,200,ownerInbox({many,webAuth,allowed,validJob,describeApproval,approvalReuseOptions},actor,{cursor:url.searchParams.get('cursor')}));
   }
   if(pathname==='/api/hosts/transfer'){
    if(req.method!=='POST')return send(res,405,{error:'POST required'});

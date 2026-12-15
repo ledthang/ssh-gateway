@@ -78,18 +78,21 @@ $('selfPasswordForm').addEventListener('submit',async e=>{
 export {refreshMyKeys};
 
 const requests=$('ownerRequests'),list=$('requestsList'),statusText=$('requestsStatus');
-let generation=0;
-async function refreshRequests(payload){
+let generation=0,pageCursor=null,nextCursor=null;
+const nextRequests=$('nextRequests');
+async function refreshRequests(payload,cursor=pageCursor){
  const current=++generation;
+ nextCursor=null;nextRequests.hidden=true;nextRequests.disabled=true;
  list.replaceChildren();
  statusText.textContent=payload?'Saving…':'Loading…';
  $('refreshRequests').disabled=true;
  try{
   if(payload)await api(payload.job_id?'/api/approvals':'/api/access-requests',payload);
   if(current!==generation||!requests.open)return;
-  const {commands,access_requests:rows}=await api('/api/owner/inbox');
+  const {commands,access_requests:rows,next_cursor}=await api('/api/owner/inbox'+(cursor?'?cursor='+encodeURIComponent(cursor):''));
   if(current!==generation||!requests.open)return;
-  statusText.textContent=rows.length||commands.length?'':'No pending requests.';
+  pageCursor=cursor;nextCursor=next_cursor||null;nextRequests.hidden=!nextCursor;
+  statusText.textContent=rows.length||commands.length?(nextCursor?'More requests may be available on the next page.':''):nextCursor?'No actionable requests on this page. Continue to the next page.':cursor?'No more pending requests. Refresh to return to the first page.':'No pending requests.';
   if(commands.length)list.append(node('h3','Commands'));
   for(const row of commands){
    const section=node('section'),command=node('pre',row.command);
@@ -150,14 +153,15 @@ async function refreshRequests(payload){
    list.append(section);
   }
  }catch(e){if(current===generation)statusText.textContent=e.message;}
- finally{if(current===generation)$('refreshRequests').disabled=false;}
+ finally{if(current===generation){$('refreshRequests').disabled=false;nextRequests.disabled=!nextCursor;}}
 }
 $('openRequests').onclick=()=>{
  $('openRequests').closest('details').open=false;
  // Native dialog restoration runs before the queued close event.
  $('signedIn').closest('summary').focus({preventScroll:true});
- requests.showModal();void refreshRequests();
+ pageCursor=null;requests.showModal();void refreshRequests(undefined,null);
 };
-$('refreshRequests').onclick=()=>void refreshRequests();
+$('refreshRequests').onclick=()=>void refreshRequests(undefined,null);
+nextRequests.onclick=()=>{if(nextCursor&&requests.open)void refreshRequests(undefined,nextCursor);};
 $('closeRequests').onclick=()=>requests.close();
-requests.onclose=()=>{if(!requests.open){generation++;list.replaceChildren();statusText.textContent='';}};
+requests.onclose=()=>{if(!requests.open){generation++;pageCursor=null;nextCursor=null;nextRequests.hidden=true;list.replaceChildren();statusText.textContent='';}};
