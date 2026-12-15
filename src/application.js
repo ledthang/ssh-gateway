@@ -15,7 +15,7 @@ const {createWeb}=require('./http/web');
 const {createSettingsHandler}=require('./http/settings');
 const {createDiscordBridge}=require('./services/discord-bridge');
 const managedSSH=require('./ssh/managed');
-function createApplication(config=loadConfig()){
+function createApplication(config=loadConfig(),{fileEditor}={}){
  const {DIR}=config,storage=openStorage(DIR),{db,one,many,exec,audit,hash}=storage;
  let execution,webFeatures,discord,consoleService;
  const webAuth=require('./auth/identity').install(db,console.log,id=>{execution.clearStanding(id,null);execution.revoke(id,null);},(uid,id,initiator)=>{
@@ -41,7 +41,7 @@ function createApplication(config=loadConfig()){
  const recovery=createRecovery({...shared,serialAccess});
  const serialWeb=createSerialWeb({...shared,serialAccess});
  const server=createWeb({...shared,recovery,serialWeb,adminAPI,handleSettings,describeApproval:execution.describeApproval,approvalReuseOptions:execution.approvalReuseOptions,consoleAPI:consoleService.consoleAPI});
- webFeatures=require('./ssh/workspace').installWebFeatures(server,{limits,managed,db,DIR,one,many,exec,audit,webAuth,retention,serialWeb,transaction:storage.transaction});
+ webFeatures=require('./ssh/workspace').installWebFeatures(server,{fileEditor,limits,managed,db,DIR,one,many,exec,audit,webAuth,retention,serialWeb,transaction:storage.transaction});
  server.webFeatures=webFeatures;server.auth=webAuth;
  discord=createDiscordBridge({...shared,...execution,adminAPI});
  retention.start();execution.start();

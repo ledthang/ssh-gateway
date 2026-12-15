@@ -179,7 +179,7 @@ function installWebFeatures(server, deps) {
     return n;
   };
 
-  const handleSftp=createSftp({limits:deps.limits,DIR,knownHosts,getTarget,exec,sessions,authorized,webAuth,required,safeAudit});
+  const handleSftp=createSftp({fileEditor:deps.fileEditor,limits:deps.limits,DIR,knownHosts,getTarget,exec,sessions,authorized,webAuth,required,safeAudit});
   async function handle(req, res, pathname, body, actor) {
     if (req.method !== 'POST') return false;
     if(shuttingDown)throw Object.assign(Error('Gateway shutting down'),{status:503});

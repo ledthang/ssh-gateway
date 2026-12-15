@@ -5,6 +5,8 @@ const labels=Object.freeze({
  list:'Loading directory…',
  download:'Downloading…',
  preview:'Reading preview…',
+ edit:'Opening text file…',
+ save:'Saving text file…',
  upload:'Uploading…',
  rename:'Renaming…',
  remove:'Deleting…',

@@ -22,7 +22,7 @@ function decodePreview(bytes){
  return text;
 }
 
-async function previewText({sftp,call,guard,remotePath}){
+async function previewText({sftp,call,guard,remotePath,includeBytes=false}){
  // Check both the path and the opened handle. A listing or a stat by path
  // is not evidence of what the server actually opened.
  checkFile(await call(sftp,'stat',remotePath));
@@ -42,9 +42,10 @@ async function previewText({sftp,call,guard,remotePath}){
    size+=count;
    if(size>MAX_PREVIEW_BYTES)tooLarge();
   }
-  return {text:decodePreview(bytes.subarray(0,size))};
+  const data=bytes.subarray(0,size);
+  return {text:decodePreview(data),...(includeBytes?{bytes:data}:{})};
  }finally{
   try{await call(sftp,'close',handle);}catch{/* The SFTP operation closes its own channel. */}
  }
 }
-module.exports={previewText,MAX_PREVIEW_BYTES};
+module.exports={previewText,decodePreview,MAX_PREVIEW_BYTES};

@@ -84,7 +84,7 @@ const server=configureListener(http.createServer({...listenerOptions,requestTime
   const native=pathname==='/api/sftp/download'&&req.method==='POST'&&req.headers['content-type']?.split(';')[0]==='application/x-www-form-urlencoded';
   const form=native?await downloadForm(req):null;
   if(req.method==='POST'&&pathname!=='/api/auth/login'&&!webAuth.csrf(actor,req))return send(res,403,{error:'Invalid CSRF token'});
-  const data=raw?uploadMetadata(req,limits.bytes()):form??(req.method==='POST'?await readWithLimit(req,pathname==='/api/sftp/upload'?12*1024*1024:pathname.startsWith('/api/serial/')?2048:65536):{});
+  const data=raw?uploadMetadata(req,limits.bytes()):form??(req.method==='POST'?await readWithLimit(req,pathname==='/api/sftp/upload'?12*1024*1024:pathname==='/api/sftp/save'?160*1024:pathname.startsWith('/api/serial/')?2048:65536):{});
   if(req.method==='POST'){
    const current=webAuth.authenticate(req);
    if(!current||!webAuth.stillActive(current))return send(res,401,{error:'Session or API key expired'});
@@ -208,7 +208,7 @@ const server=configureListener(http.createServer({...listenerOptions,requestTime
    if(!webAuth.ownsHost(actor,data.id))return send(res,403,{error:'Host owner session required'});
    return send(res,200,await getWebFeatures().handle(req,res,pathname,data,actor));
   }
-  const scope=pathname.startsWith('/api/sftp/')?(pathname==='/api/sftp/list'||pathname==='/api/sftp/stat'||pathname==='/api/sftp/download'?'sftp:read':'sftp:write'):
+  const scope=pathname.startsWith('/api/sftp/')?(pathname==='/api/sftp/preview'||pathname==='/api/sftp/list'||pathname==='/api/sftp/stat'||pathname==='/api/sftp/download'?'sftp:read':'sftp:write'):
     pathname.startsWith('/api/terminal/')?'ssh:connect':
     pathname.startsWith('/api/console/')?'ssh:connect':
     pathname==='/api/state'?'web:read':

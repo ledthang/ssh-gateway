@@ -584,6 +584,7 @@ const {chromium}=require('playwright');
   assert.equal(await page.locator('#textPreview em').count(),0);
   await page.keyboard.press('Escape');
   await page.waitForFunction(()=>!document.getElementById('textPreviewSource').value);
+  await require('./file-editor.cjs')(page);
   // Hold the browser transport response so the real terminal stays open
   // while the UI dispatches cancellation for the exact pending transfer.
   let startedTransfer,finishTransfer,announceTransfer,cancelled=false;
