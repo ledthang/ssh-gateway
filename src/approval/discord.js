@@ -121,8 +121,8 @@ function install({db,dir,env=process.env,adminId,audit,linkedActor=()=>true,insp
   return {...cfg,revision:row?.revision??0,enabled:!!row?.enabled&&!!token,configured:!!row?.enabled,has_token:!!row?.secret_box,token};
  }
  function retirementNeeded(c,row){
-  if(!c.enabled||row.revision!==c.revision)return true;
-  try{const j=inspect(row.job_id,c);return (ownerScoped&&row.exact===1&&(!c.dm_approvals||!j?.dm_recipient||j.web_only))||j?.status!=='pending'||j.expires<=Date.now()||j.binding!==row.binding||!c.approvers.every(a=>adminId(a.username)===a.user_id);}catch{return true;}
+  if(!c.enabled||row.revision!==c.revision||row.outcome==='revoked')return true;
+  try{const j=inspect(row.job_id,c);return (ownerScoped&&row.exact===1&&(!c.dm_approvals||!j?.dm_recipient||j.web_only))||j?.status!=='pending'||j.expires<=Date.now()||j.binding!==row.binding||(!ownerScoped&&!c.approvers.every(a=>adminId(a.username)===a.user_id));}catch{return true;}
  }
  function summary(){
   const {token,...cfg}=settings();
@@ -339,7 +339,7 @@ function install({db,dir,env=process.env,adminId,audit,linkedActor=()=>true,insp
    if(!ready||!current(c))return;
    // Check channel privacy before disclosure; a channel can be made public after setup.
    const channel=await transport(c.token,'GET','/channels/'+c.channel_id);
-   if(!current(c)||!privateChannel(channel,c)||!c.approvers.every(a=>adminId(a.username)===a.user_id)){
+   if(!current(c)||!privateChannel(channel,c)||(!ownerScoped&&!c.approvers.every(a=>adminId(a.username)===a.user_id))){
     // Privacy or audience changed: invalidate all outstanding buttons before cleanup.
     if(current(c))db.prepare('UPDATE discord_settings SET enabled=0,revision=revision+1 WHERE id=1').run();
     disconnect(30000);return;

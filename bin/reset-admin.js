@@ -6,6 +6,7 @@ const path=require('node:path');
 const crypto=require('node:crypto');
 const {DatabaseSync}=require('node:sqlite');
 const {hashPassword}=require('../src/auth/identity');
+const {invalidateDiscordRecovery}=require('../src/approval/recovery');
 const dataDir=process.env.DATA_DIR||path.resolve('./data');
 const dbPath=path.join(dataDir,'gateway.sqlite');
 if(!fs.existsSync(dbPath))throw Error('Database not found; refusing to initialize or overwrite it');
@@ -23,6 +24,7 @@ try{
   if(resetMfa&&db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='web_mfa'").get()){
    db.prepare('DELETE FROM web_mfa_recovery WHERE user_id=?').run(admin.id);db.prepare('DELETE FROM web_mfa WHERE user_id=?').run(admin.id);
   }
+  invalidateDiscordRecovery(db,admin.id);
   db.prepare('DELETE FROM web_sessions WHERE user_id=?').run(admin.id);
   db.prepare("DELETE FROM web_attempts WHERE username='admin'").run();
   db.prepare('UPDATE web_keys SET revoked=1 WHERE user_id=?').run(admin.id);

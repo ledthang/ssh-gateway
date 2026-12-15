@@ -30,7 +30,9 @@ test('administrator MFA gate, enrollment, replay and one-time recovery',async()=
   // Trusted local recovery must preserve MFA unless explicitly requested.
   const {execFileSync}=require('node:child_process');
   const recovery=(...args)=>execFileSync(process.execPath,[path.resolve(__dirname,'../bin/reset-admin.js'),...args],{env:{...process.env,DATA_DIR:dir},stdio:'pipe'});
+  db.prepare('INSERT INTO discord_owner_links(user_id,discord_id,bot_id) VALUES(?,?,?)').run(1,'111111111111111111','222222222222222222');
   recovery();assert.equal(db.prepare('SELECT COUNT(*) n FROM web_mfa').get().n,1);
+  assert.equal(db.prepare('SELECT 1 FROM discord_owner_links WHERE user_id=1').get(),undefined);
   assert.equal(auth.stillActive(second.actor),false);
   recovery('--reset-mfa');assert.equal(db.prepare('SELECT COUNT(*) n FROM web_mfa').get().n,0);
   assert.equal(db.prepare('SELECT COUNT(*) n FROM web_mfa_recovery').get().n,0);
