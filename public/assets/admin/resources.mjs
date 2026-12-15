@@ -40,7 +40,7 @@ function ownership(root,h){
    const eligible=users.filter(u=>u.kind==='human'&&u.enabled&&!u.must_change&&u.id!==h.owner_id);
    const next=await chooseOwner(h.name,owner,eligible);
    if(!next||!panel.isConnected||adminState.selectedHostId!==h.id)return;
-   await api('/api/hosts/transfer',{host_id:h.id,expected_owner_id:h.owner_id,owner_id:next.id,confirm:true});
+   await api('/api/hosts/transfer',{host_id:h.id,expected_owner_id:h.owner_id,expected_ownership_revision:h.ownership_revision,owner_id:next.id,confirm:true});
    await refresh();await refreshIdentities();
   }catch(e){if(panel.isConnected)notify(e.message,true);}
   finally{trigger.disabled=false;if(panel.isConnected)trigger.focus();}

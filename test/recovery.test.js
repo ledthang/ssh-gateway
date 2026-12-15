@@ -127,7 +127,7 @@ test('recovery API isolates hosts and owners, requires explicit sharing, and cle
  assert.equal((await read(readerMfa)).value.serial,undefined);
  run('UPDATE hosts SET port=22 WHERE id=?',first);
  assert.equal(one("SELECT target FROM audit WHERE action='host.recovery.update' ORDER BY id DESC").target,String(first));
- assert.equal((await request(admin,'/api/hosts/transfer',{host_id:first,owner_id:4,expected_owner_id:2,confirm:true})).status,200);
+ assert.equal((await request(admin,'/api/hosts/transfer',{host_id:first,owner_id:4,expected_owner_id:2,expected_ownership_revision:one('SELECT ownership_revision FROM hosts WHERE id=?',first).ownership_revision,confirm:true})).status,200);
  assert.equal((await read(owner)).status,404);
  assert.equal((await read(reader)).status,404);
  assert.equal((await link(reader)).status,404);
