@@ -8,7 +8,18 @@ on:
 permissions:
   contents: read
 jobs:
+  release-preflight:
+    name: Release version preflight
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26'
+          package-manager-cache: false
+      - run: node scripts/release-version.js
   test:
+    needs: [release-preflight]
     name: test (Node ${{ matrix.node }})
     runs-on: ubuntu-latest
     strategy:
@@ -31,6 +42,7 @@ jobs:
       - name: Audit production dependencies
         run: npm audit --omit=dev --audit-level=high
   secret-scan:
+    needs: [release-preflight]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -45,6 +57,7 @@ jobs:
           GITLEAKS_ENABLE_SUMMARY: 'false'
 
   ssh-integration:
+    needs: [release-preflight]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -76,6 +89,7 @@ jobs:
         run: timeout 90s node --test test/ssh.integration.test.js test/web-features.test.js
 
   docker-smoke:
+    needs: [release-preflight]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -127,6 +141,7 @@ jobs:
         run: bash scripts/smoke-serial-compose.sh
 
   browser:
+    needs: [release-preflight]
     # Playwright 1.56.1 supports 24.04; latest runner is 26.04.
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -190,6 +205,7 @@ jobs:
           retention-days: 7
 
   runtime-scan:
+    needs: [release-preflight]
     name: Runtime scan (${{ matrix.arch }})
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -235,6 +251,7 @@ jobs:
           timeout: 10m
 
   npm-package:
+    needs: [release-preflight]
     name: Pack native npm distribution
     runs-on: ubuntu-latest
     steps:
@@ -359,10 +376,7 @@ jobs:
         id: version
         shell: bash
         run: |
-          version=$(node -p "require('./package.json').version")
-          lock=$(node -p "require('./package-lock.json').version")
-          test "$version" = "$lock"
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then test "$GITHUB_REF_NAME" = "v$version"; fi
+          version="$(node scripts/release-version.js)"
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Prepare QEMU for ARM64
         uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
