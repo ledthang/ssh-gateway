@@ -11,11 +11,11 @@ async function readWithLimit(req,limit){
 }
 function send(res,status,obj){res.writeHead(status,{'content-type':'application/json','cache-control':'no-store','x-content-type-options':'nosniff',...(status===413?{'connection':'close'}:{})});res.end(JSON.stringify(obj));}
 const listenerOptions={requestTimeout:30000,headersTimeout:10000,keepAliveTimeout:5000,connectionsCheckingInterval:1000,maxHeaderSize:16384};
-function gate(max=32,maxUploads=4,reserve=0){
+function gate(max=32,maxUploads=4,reserve=0,cancelReserve=0){
  let active=0,uploads=0;
- return (req,res,upload=false,control=false)=>{
-  const ceiling=control===true?max:control==='owner'?max-Math.ceil(reserve/2):max-reserve;
-  if(active>=ceiling||upload&&uploads>=maxUploads){res.setHeader('Connection','close');send(res,429,{error:'Too many active requests'});return false;}
+ return (req,res,upload=false,control=false,reject=true)=>{
+  const ceiling=control==='cancel'?max:control===true?max-cancelReserve:control==='owner'?max-Math.max(Math.ceil(reserve/2),cancelReserve):max-Math.max(reserve,cancelReserve);
+  if(active>=ceiling||upload&&uploads>=maxUploads){if(reject){res.setHeader('Connection','close');send(res,429,{error:'Too many active requests'});}return false;}
   active++;if(upload)uploads++;
   let released=false;const release=()=>{if(released)return;released=true;active--;if(upload)uploads--;};
   res.once('finish',release);res.once('close',release);

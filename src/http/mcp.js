@@ -3,7 +3,7 @@ const http=require('node:http');
 const accessRequestModule=require('../access/requests');
 const {readWithLimit,send,listenerOptions,gate,configureListener}=require('./response');
 const {storageError}=require('./control');
-function createMcp({one,many,err,str,num,hash,webAuth,activeAgent,allowed,activeLease,validJob,manualApproval,accessRequests,retention,request,cancelJob,describeApproval,buildVersion}){
+function createMcp({one,many,err,str,num,hash,webAuth,activeAgent,allowed,activeLease,validJob,manualApproval,accessRequests,retention,request,cancelJob,describeApproval,buildVersion,requestGate=gate(32,4,0,2)}){
 const defs=[
  ['list_hosts','List identities granted to this agent',{type:'object',properties:{}}],
  ['get_access_status','Check access mode and current lease',{type:'object',properties:{identity_id:{type:'integer'}},required:['identity_id']}],
@@ -58,12 +58,16 @@ function tool(a,name,args){
 }
 
 // Independent listener: never dispatch Web assets, API, cookies or PTY upgrades here.
-const admit=gate();
+const admit=requestGate;
 const mcpServer=configureListener(http.createServer(listenerOptions,async(req,res)=>{
  try{
   const pathname=new URL(req.url,'http://localhost').pathname;
   if(pathname==='/healthz'&&req.method==='GET')return send(res,200,{ok:true});
-  if(!admit(req,res))return;
+  // MCP multiplexes tools on one route. Only a live key may enter the
+  // bounded overflow parser, and only cancellation may dispatch from it.
+  const ordinary=admit(req,res,false,false,false);
+  const busy=()=>{res.setHeader('Connection','close');return send(res,429,{error:'Too many active requests'});};
+  if(!ordinary&&(pathname!=='/mcp'||req.method!=='POST'))return busy();
   if(pathname!=='/mcp')return send(res,404,{error:'Not found'});
   if(req.method!=='POST')return send(res,405,{error:'POST required'});
   if(!webAuth.sameOrigin(req))return send(res,403,{error:'Cross-origin request rejected'});
@@ -72,9 +76,12 @@ const mcpServer=configureListener(http.createServer(listenerOptions,async(req,re
   if(!token||!/^sgk_[A-Za-z0-9_-]{20,}$/.test(token))return send(res,401,{error:'MCP API key required'});
   const tokenHash=hash(token);
   if(!activeAgent('hash',tokenHash))return send(res,401,{error:'MCP API key required'});
-  const data=await readWithLimit(req,65536);
+  if(!ordinary&&!admit(req,res,false,'cancel'))return;
+  const deadline=ordinary?null:setTimeout(()=>req.destroy(),5000);
+  let data;try{data=await readWithLimit(req,ordinary?65536:2048);}finally{clearTimeout(deadline);}
   const agent=activeAgent('hash',tokenHash);
   if(!agent)return send(res,401,{error:'MCP API key required'});
+  if(!ordinary&&(data.method!=='tools/call'||data.params?.name!=='cancel_job'))return busy();
    if(data.method==='notifications/initialized'){res.writeHead(202);return res.end();}
    if(!['initialize','ping','tools/list','tools/call'].includes(data.method))return send(res,200,{jsonrpc:'2.0',id:data.id,error:{code:-32601,message:'Method not found'}});
    webAuth.touchKey(agent.key_id);
