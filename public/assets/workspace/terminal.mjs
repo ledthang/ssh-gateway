@@ -114,6 +114,7 @@ function updateConnectionDetails(){
  if(!diagnostics.open)return;
  if(!context||context.tab!==detailsTab){clearDetails();diagnostics.close();return;}
  const {tab,command}=context;
+ if(!hostFor(tab.hostId)?.recovery_available)$('connectionRecovery').hidden=true;
  $('connectionTarget').textContent=tab.label;
  $('connectionFailure').value=tab.failure.label+': '+tab.failure.message;
  $('nativeSshDetails').hidden=!command;
