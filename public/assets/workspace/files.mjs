@@ -1,3 +1,4 @@
+import {askPermissions} from './permissions.mjs';
 import {GatewayAuth} from '../shared/auth.mjs';
 import {$,node} from '../shared/dom.mjs';
 import {UI} from '../shared/dialog.mjs';
@@ -34,7 +35,7 @@ function updateFileControls(){
  for(const id of ['sftpReload','sftpHome','sftpHidden','sftpParent','fileEditPath','upload','mkdir','uploadFile'])$(id).disabled=!active||!!busy;
  $('sftpSync').disabled=!active||!!busy||chosen.size>0;
  const loaded=!!listing&&currentContext(listing.context);
- for(const id of ['upload','mkdir','uploadFile'])$(id).disabled=!writable||!loaded||!!busy;
+ for(const id of ['newFile','uploadMode','upload','mkdir','uploadFile'])$(id).disabled=!writable||!loaded||!!busy;
  $('upload').title=loaded?'Upload to '+loadedDir:'Upload';
  const progress=busy&&currentContext(busy.context)?busy.progress:null,bar=$('fileProgress');
  $('fileFeedback').hidden=!busy&&!$('uploadResult').textContent;
@@ -190,6 +191,7 @@ function renderCrumbs(context){
 function renderListing(){
  if(!listing||!currentContext(listing.context))return;
  renderFileTable(listing.entries,chosen,$('sftpHidden').getAttribute('aria-pressed')==='true',sort,{
+  permissions,writable:hasCapability(listing.context.identity,'sftp:write'),
   select:setFileSelection,
   changeSort:column=>{sort=sort===column?(column==='name'?'name-desc':'size-asc'):column;setFileSelection(null);renderListing();},
   toggle:toggleFile,
@@ -254,18 +256,52 @@ $('sftpHidden').addEventListener('click',()=>{
  setFileSelection(null);renderListing();
 });
 $('sftpParent').addEventListener('click',()=>navigateTo(remoteJoin($('remoteDir').value,'..')));
-$('mkdir').addEventListener('click',async()=>{
+function canWrite(context){
+ return currentContext(context)&&listing?.context===context&&hasCapability(context.identity,'sftp:write')&&!paneBusy();
+}
+async function permissions(file){
+ const {context,name,mode}=file;
+ if(!canWrite(context))return;
+ const path=remoteJoin(context.dir,name);
+ const result=await askPermissions('Permissions',path,mode&0o777,{folder:file.is_dir});
+ if(!result||result.mode===(mode&0o777))return;
+ if(!canWrite(context))return notice('Connection or directory changed. Refresh Files.',true);
+ try{
+  await sftp('chmod',{path,mode:result.mode,expected_mode:mode});
+  if(currentContext(context))await browse();
+ }catch(error){if(currentContext(context))notice(error.message,true);}
+}
+async function createItem(folder){
  const context=listing?.context;
- if(!currentContext(context)||$('mkdir').disabled)return;
- const name=await UI.input('New folder','Create a folder in '+context.dir);
- if(!currentContext(context)||listing?.context!==context||paneBusy())return notice('Connection or path changed; try again.',true);
+ if(!context||!canWrite(context))return;
+ const result=await askPermissions(folder?'New folder':'New file',context.dir,folder?0o755:0o600,{create:true,folder});
+ if(!result)return;
+ if(!canWrite(context))return notice('Connection or directory changed. Refresh Files.',true);
+ const {name,mode}=result;
  if(!validName(name))return;
- try{await sftp('mkdir',{path:remoteJoin(context.dir,name)});if(currentContext(context))await browse();}catch(e){if(currentContext(context))notice(e.message,true);}
+ if(!folder)return sendFile(new globalThis.File([],name),context,mode,true);
+ try{
+  await sftp('mkdir',{path:remoteJoin(context.dir,name),mode});
+  if(currentContext(context))await browse();
+ }catch(error){if(currentContext(context))notice(error.message,true);}
+}
+$('mkdir').onclick=()=>createItem(true);
+$('newFile').onclick=()=>createItem(false);
+let picker=null;
+async function pickFile(custom){
+ const context=listing?.context;
+ if(!context||!canWrite(context))return;
+ const result=custom?await askPermissions('Upload with permissions',context.dir,0o600,{upload:true}):{};
+ if(!result||!canWrite(context))return;
+ picker={context,mode:result.mode};$('uploadFile').click();
+}
+$('upload').onclick=()=>pickFile(false);
+$('uploadMode').onclick=()=>pickFile(true);
+$('uploadFile').addEventListener('change',()=>{
+ const file=$('uploadFile').files[0],selected=picker;picker=null;$('uploadFile').value='';
+ if(file)void sendFile(file,selected?.context,selected?.mode);
 });
-let pickerContext=null;
-$('upload').addEventListener('click',()=>{if(!$('upload').disabled){pickerContext=listing?.context;$('uploadFile').click();}});
-$('uploadFile').addEventListener('change',async()=>{
- const file=$('uploadFile').files[0],context=pickerContext;pickerContext=null;$('uploadFile').value='';if(!file)return;
+async function sendFile(file,context,mode,creating=false){
  if(!currentContext(context)||listing?.context!==context||!validName(file.name))return notice('Connection or directory changed; retry the upload.',true);
  if(paneBusy())return;
  if(file.size>listing.limit){
@@ -278,12 +314,14 @@ $('uploadFile').addEventListener('change',async()=>{
  updateFileControls();
  try{
   preparing=null;dispatched=true;
-  const result=await sftp('upload',{path:remoteJoin(context.dir,file.name),file});
+  const result=await sftp('upload',{path:remoteJoin(context.dir,file.name),file,mode});
   if(!currentContext(context))return;
   if(result?.ok!==true)throw Error('Upload acknowledgement missing');
-  if(result.cleanup_pending===true){
+  if(result.mode_unconfirmed===true){
+   await browse('File created. Verify permissions before use. Do not upload again.'+(result.cleanup_pending?' Staging cleanup is pending.':'')+' File: '+file.name,true);
+  }else if(result.cleanup_pending===true){
    await browse('Uploaded successfully. Staging file cleanup is pending. Check the destination before removing any temporary file. Do not upload again. File: '+file.name,true);
-  }else await browse('Uploaded '+file.name+' ('+fileSize(file.size)+')');
+  }else await browse((creating?'Created ':'Uploaded ')+file.name+' ('+fileSize(file.size)+')');
  }catch(e){
   if(currentContext(context)){
    const cancelled=e.message==='File transfer cancelled';
@@ -294,6 +332,6 @@ $('uploadFile').addEventListener('change',async()=>{
  }finally{
   if(preparing?.context===context){preparing=null;updateFileControls();}
  }
-});
+}
 
 export {setFileSelection,browse,resetFilePane,updateFileControls};

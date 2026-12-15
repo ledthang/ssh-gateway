@@ -61,7 +61,7 @@ export const UI=(()=>{
   }
  }
  const readOnlyText=(value,title,description,label='Recorded value')=>showText(value,title,description,label);
- return{secret,publicText,readOnlyText,input,fields,confirm,scopes,scopeList};
+ return{open,secret,publicText,readOnlyText,input,fields,confirm,scopes,scopeList};
 })();
 
 // Native disclosure menus retain keyboard accessibility and close outside/Escape.

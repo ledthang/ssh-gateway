@@ -10,6 +10,7 @@ const labels=Object.freeze({
  upload:'Uploading…',
  rename:'Renaming…',
  remove:'Deleting…',
+ chmod:'Changing permissions…',
  mkdir:'Creating folder…'
 });
 
