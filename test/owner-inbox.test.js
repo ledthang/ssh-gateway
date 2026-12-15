@@ -98,7 +98,12 @@ test('owner inbox filters by live ownership, key provenance, effective access an
  };
  for(let n=0;n<201;n++)addJob('a-'+String(n).padStart(3,'0'),'original');
  for(let n=0;n<55;n++)addJob('b-'+String(n).padStart(3,'0'),'replacement');
- for(let n=0;n<55;n++)exec("INSERT INTO access_requests(id,agent_id,identity_id,minutes,purpose,created,expires,status) VALUES(?,?,1,5,'other',?,?,'pending')",'r-'+String(n).padStart(3,'0'),agent,now,end);
+ for(let n=0;n<55;n++){
+  const identity=n+2;
+  exec("INSERT INTO identities(id,host_id,username,key_path,enabled) VALUES(?,1,?,'fixture',1)",identity,'operator-'+identity);
+  exec("INSERT INTO web_permissions VALUES(?,'user',3,8)",identity);
+  exec("INSERT INTO access_requests(id,agent_id,identity_id,minutes,purpose,created,expires,status) VALUES(?,?,?,5,'other',?,?,'pending')",'r-'+String(n).padStart(3,'0'),agent,identity,now,end);
+ }
  const paged=(actor,cursor)=>ownerInbox({...storage,webAuth,...auth,approvalReuseOptions:()=>null,describeApproval:()=>({phase:'waiting_for_owner'})},actor,{cursor});
  const first=paged(owner,null);
  assert.equal(first.commands.length,0);assert.equal(first.access_requests.length,50);assert.ok(first.next_cursor);
