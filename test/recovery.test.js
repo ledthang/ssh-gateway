@@ -101,12 +101,14 @@ test('recovery API isolates hosts and owners, requires explicit sharing, and cle
  assert.equal((await link(reader,first,'hypervisor')).status,404);
  assert.equal((await update(reader)).status,403);
  const adminMfa=session(1,true),ownerMfa=session(2,true),readerMfa=session(3,true);
- const serial={id:serialPort.id,label:serialPort.label};
+ const serialFor=headers=>app.serialAccess.visiblePort(server.auth.authenticate({headers}));
  const setGrant=(id,enabled)=>app.serialAccess.setGrant(server.auth.authenticate({headers:adminMfa}),{port_id:serialPort.id,user_id:id,enabled});
  setGrant(2,true);setGrant(3,true);setGrant(4,true);
+ const serial=serialFor(ownerMfa),readerSerial=serialFor(readerMfa);
+ assert.match(serial.selection,/^[a-f0-9]{64}$/);
  assert.deepEqual((await read(ownerMfa)).value.serial,serial);
  assert.equal((await read(owner)).value.serial,undefined);
- assert.deepEqual((await read(readerMfa)).value.serial,serial);
+ assert.deepEqual((await read(readerMfa)).value.serial,readerSerial);
  assert.equal((await read(reader)).value.serial,undefined);
  assert.equal((await read(readerMfa,second)).status,404);
  assert.equal((await read(other,second)).value.serial,undefined);
@@ -115,7 +117,7 @@ test('recovery API isolates hosts and owners, requires explicit sharing, and cle
  assert.deepEqual((await read(ownerMfa)).value,{configured:true,links:[],notes:'',serial});
  assert.deepEqual((await read(readerMfa)).value,{configured:false});
  assert.equal((await update(owner,{...data,notes:'',kvm:false,shared:true})).status,200);
- assert.deepEqual((await read(readerMfa)).value,{configured:true,links:[],notes:'',serial});
+ assert.deepEqual((await read(readerMfa)).value,{configured:true,links:[],notes:'',serial:readerSerial});
  assert.equal(await visible(readerMfa),true);assert.equal(await visible(reader),false);
  setGrant(3,false);assert.deepEqual((await read(readerMfa)).value,{configured:false});assert.equal(await visible(readerMfa),false);setGrant(3,true);
  assert.equal((await update(owner,{...data,shared:true})).status,200);

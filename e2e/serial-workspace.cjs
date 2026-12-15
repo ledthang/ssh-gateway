@@ -92,11 +92,10 @@ test('Workspace serial is manual, binary, scoped, and never reconnects by itself
  let tickets=0;
  page.on('request',request=>{if(request.url()===base+'/api/serial/ticket')tickets++;});
  // A dialog left open does not pin an old grant.
- setGrant(false);await open.click();
+ setGrant(false);setGrant(true);await open.click();
  await card.getByText('Serial access is no longer available here.').waitFor();
  assert.equal(await open.count(),0);assert.equal(tickets,0);
  await page.keyboard.press('Escape');
- setGrant(true);
  await recovery('Example build').press('Enter');await open.waitFor();await open.press('Enter');
  await card.waitFor({state:'hidden'});assert.equal(tickets,0);
  const action=page.locator('#serialAction'),info=page.locator('#activeSessionInfo'),terminal=page.getByRole('textbox',{name:'Serial / Example console'});
@@ -104,6 +103,12 @@ test('Workspace serial is manual, binary, scoped, and never reconnects by itself
  assert.equal(connections,0);
  assert.equal(await page.locator('#toggleFiles').isVisible(),false);
  assert.equal(await page.locator('#hostMetrics').isVisible(),false);
+ // Same display port, changed grant: the stale tab must not connect.
+ setGrant(false);setGrant(true);
+ await action.click();await terminal.waitFor({state:'detached'});
+ assert.equal(connections,0);
+ await launch.waitFor();await launch.click();
+ await action.waitFor();
  const opened=page.waitForEvent('websocket');
  await action.click();await opened;await until(()=>connections===1);
  await terminal.focus();await page.keyboard.type('ignored');
