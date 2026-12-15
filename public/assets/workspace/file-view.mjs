@@ -36,16 +36,21 @@ export function renderFileSelection(chosen){
 }
 
 export function renderFileTable(entries,chosen,showHidden,sort,{select,toggle,open,changeSort}){
- const root=$('files');root.replaceChildren();
+ const root=$('files'),focused=document.activeElement;
+ const focusedSort=root.contains(focused)?focused.dataset.fileSort:null;
+ root.replaceChildren();
+ let restoreFocus=null;
  const visible=visibleEntries(entries,'',sort,showHidden);
  const table=node('table'),head=node('tr'),selection=node('th');
  selection.setAttribute('aria-label','Selection');head.append(selection);
  for(const [column,label] of [['name','Name'],['size','Size']]){
   const th=node('th'),active=sort===column||sort===column+'-desc'||sort===column+'-asc';
   const ascending=sort==='name'||sort==='size-asc';
-  th.setAttribute('aria-sort',active?(ascending?'ascending':'descending'):'none');
+  if(active)th.setAttribute('aria-sort',ascending?'ascending':'descending');
   const button=node('button',label+(active?(ascending?' ↑':' ↓'):''));
   button.type='button';button.className='file-sort';button.setAttribute('aria-label','Sort by '+label.toLowerCase());button.onclick=()=>changeSort(column);
+  button.dataset.fileSort=column;
+  if(focusedSort===column)restoreFocus=button;
   th.append(button);head.append(th);
  }
  table.append(head);
@@ -74,4 +79,5 @@ export function renderFileTable(entries,chosen,showHidden,sort,{select,toggle,op
  }
  if(!visible.length)root.append(node('p',entries.length?'No matching entries.':'This directory is empty.'));
  root.append(table);
+ restoreFocus?.focus({preventScroll:true});
 }
