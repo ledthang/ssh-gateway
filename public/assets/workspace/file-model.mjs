@@ -41,7 +41,7 @@ export function trackDirectory(tab,live,write=(data,done)=>tab.terminal.write(da
  tab.cwd=null;
  tab.cwdHandler?.dispose();
  // Queue CAN behind old writes to cancel partial OSC sequences on reconnect.
- write('\x18',()=>{
+ return write('\x18',()=>{
   if(!live())return;
   tab.cwdHandler=tab.terminal.parser.registerOscHandler(7,uri=>{
    if(live())tab.cwd=terminalDirectory(uri,tab.address);

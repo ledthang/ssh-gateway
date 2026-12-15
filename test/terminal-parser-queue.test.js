@@ -35,3 +35,10 @@ test('drain waits for delayed parser callbacks and is cancellable without releas
  assert.equal(await closing,false);pending[2].done();
  assert.equal(queue.frames,0);assert.equal(queue.write('after close'),false);
 });
+
+test('a rejected renderer write releases capacity without running its success callback',async()=>{
+ const {createParserQueue}=await import('../public/assets/workspace/terminal-parser-queue.mjs');
+ const queue=createParserQueue({write(){throw Error('fixture renderer failure');}});
+ assert.equal(queue.write('fixture',()=>assert.fail('Rejected write must not succeed')),false);
+ assert.equal(queue.bytes,0);assert.equal(queue.frames,0);assert.equal(await queue.drain(),true);
+});

@@ -241,13 +241,17 @@ async function connectTab(id,tab,reconnect=false){
   // inactive until every submitted parser callback has completed.
   if(!await tab.parserQueue.drain(controller.signal)||!live())return;
   if(!tabTargetAvailable(tab)){closeTab(id);return;}
-  trackDirectory(tab,live,tab.parserQueue.write);
+  if(!trackDirectory(tab,live,tab.parserQueue.write)){
+   tab.attempt=null;controller.abort();failTab(tab,'parser_limit');return;
+  }
+  let prepared;
   if(reconnect){
    // Inspect the alternate buffer only after the previous writes complete.
    const leaveAlternate=terminal.buffer.active.type==='alternate'?'\x1b[?1049l':'';
-   tab.parserQueue.write(leaveAlternate+'\x1b[!p\r\n[Reconnecting with a new SSH shell. Previous output is local.]\r\n');
+   prepared=tab.parserQueue.write(leaveAlternate+'\x1b[!p\r\n[Reconnecting with a new SSH shell. Previous output is local.]\r\n');
    if(state.current===id&&state.view==='terminal')terminal.focus();
-  }else tab.parserQueue.write('\x1b[36mConnecting…\x1b[0m\r\n');
+  }else prepared=tab.parserQueue.write('\x1b[36mConnecting…\x1b[0m\r\n');
+  if(!prepared){tab.attempt=null;controller.abort();failTab(tab,'parser_limit');return;}
   if(!await tab.parserQueue.drain(controller.signal)||!live())return;
   draining=false;
   const ticket=await api('/api/terminal/ticket',{identity_id:tab.identity,cols:terminal.cols,rows:terminal.rows},controller.signal);
@@ -270,10 +274,10 @@ async function connectTab(id,tab,reconnect=false){
      }
     }
     if(data.type==='ready'&&tab.status==='Connecting'){
-     stopDeadline(tab);tab.sessionId=data.session_id;tab.status='Connected';renderTabs();requestMetrics();
      if(!tab.parserQueue.write(reconnect?'\r\n\x1b[32mConnected to a new SSH shell.\x1b[0m\r\n':'\r\n\x1b[32mConnected.\x1b[0m\r\n')){
       tab.attempt=null;controller.abort();failTab(tab,'parser_limit');ws.close();return;
      }
+     stopDeadline(tab);tab.sessionId=data.session_id;tab.status='Connected';renderTabs();requestMetrics();
     }
     if(data.type==='telemetry'&&tab.status==='Connected'){
      tab.telemetry=data.metrics||null;tab.telemetryReceived=Date.now();tab.telemetryUnavailable=!!data.unavailable;

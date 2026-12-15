@@ -13,15 +13,15 @@ export function createParserQueue(terminal,{byteLimit=PARSER_BYTES,frameLimit=PA
   if(size>byteLimit-bytes)return false;
   bytes+=size;frames++;
   let finished=false;
-  function complete(){
+  function complete(ok=true){
    if(finished)return;
    finished=true;
    if(disposed)return;
    bytes-=size;frames--;
-   try{done?.();}finally{if(!frames)settle(true);}
+   try{if(ok)done?.();}finally{if(!frames)settle(true);}
   }
   try{terminal.write(data,complete);return true;}
-  catch{complete();return false;}
+  catch{complete(false);return false;}
  }
  function drain(signal){
   if(disposed||signal?.aborted)return Promise.resolve(false);
