@@ -293,9 +293,10 @@ const {chromium}=require('playwright');
    await readerPage.setViewportSize({width:1440,height:900});
    await ownerButton('Revoke key').click();
    await readerPage.locator('#dialogOK').click();
-   await readerPage.locator('#dialogTitle').getByText('Remove retired public keys').waitFor();
+   await readerPage.locator('#dialogTitle').filter({hasText:'Remove retired public keys'}).waitFor();
    await readerPage.locator('#dialogOK').click();
-   // Reopen Host Settings after discarding the one-time response dialog.
+   // Reopen Host Settings after the mutation and refresh have completed.
+   await readerPage.locator('#hostSettingsStatus').getByText('SSH account updated.',{exact:true}).waitFor();
    await readerPage.locator('#closeHostSettings').click();
    await readerPage.getByRole('button',{name:'Host Settings for fixture-reader-draft',exact:true}).click();
    await readerPage.getByText('Pending key cleanup',{exact:true}).waitFor();

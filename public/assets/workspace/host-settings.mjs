@@ -62,7 +62,7 @@ function credentialPanel(current,key=null){
      if(await fetchSettings(current))error(result.ok?'Local cleanup completed.':'Local cleanup still pending. Check storage and retry.');
     },actions);
     if(!receipt.remote_confirmed_at)action('Confirm remote removal',async()=>{
-     if(!await UI.confirm('Confirm remote key removal?','Confirm only after removing this exact public key from '+receipt.username+' @ '+receipt.address+':'+receipt.port+'.'))return;
+     if(!await UI.confirm('Confirm remote key removal?',`Confirm only after removing this exact public key from ${receipt.username} @ ${receipt.address}:${receipt.port}.`))return;
      if(context!==current||!dialog.open)return;
      await api('/api/managed-ssh/ack-retirement',{host_id:current.host,id:receipt.id,confirm:true});
      if(await fetchSettings(current))error('Remote removal acknowledged.');
