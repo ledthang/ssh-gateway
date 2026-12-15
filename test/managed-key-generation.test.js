@@ -16,7 +16,7 @@ test('key generation has a separate bounded budget and rechecks state after awai
  exec('INSERT INTO web_sessions VALUES(?,?,?,?)',owner.sessionHash,2,'fixture',Date.now()+120000);
  for(let i=1;i<=3;i++){
   exec('INSERT INTO hosts(id,name,address,port) VALUES(?,?,?,22)',i,'example-'+i,'example-'+i+'.com');
-  exec('INSERT INTO host_ownership(host_id,owner_id) VALUES(?,?)',i,2);
+  exec('INSERT INTO host_ownership(host_id,owner_id,assigned_at) VALUES(?,?,?)',i,2,Date.now());
  }
  let held=false,failNext=false;
  const gates=[],revoked=[];
