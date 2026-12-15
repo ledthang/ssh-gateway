@@ -14,6 +14,12 @@ Take a consistent **offline backup of the complete data volume**, not only the S
 
 Restore to an empty private volume with original owner (UID 10001 in the image) and restrictive permissions. Mount it at the original DATA_DIR path (normally /data), because SSH identities store absolute credential paths. Restoring a snapshot can also restore credentials, sessions, permissions and leases that were revoked later; reconcile them before making either listener reachable. Start the matching image in an isolated environment; verify login, host/account inventory, key pinning, credential decryption and disabled/active approval state before production traffic. Never start two instances against the same restored volume. A backup does not revoke remote keys that were authorized after the snapshot; reconcile remote authorized_keys and access assignments.
 
+## Working across terminals
+
+Open two SSH sessions and choose **Dual view** on the tab bar. With three sessions, **Quad view** puts the third across the lower row. Four sessions fill a 2 × 2 grid. A pane header shows the host, account and session number. Click the terminal or its header to focus it, or press **Alt+Shift+1** through **Alt+Shift+4** in reading order. Use the swap arrow on another pane to exchange positions. Selecting an off-screen tab replaces the focused pane.
+
+Input, paste, diagnostics and reconnect follow the highlighted pane. Changing focus closes Files. Reopen it on the new session to browse there. **Single view** preserves the other sessions in the tab bar. At widths of 760 px or less, the workspace temporarily shows only the selected terminal. Serial consoles always use a single pane. Layout changes never open new connections.
+
 ## Terminal connection diagnostics
 
 A failed SSH terminal attempt reports a fixed message for a known stage: gateway admission/configuration, DNS, TCP connect, host trust, authentication or terminal startup/channel. Ambiguous handshake or socket failures remain unknown. A WebSocket that never opens is reported separately as a browser-to-gateway failure. Device-to-host reachability is not tested. Open **Details** on the failed tab to copy the fixed diagnostic, which excludes gateway logs, private paths, and credentials. **Copy SSH command** is available for valid metadata on the authorized connection; use your own SSH credential and an independently reachable network. Host-trust failures withhold the command and require independent fingerprint verification. These controls never reconnect or probe the host.
