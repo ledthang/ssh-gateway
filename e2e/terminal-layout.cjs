@@ -64,6 +64,36 @@ module.exports=async function checkLayout(context,base){
    return [...state.tabs.values()].every(t=>!t.terminal.hasSelection());
   });
   await page.screenshot({path:'browser-screenshots/dual.png'});
+  const find=page.locator('#terminalFindInput'),findStatus=page.locator('#terminalFindStatus');
+  const waitStatus=text=>findStatus.getByText(text,{exact:true}).count().then(async n=>{
+   if(!n)await page.waitForFunction(text=>document.getElementById('terminalFindStatus').textContent===text,text);
+  });
+  const selection=()=>page.evaluate(async()=>{
+   const {state}=await import('/assets/workspace/state.mjs');
+   return state.tabs.get(state.current).terminal.getSelection();
+  });
+  sockets[1].send(JSON.stringify({type:'data',data:'\r\n'+('older line\r\n'.repeat(45))+'alpha 界🙂\r\nalpha\r\n'}));
+  await page.waitForFunction(async()=>{
+   const {state}=await import('/assets/workspace/state.mjs'),buffer=state.tabs.get(state.current).terminal.buffer.active;
+   return Array.from({length:buffer.length},(_,i)=>buffer.getLine(i)?.translateToString()).some(line=>line.includes('alpha'));
+  });
+  await active.locator('.xterm-helper-textarea').focus();
+  await page.keyboard.press('Control+Shift+F');await find.waitFor();
+  assert.ok(await find.evaluate(el=>el===document.activeElement));
+  await find.fill('alpha');await waitStatus('1 / 2');assert.equal(await selection(),'alpha');
+  await find.press('Enter');await waitStatus('2 / 2');
+  await find.press('Shift+Enter');await waitStatus('1 / 2');
+  await find.fill('界🙂');await waitStatus('1 / 1');assert.equal(await selection(),'界🙂');
+  await find.fill('missing');await waitStatus('No matches');assert.equal(await selection(),'');
+  await find.fill('older line');await waitStatus('1 / 45');
+  await page.screenshot({path:'browser-screenshots/terminal-find.png'});
+  await first.locator('.pane-heading button').first().press('Enter');assert.ok(await find.isHidden());
+  await page.locator('#terminalFind').click();assert.equal(await find.inputValue(),'');
+  await find.fill('alpha');await waitStatus('No matches');
+  await find.press('Escape');
+  assert.ok(await first.locator('.xterm-helper-textarea').evaluate(el=>el===document.activeElement));
+  await page.locator('.terminal-instance').nth(1).locator('.pane-heading button').first().press('Enter');
+  assert.deepEqual(inputs,[[1,'a'],[2,'b'],[2,'paste']]);
   await open(11);await open(12);await view('Quad');await count(4);
   assert.equal(await current(),'example-4');
   await page.waitForFunction(()=>{
@@ -123,10 +153,15 @@ module.exports=async function checkLayout(context,base){
   assert.ok(await page.locator('#terminalLayout').isHidden());
   assert.equal(await current(),'example-2');
   await page.screenshot({path:'browser-screenshots/panes-narrow.png'});
+  await page.locator('#terminalFind').click();await find.fill('alpha');await waitStatus('1 / 2');
+  await page.screenshot({path:'browser-screenshots/terminal-find-narrow.png'});
+  await find.press('Escape');assert.ok(await active.locator('.xterm-helper-textarea').evaluate(el=>el===document.activeElement));
   await page.setViewportSize({width:1440,height:900});await count(4);
   for(let i=1;i<=4;i++)assert.ok(resizes.some(([n])=>n===i));
   assert.equal(sockets.length,4);
   sockets[1].close();await page.locator('#reconnect').waitFor();
+  await page.locator('#terminalFind').click();await find.fill('alpha');await waitStatus('1 / 2');
+  await find.press('Escape');assert.equal(sockets.length,4);
   await page.locator('#reconnect').click();
   await tabs.nth(1).getByText('Connected',{exact:true}).waitFor();
   assert.equal(await current(),'example-5');

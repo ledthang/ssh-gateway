@@ -1,7 +1,7 @@
 import {$,node} from '../shared/dom.mjs';
 import {state,hostFor,hasCapability} from './state.mjs';
 import {renderMetrics} from './telemetry.mjs';
-import {activate,updateConnectionDetails,updateTerminalPaste,updateTerminalKeys,reconnectActive} from './terminal.mjs';
+import {activate,updateConnectionDetails,updateTerminalPaste,updateTerminalKeys,updateTerminalFind,reconnectActive} from './terminal.mjs';
 import {browse,resetFilePane,updateFileControls} from './files.mjs';
 import {syncSerialAction} from './serial.mjs';
 import {updateRecovery} from './recovery.mjs';
@@ -60,7 +60,7 @@ function updateSelection(){
  $('fileConnection').textContent=tab?.label||'No connected session';
  const i=state.identities.find(i=>i.id===active?.identity),h=i&&hostFor(i.host_id);
  $('sessionEndpoint').textContent=available&&h?h.address+':'+h.port:'';
- syncSerialAction();$('reconnect').hidden=!active||active.serial||!['Failed','Disconnected'].includes(active.status);$('reconnect').disabled=!!active?.checkingAccess;updateConnectionDetails();updateTerminalPaste();updateTerminalKeys();updateRecovery();renderMetrics();
+ syncSerialAction();$('reconnect').hidden=!active||active.serial||!['Failed','Disconnected'].includes(active.status);$('reconnect').disabled=!!active?.checkingAccess;updateConnectionDetails();updateTerminalPaste();updateTerminalKeys();updateTerminalFind();updateRecovery();renderMetrics();
 }
 $('toggleFiles').onclick=()=>{
  const tab=connectedTab();if(!tab||!hasCapability(tab.identity,'sftp:read'))return;

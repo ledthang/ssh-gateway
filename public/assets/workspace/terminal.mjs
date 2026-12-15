@@ -1,4 +1,5 @@
 import {createTerminalLayout} from './terminal-layout.mjs';
+import {createTerminalFind} from './terminal-find.mjs';
 import {trackDirectory} from './file-model.mjs';
 import {$,node} from '../shared/dom.mjs';
 import {state,notice,api,identity,hostFor} from './state.mjs';
@@ -333,7 +334,8 @@ function createTab(){
     ws.send(JSON.stringify({type:'input',data:chunk}));
    }
   });
-  terminal.onResize(()=>resizeTab(tab));
+  terminal.onResize(()=>{resizeTab(tab);find.changed(tab);});
+  terminal.onWriteParsed(()=>find.changed(tab));
   state.tabs.set(id,tab);activate(id);void connectTab(id,tab);
  }catch(error){notice(error.message,true);}
 }
@@ -356,6 +358,7 @@ async function reconnectActive(){
 }
 function closeTab(id){
  const tab=state.tabs.get(id);if(!tab)return;
+ find.clear(tab);
  const wasActive=state.current===id;state.tabs.delete(id);
  stopDeadline(tab);tab.pendingRequest?.abort();
  try{tab.cancelSerial?.();tab.ws.close();}catch{}
@@ -364,5 +367,7 @@ function closeTab(id){
 }
 
 const panes=createTerminalLayout({state,activate,resizeTab});
+const find=createTerminalFind({state,available:tabTargetAvailable});
+function updateTerminalFind(){find.sync();}
 
-export {activate,createTab,openWorkspaceSerial,closeTab,renderTabs,updateConnectionDetails,updateTerminalPaste,updateTerminalKeys,tabTargetAvailable,reconnectActive};
+export {activate,createTab,openWorkspaceSerial,closeTab,renderTabs,updateConnectionDetails,updateTerminalPaste,updateTerminalKeys,updateTerminalFind,tabTargetAvailable,reconnectActive};

@@ -202,3 +202,9 @@
 .pane-divider:is(:hover,:active,:focus-visible)::before{background:var(--accent)}
 .pane-heading[draggable=true],.pane-heading button:first-child{cursor:grab}
 .terminal-instance.pane-drop::after{content:"";position:absolute;inset:-29px 0 0;z-index:6;pointer-events:none;border:2px solid var(--accent);background:color-mix(in srgb,var(--accent) 12%,transparent)}
+
+#terminalFindBar{display:flex;align-items:center;justify-content:flex-end;gap:5px;flex:none;padding:4px 8px;border-bottom:1px solid var(--border);background:var(--panel)}
+#terminalFindInput{flex:1;min-width:0;max-width:250px;min-height:28px;font-size:12px}
+#terminalFindStatus{color:var(--muted);font-size:12px;white-space:nowrap}
+#terminalFindBar button{min-height:28px;min-width:28px;padding:3px 6px}
+@media(max-width:760px){#terminalFindBar{justify-content:stretch;flex-wrap:wrap}#terminalFindInput{max-width:none}#terminalFindBar button{min-width:34px;min-height:34px}}
