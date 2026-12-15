@@ -1,3 +1,4 @@
+import {createTerminalLayout} from './terminal-layout.mjs';
 import {trackDirectory} from './file-model.mjs';
 import {$,node} from '../shared/dom.mjs';
 import {state,notice,api,identity,hostFor} from './state.mjs';
@@ -167,10 +168,12 @@ function failTab(tab,stage,fromGateway=false){
 function makeTabLabel(id,label){
  const wrapper=node('div');wrapper.className='tab'+(state.current===id?' active':'');
  const tab=state.tabs.get(id),button=node('button');if(tab.serial)wrapper.classList.add('serial-tab');button.className='quiet tab-label';const dot=node('span');dot.className='session-dot '+tab.status.toLowerCase();dot.setAttribute('aria-hidden','true');const title=node('span',label);title.className='tab-title';const status=node('span',tab.status);status.className='tab-status';button.append(dot,title,status);button.setAttribute('aria-pressed',String(state.current===id));button.title=label+' ('+tab.status+')';button.addEventListener('click',()=>activate(id));
+ if(!tab.serial)panes.dragSource(button,id);
  const close=node('button','×');close.className='close-tab';close.title=tab.serial?'Close serial console':'Close SSH session';close.setAttribute('aria-label','Close '+label);
  close.addEventListener('click',()=>closeTab(id));wrapper.append(button,close);return wrapper;
 }
 function renderTabs(){
+ panes.render();
  $('tabs').replaceChildren();for(const [id,tab] of state.tabs)$('tabs').append(makeTabLabel(id,tab.label));
  $('emptyTerminal').hidden=state.tabs.size>0;$('sessionCount').textContent=state.tabs.size+' session'+(state.tabs.size===1?'':'s');const active=state.tabs.get(state.current),info=$('activeSessionInfo');info.textContent=active?active.label+' · '+active.status:'Disconnected';
  $('sessionPicker').hidden=!state.tabs.size;
@@ -191,9 +194,8 @@ function renderTabs(){
 function activate(id){
  if(!state.tabs.has(id))return;
  if(state.current!==id)closeFiles();state.current=id;selectIdentity(state.tabs.get(id).identity??null);
- for(const [key,tab] of state.tabs){tab.container.classList.toggle('active',key===id);tab.container.style.display=key===id?'block':'none';}
  renderTabs();requestMetrics();
- const tab=state.tabs.get(id);if(state.view==='terminal'){tab.fit.fit();tab.terminal.focus();resizeTab(tab);}
+ const tab=state.tabs.get(id);if(state.view==='terminal'){panes.fit(tab);tab.terminal.focus();}
 }
 function resizeTab(tab){
  if(tab.serial||state.view!=='terminal'||tab.ws.readyState!==WebSocket.OPEN)return;
@@ -285,15 +287,16 @@ function terminalSurface(id,label,serial=false){
  terminal.textarea.setAttribute('aria-label',label);
  // xterm emits both browser interaction and protocol replies via onData.
  const guardInteraction=event=>{
+  if(event.target.closest?.('.pane-heading'))return;
   if(state.tabs.has(id)&&state.current===id&&state.view==='terminal')return;
   event.preventDefault();event.stopImmediatePropagation();
  };
- for(const type of ['keydown','keypress','keyup','beforeinput','input','paste','compositionstart','compositionupdate','compositionend',...(serial?['mousedown','mouseup','pointerdown','pointerup','wheel']:[])])
+ for(const type of ['keydown','keypress','keyup','beforeinput','input','paste','compositionstart','compositionupdate','compositionend','mousedown','mouseup','pointerup','wheel',...(serial?['pointerdown']:[])])
   area.addEventListener(type,guardInteraction,true);
  area.addEventListener('paste',event=>{
   const tab=state.tabs.get(id);if(tab)handlePaste(event,id,tab);
  },true);
- return {container:area,terminal,fit};
+ return {container:area,terminal,fit,header:panes.attach(id,area,serial)};
 }
 function createSerialTab(port){
  if(state.tabs.size>=8)return notice('Maximum eight terminal tabs',true);
@@ -356,10 +359,10 @@ function closeTab(id){
  const wasActive=state.current===id;state.tabs.delete(id);
  stopDeadline(tab);tab.pendingRequest?.abort();
  try{tab.cancelSerial?.();tab.ws.close();}catch{}
- tab.terminal.dispose();tab.container.remove();
- if(wasActive){state.current=null;state.selected=null;closeFiles();selectIdentity(null);if(state.tabs.size)activate(state.tabs.keys().next().value);else renderTabs();}else renderTabs();
+ panes.detach(tab);tab.terminal.dispose();tab.container.remove();
+ if(wasActive){state.current=null;state.selected=null;closeFiles();selectIdentity(null);if(state.tabs.size)activate(panes.next());else renderTabs();}else renderTabs();
 }
 
-const terminalResize=new ResizeObserver(()=>{if(state.view!=='terminal')return;const tab=state.tabs.get(state.current);if(tab){tab.fit.fit();resizeTab(tab);}});terminalResize.observe($('terminalArea'));
+const panes=createTerminalLayout({state,activate,resizeTab});
 
 export {activate,createTab,openWorkspaceSerial,closeTab,renderTabs,updateConnectionDetails,updateTerminalPaste,updateTerminalKeys,tabTargetAvailable,reconnectActive};
