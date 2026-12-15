@@ -43,6 +43,11 @@ for(const [table,column] of [['jobs','lease_id'],['command_grants','lease_id']])
 for(const [table,column,type] of [['jobs','request_binding','TEXT'],['command_grants','destination_binding','TEXT'],['jobs','approval_user','INTEGER'],['jobs','approval_until','INTEGER'],['jobs','approval_source','TEXT'],['command_grants','approval_user','INTEGER']]){
  if(!db.prepare('PRAGMA table_info('+table+')').all().some(x=>x.name===column))db.exec('ALTER TABLE '+table+' ADD COLUMN '+column+' '+type);
 }
+// Keep optional client request identifiers with the bounded job tombstone.
+for(const [column,type] of [['client_request_key','INTEGER'],['client_request_id','TEXT'],['client_request_intent','TEXT']]){
+ if(!db.prepare('PRAGMA table_info(jobs)').all().some(x=>x.name===column))db.exec('ALTER TABLE jobs ADD COLUMN '+column+' '+type);
+}
+db.exec('CREATE UNIQUE INDEX IF NOT EXISTS jobs_client_request ON jobs(agent_id,client_request_key,client_request_id) WHERE client_request_id IS NOT NULL');
 // One transaction prevents a partial migration from turning legacy grants off.
 db.exec('BEGIN IMMEDIATE');
 try{

@@ -9,7 +9,7 @@ const defs=[
  ['get_access_status','Check access mode and current lease',{type:'object',properties:{identity_id:{type:'integer'}},required:['identity_id']}],
  ['request_access','Request a human host owner to grant temporary access for an already assigned SSH identity. Submission does not create a lease.',{type:'object',additionalProperties:false,properties:{identity_id:{type:'integer',minimum:1},minutes:{type:'integer',minimum:1,maximum:240},purpose:{type:'string',enum:accessRequestModule.purposes}},required:['identity_id','minutes','purpose']}],
  ['get_access_request','Check your access request status; approved includes the issued lease expiry and whether that lease is active.',{type:'object',additionalProperties:false,properties:{request_id:{type:'string',format:'uuid'}},required:['request_id']}],
- ['execute','Run a command or request approval',{type:'object',properties:{identity_id:{type:'integer'},command:{type:'string'}},required:['identity_id','command']}],
+ ['execute','Run a command or request approval; reuse request_id to recover an existing admission receipt without resubmitting',{type:'object',properties:{identity_id:{type:'integer'},command:{type:'string'},request_id:{type:'string',minLength:1,maxLength:80,pattern:'^[A-Za-z0-9_-]+$'}},required:['identity_id','command']}],
  ['execute_batch','Submit up to 10 commands in order; returns per-item admission receipts and stops at the first error',{type:'object',properties:{identity_id:{type:'integer'},commands:{type:'array',items:{type:'string'}}},required:['identity_id','commands']}],
  ['cancel_job','Cancel a queued, pending, or running command owned by this agent',{type:'object',properties:{job_id:{type:'string'}},required:['job_id']}],
  ['get_job','Check execution status and result availability',{type:'object',properties:{job_id:{type:'string'}},required:['job_id']}],
@@ -23,8 +23,9 @@ function tool(a,name,args){
  }
  if(name==='request_access')return accessRequests.submit(a.id,args);
  if(name==='get_access_request')return accessRequests.lookup(a.id,args);
- if(name==='execute')return request(a.id,args.identity_id,args.command);
+ if(name==='execute')return request(a.id,args.identity_id,args.command,args.request_id);
  if(name==='execute_batch'){
+  if(args.request_id!==undefined)err('request_id is supported only for execute');
   if(!Array.isArray(args.commands)||!args.commands.length||args.commands.length>10)err('Batch size must be 1-10');
   if(allowed(a.id,num(args.identity_id))?.mode==='standing')err('Standing access accepts one command per request',403);
   // Preserve existing sequential stop-on-error semantics, but retain every
