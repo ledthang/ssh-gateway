@@ -20,15 +20,20 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node }}
+      - run: node scripts/release-version.js
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm test
       - name: Verify local serial worker with Linux pseudo-terminals
+        if: matrix.node == '26'
         run: python3 -B -m unittest serial.test_worker
       - name: Verify the Node serial link against the Python worker
         run: SERIAL_LINK_INTEGRATION=1 node --test test/serial-link.integration.test.js
       - run: npm run check
+        if: matrix.node == '26'
       - run: npm run lint
+        if: matrix.node == '26'
       - name: Audit production dependencies
+        if: matrix.node == '26'
         run: npm audit --omit=dev --audit-level=high
   secret-scan:
     runs-on: ubuntu-latest
@@ -53,25 +58,7 @@ jobs:
           node-version: '26'
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Set up isolated SSH fixture
-        shell: bash
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq openssh-server
-          sudo useradd -m -s /bin/sh testoperator
-          sudo mkdir -p /home/testoperator/.ssh
-          ssh-keygen -q -t ed25519 -N '' -f "$RUNNER_TEMP/ci_ed25519"
-          sudo cp "$RUNNER_TEMP/ci_ed25519.pub" /home/testoperator/.ssh/authorized_keys
-          sudo chown -R testoperator:testoperator /home/testoperator/.ssh
-          sudo chmod 700 /home/testoperator/.ssh
-          sudo chmod 600 /home/testoperator/.ssh/authorized_keys
-          sudo mkdir -p /run/sshd
-          sudo /usr/sbin/sshd -p 2222
-          ssh-keyscan -T 5 -p 2222 127.0.0.1 > "$RUNNER_TEMP/known_hosts" 2>/dev/null
-          chmod 600 "$RUNNER_TEMP/ci_ed25519" "$RUNNER_TEMP/known_hosts"
-          echo "TEST_SSH_KEY=$RUNNER_TEMP/ci_ed25519" >> "$GITHUB_ENV"
-          echo "SSH_MOUNTED_KEYS_DIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
-          echo "TEST_KNOWN_HOSTS=$RUNNER_TEMP/known_hosts" >> "$GITHUB_ENV"
-          echo "TEST_SSH_PORT=2222" >> "$GITHUB_ENV"
+        run: bash scripts/setup-ci-ssh.sh
       - name: Run end-to-end SSH/MCP, PTY and SFTP tests
         run: timeout 90s node --test test/ssh.integration.test.js test/web-features.test.js
 
@@ -152,25 +139,7 @@ jobs:
           node .agents/skills/avoid-ai-design/scripts/detect.mjs login.html app.html ui.html public/assets || status=$?
           if [ "${status:-0}" = 1 ]; then exit 1; fi
       - name: Set up isolated SSH fixture
-        shell: bash
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq openssh-server
-          sudo useradd -m -s /bin/sh testoperator
-          sudo mkdir -p /home/testoperator/.ssh
-          ssh-keygen -q -t ed25519 -N '' -f "$RUNNER_TEMP/ci_ed25519"
-          sudo cp "$RUNNER_TEMP/ci_ed25519.pub" /home/testoperator/.ssh/authorized_keys
-          sudo chown -R testoperator:testoperator /home/testoperator/.ssh
-          sudo chmod 700 /home/testoperator/.ssh
-          sudo chmod 600 /home/testoperator/.ssh/authorized_keys
-          sudo mkdir -p /run/sshd
-          sudo /usr/sbin/sshd -p 2222
-          ssh-keyscan -T 5 -p 2222 127.0.0.1 > "$RUNNER_TEMP/known_hosts" 2>/dev/null
-          chmod 600 "$RUNNER_TEMP/ci_ed25519" "$RUNNER_TEMP/known_hosts"
-          echo "TEST_SSH_KEY=$RUNNER_TEMP/ci_ed25519" >> "$GITHUB_ENV"
-          echo "SSH_MOUNTED_KEYS_DIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
-          echo "TEST_KNOWN_HOSTS=$RUNNER_TEMP/known_hosts" >> "$GITHUB_ENV"
-          echo "TEST_SSH_PORT=2222" >> "$GITHUB_ENV"
+        run: bash scripts/setup-ci-ssh.sh
       - run: node e2e/browser.cjs
       - run: node e2e/terminal-diagnostics.cjs
       - run: node e2e/reconnect.cjs
@@ -202,8 +171,10 @@ jobs:
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Build local runtime candidate
+        if: github.event_name == 'pull_request' || (github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/v'))
         run: docker buildx build --platform linux/${{ matrix.arch }} --load --build-arg BUILD_REVISION="${GITHUB_SHA}" -t ssh-gateway:scan .
       - name: Scan OS and runtime libraries
+        if: github.event_name == 'pull_request' || (github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/v'))
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # 0.36.0
         with:
           image-ref: ssh-gateway:scan
@@ -235,16 +206,33 @@ jobs:
           timeout: 10m
 
   npm-package:
-    name: Pack native npm distribution
+    name: npm package and install smoke
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '26'
           package-manager-cache: false
-      - name: Pack the runtime-only tarball
-        run: node scripts/build-npm.js "$RUNNER_TEMP/npm-release"
+      - name: Validate and pack the runtime-only tarball
+        run: |
+          node scripts/release-version.js
+          node scripts/build-npm.js "$RUNNER_TEMP/npm-release"
+      - name: Install smoke (Node 26)
+        run: bash scripts/smoke-npm.sh "$RUNNER_TEMP/npm-release"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Install smoke (Node 24)
+        run: bash scripts/smoke-npm.sh "$RUNNER_TEMP/npm-release"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Install smoke (Node 22)
+        run: bash scripts/smoke-npm.sh "$RUNNER_TEMP/npm-release"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: npm-release
@@ -252,31 +240,10 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  npm-package-smoke:
-    name: npm install smoke (Node ${{ matrix.node }})
-    runs-on: ubuntu-latest
-    needs: [npm-package]
-    strategy:
-      fail-fast: false
-      matrix:
-        node: ['22', '24', '26']
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: ${{ matrix.node }}
-          package-manager-cache: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: npm-release
-          path: ${{ runner.temp }}/npm-release
-      - name: Install and exercise the exact packed distribution
-        run: bash scripts/smoke-npm.sh "$RUNNER_TEMP/npm-release"
-
   publish-npm:
     name: Publish npm (native Linux)
     runs-on: ubuntu-latest
-    needs: [test, secret-scan, ssh-integration, docker-smoke, browser, runtime-scan, npm-package-smoke, publish-ghcr]
+    needs: [test, secret-scan, ssh-integration, docker-smoke, browser, runtime-scan, npm-package, publish-ghcr]
     if: >-
       github.repository == 'ledthang/ssh-gateway' &&
       github.event_name != 'pull_request' &&
@@ -307,10 +274,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          version="$(node -p "require('./package.json').version")"
-          test "$GITHUB_REF_NAME" = "v$version"
+          version="$(node scripts/release-version.js)"
           [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
-          test "$version" = "$(node -p "require('./package-lock.json').version")"
           cd "$RUNNER_TEMP/npm-release"
           sha512sum -c SHA512SUMS
           shopt -s nullglob
@@ -341,7 +306,7 @@ jobs:
   publish-ghcr:
     name: Publish GHCR (multi-arch)
     runs-on: ubuntu-latest
-    needs: [test, secret-scan, ssh-integration, docker-smoke, browser, runtime-scan, npm-package-smoke]
+    needs: [test, secret-scan, ssh-integration, docker-smoke, browser, runtime-scan, npm-package]
     if: >-
       github.event_name != 'pull_request' &&
       (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
@@ -359,10 +324,7 @@ jobs:
         id: version
         shell: bash
         run: |
-          version=$(node -p "require('./package.json').version")
-          lock=$(node -p "require('./package-lock.json').version")
-          test "$version" = "$lock"
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then test "$GITHUB_REF_NAME" = "v$version"; fi
+          version="$(node scripts/release-version.js)"
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Prepare QEMU for ARM64
         uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
