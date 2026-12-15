@@ -2,7 +2,7 @@
 const test=require('node:test'),assert=require('node:assert/strict');
 const {DatabaseSync}=require('node:sqlite');
 const {installLimits,uploadMetadata}=require('../src/http/file-transfer');
-const {transferLimit,downloadFile}=require('../src/ssh/transfer');
+const {transferLimit,downloadFile,downloadBufferedFile}=require('../src/ssh/transfer');
 const {uploadNewFile}=require('../src/ssh/upload');
 const {createSettingsHandler}=require('../src/http/settings');
 const turn=()=>new Promise(resolve=>setImmediate(resolve));
@@ -54,6 +54,28 @@ test('9 MiB exact content, one outstanding block in each direction',async()=>{
   await turn();assert.ok(chunk.equals(Buffer.alloc(chunk.length,read/65536)));read+=chunk.length;
  }});
  assert.equal(size,limit);
+});
+
+test('buffered JSON download preserves variable short reads and cancels safely',async()=>{
+ const expected=Buffer.from(Array.from({length:2048},(_,i)=>i%256));
+ const limit=65536,controller=new AbortController();
+ const call=async(_,op,handle,buf,start,len,pos)=>{
+  if(op==='stat')return {size:expected.length};
+  if(op==='open')return 'handle';
+  if(op==='read'){
+   const count=Math.min(len,expected.length-pos,pos%11+1);
+   expected.copy(buf,start,pos,pos+count);return count;
+  }
+ };
+ const options={remotePath,guard,limit,meter,call,signal:controller.signal};
+ const result=await downloadBufferedFile(options);
+ assert.equal(result.bytes,expected.length);
+ assert.deepEqual(Buffer.from(result.data,'base64'),expected);
+ const aborted=downloadBufferedFile({...options,call:async(...args)=>{
+  if(args[1]==='read')controller.abort();
+  return call(...args);
+ }});
+ await assert.rejects(aborted,{name:'AbortError'});
 });
 
 test('overflow and short uploads never publish, growing downloads never forward overflow',async()=>{
