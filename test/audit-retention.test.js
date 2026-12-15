@@ -14,6 +14,13 @@ test('audit retention dry run, exclusive export and transactional prune',()=>{
   db.exec("CREATE TRIGGER reject_prune BEFORE DELETE ON audit BEGIN SELECT RAISE(ABORT,'fixture rollback'); END");
   assert.notEqual(run('--days','90','--apply','--export',dest).status,0);assert.equal(db.prepare('SELECT COUNT(*) n FROM audit').get().n,2);assert.ok(fs.existsSync(dest));fs.unlinkSync(dest);
   db.exec('DROP TRIGGER reject_prune');
+  db.exec("CREATE TRIGGER rollback_prune BEFORE DELETE ON audit BEGIN SELECT RAISE(ROLLBACK,'fixture original failure'); END");
+  const rolledBack=run('--days','90','--apply','--export',dest);
+  assert.notEqual(rolledBack.status,0);assert.match(rolledBack.stderr,/fixture original failure/);
+  assert.doesNotMatch(rolledBack.stderr,/cannot rollback|no transaction is active/i);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM audit').get().n,2);
+  assert.equal(JSON.parse(fs.readFileSync(dest,'utf8')).action,'old','durable archive survives automatic rollback');
+  fs.unlinkSync(dest);db.exec('DROP TRIGGER rollback_prune');
   const applied=run('--days','90','--apply','--export',dest);assert.equal(applied.status,0,applied.stderr);assert.equal(JSON.parse(applied.stdout).exported,1);
   assert.equal(JSON.parse(fs.readFileSync(dest,'utf8')).action,'old');assert.equal(fs.statSync(dest).mode&0o777,0o600);
   assert.deepEqual(db.prepare('SELECT action FROM audit ORDER BY id').all().map(r=>r.action),['new','audit.retention']);
