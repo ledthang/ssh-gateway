@@ -164,13 +164,27 @@ async function reviewJob(id) {
  }catch(error){if(storageError(error))retention.fault();}finally{activeReviews.delete(id);}
 }
 
-function request(a,i,cmd){
+function request(a,i,cmd,clientRequestId){
  if(stopping)err('Gateway is shutting down',503);
- retention.admit();
  i=num(i);
  // Validate without normalizing: the stored command, rule and SSH invocation
  // must all use exactly the same bytes.
  str(cmd,4096);
+ let requestKey=null,requestId=null,intent=null;
+ if(clientRequestId!==undefined){
+  if(typeof clientRequestId!=='string'||!/^[A-Za-z0-9_-]{1,80}$/.test(clientRequestId))err('Invalid request_id');
+  const principal=activeAgent('id',a);
+  if(!principal||!Number.isSafeInteger(principal.key_id))err('Active MCP credential required',403);
+  requestKey=principal.key_id;requestId=hash(clientRequestId);
+  intent=hash(JSON.stringify([i,cmd]));
+  // Recover an admission receipt only, never renewed authority or output.
+  const prior=one('SELECT id,status,client_request_intent FROM jobs WHERE agent_id=? AND client_request_key=? AND client_request_id=?',a,requestKey,requestId);
+  if(prior){
+   if(prior.client_request_intent!==intent)err('request_id already used for a different command or identity',409);
+   return {job_id:prior.id,status:prior.status==='pending'?'pending_approval':prior.status};
+  }
+ }
+ retention.admit();
  const t=allowed(a,i),lease=t?.mode==='temporary'?activeLease(a,i):null;
  if(!t||t.mode==='temporary'&&!lease)err('Permission or active lease required',403);
  if(hardDenied(a,i,cmd))err('Command denied by policy',403);
@@ -186,7 +200,7 @@ function request(a,i,cmd){
  const source=manual?null:reusable?'remembered':classify(cmd,t.username)==='allow'?'built_in':null;
  const id=uuid(),status=source?'queued':'pending';
  transaction(()=>{
-  exec('INSERT INTO jobs(id,agent_id,identity_id,command,status,created,expires,lease_id,access_mode,approval_user,approval_until,approval_source) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',id,a,i,cmd,status,Date.now(),Date.now()+900000,lease?.id??null,t.mode,reusable?.approval_user??null,reusable?.expires??null,source);
+  exec('INSERT INTO jobs(id,agent_id,identity_id,command,status,created,expires,lease_id,access_mode,approval_user,approval_until,approval_source,client_request_key,client_request_id,client_request_intent) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',id,a,i,cmd,status,Date.now(),Date.now()+900000,lease?.id??null,t.mode,reusable?.approval_user??null,reusable?.expires??null,source,requestKey,requestId,intent);
   const createdJob=one('SELECT * FROM jobs WHERE id=?',id);
   exec('UPDATE jobs SET request_binding=? WHERE id=?',requestBinding(createdJob,t),id);
   audit('agent:'+a,'command.request',id);
