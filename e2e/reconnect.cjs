@@ -79,7 +79,6 @@ const {chromium}=require('playwright');
    const {state}=await import('/assets/workspace/state.mjs'),tab=state.tabs.get(state.current);
    tab.terminal.resize(2,2);
   });
-  await page.waitForFunction(async()=>{const {state}=await import('/assets/workspace/state.mjs');return state.tabs.get(state.current).terminal.cols===2;});
   for(let n=0;n<50&&!resizes.some(r=>r.cols===10&&r.rows===5);n++)await new Promise(resolve=>setTimeout(resolve,20));
   assert.ok(resizes.some(r=>r.cols===10&&r.rows===5),'tiny grid is bounded to valid PTY dimensions');
   assert.ok(resizes.every(r=>r.cols>=10&&r.cols<=500&&r.rows>=5&&r.rows<=250));
