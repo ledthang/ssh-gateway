@@ -2,7 +2,7 @@
 
 ## Local checks
 
-Node.js 22.13+, OpenSSH client tools and npm. Use a synthetic private temporary data directory for testing.
+Node.js 22.13+ (22.x, 24.x or 26.x), OpenSSH client tools and npm. Use a synthetic private temporary data directory for testing.
 
 ```sh
 npm ci --ignore-scripts
@@ -40,6 +40,6 @@ Project contributions are submitted under the MIT license (see [LICENSE](../LICE
 
 ## Runtime supply-chain gate
 
-Workflow action references are pinned to full upstream commit SHAs. Unit, SSH integration and browser jobs run on Node.js 26. The Node 26 Alpine base is pinned to a multi-architecture index digest. Dependabot proposes weekly npm, Docker and GitHub Actions updates. The PR matrix scans both Linux architectures for HIGH/CRITICAL OS and library vulnerabilities, including unfixed findings. On main/tag CI, a candidate index is staged under a unique candidate tag; the two exact child manifest digests are independently scanned before promoting the same index to ordinary image tags. A failed scan leaves only the candidate tag, never promotes latest/version tags. Candidate tags are not deployment targets. Promotion verifies the tag digest equals the candidate index digest; no rebuild occurs after scanning. Trivy is pinned and vulnerability data is intentionally refreshed. Exceptions must be narrowly scoped to a CVE, reviewed in a linked security issue with a reason and expiration date in .trivyignore.yaml. No exceptions initially. Action transitive tools, Alpine repository package selection, runner images and vulnerability data remain external build inputs; this is not a reproducible-build guarantee.
+Workflow action references are pinned to full upstream commit SHAs. The unit job runs the complete test suite on Node.js 22, 24 and 26; SSH integration and browser jobs run on Node.js 26. The Node 26 Alpine base is pinned to a multi-architecture index digest. Dependabot proposes weekly npm, Docker and GitHub Actions updates. The PR matrix scans both Linux architectures for HIGH/CRITICAL OS and library vulnerabilities, including unfixed findings. On main/tag CI, a candidate index is staged under a unique candidate tag; the two exact child manifest digests are independently scanned before promoting the same index to ordinary image tags. A failed scan leaves only the candidate tag, never promotes latest/version tags. Candidate tags are not deployment targets. Promotion verifies the tag digest equals the candidate index digest; no rebuild occurs after scanning. Trivy is pinned and vulnerability data is intentionally refreshed. Exceptions must be narrowly scoped to a CVE, reviewed in a linked security issue with a reason and expiration date in .trivyignore.yaml. No exceptions initially. Action transitive tools, Alpine repository package selection, runner images and vulnerability data remain external build inputs; this is not a reproducible-build guarantee.
 
 The container uses a dependency build stage and removes npm, Corepack and Yarn from the runtime filesystem. Only the application production node_modules are copied from the dependency stage. Runtime maintenance uses the shipped Node scripts rather than installing packages inside a running container. Base image layers remain part of the image; the vulnerability scan evaluates the effective runtime filesystem.

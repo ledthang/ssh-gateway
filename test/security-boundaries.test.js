@@ -156,7 +156,8 @@ test('temporary WebUI approval rejects the owner of the requesting API key',asyn
   app=createApplication(loadConfig({DATA_DIR:dir}));const {db,server,adminAPI}=app;
   const password='Synthetic_fixture_password_1234',hashPassword=require('../src/auth/identity').hashPassword;
   db.prepare("UPDATE web_users SET must_change=0,password=? WHERE username='admin'").run(hashPassword(password));
-  const a={id:1,role:'admin',kind:'human',enabled:1,must_change:0,source:'session'};
+  let cookie;const login=await server.auth.login({headers:{}},{setHeader(_k,v){cookie=v.split(';')[0];}},{username:'admin',password});
+  const a=server.auth.authenticate({headers:{cookie}});assert.ok(a);
   const key=server.auth.api(a,'/api/keys/create',{name:'fixture-owner',scopes:['mcp:call']});
   const h=adminAPI('POST','/api/hosts',{name:'fixture-host',address:'example.com'}).id;
   const i=adminAPI('POST','/api/identities',{host_id:h,username:'operator',key_path:'/fixture/key'}).id;
@@ -164,7 +165,6 @@ test('temporary WebUI approval rejects the owner of the requesting API key',asyn
   server.auth.api(a,'/api/users/grant',{identity_id:i,subject_type:'user',subject_id:1,enabled:true});
   adminAPI('POST','/api/leases',{agent_id:key.agent_id,identity_id:i,minutes:5});
   const job=app.request(key.agent_id,i,'example-review-command');
-  let cookie;const login=await server.auth.login({headers:{}},{setHeader(_k,v){cookie=v.split(';')[0];}},{username:'admin',password});
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   const response=await fetch('http://127.0.0.1:'+server.address().port+'/api/approvals',{method:'POST',headers:{cookie,'x-csrf-token':login.csrf,'content-type':'application/json'},body:JSON.stringify({job_id:job.job_id,approve:true})});
   assert.equal(response.status,403);assert.equal(db.prepare('SELECT status FROM jobs WHERE id=?').get(job.job_id).status,'pending');
@@ -175,8 +175,10 @@ test('global outstanding job cap prevents aggregate pressure across keys',async(
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'gateway-aggregate-cap-'));let app;
  try{
   app=createApplication(loadConfig({DATA_DIR:dir}));const {db,server,adminAPI}=app;
-  db.prepare("UPDATE web_users SET must_change=0 WHERE username='admin'").run();
-  const admin={id:1,role:'admin',kind:'human',enabled:1,must_change:0,source:'session'};
+  const password='Synthetic_cap_fixture_password_1234';
+  db.prepare("UPDATE web_users SET must_change=0,password=? WHERE username='admin'").run(require('../src/auth/identity').hashPassword(password));
+  let cookie;await server.auth.login({headers:{}},{setHeader(_k,v){cookie=v.split(';')[0];}},{username:'admin',password});
+  const admin=server.auth.authenticate({headers:{cookie}});assert.ok(admin);
   const owner=server.auth.api(admin,'/api/users',{username:'fixture-service',kind:'service',role:'operator'}).user;
   const key=server.auth.api(admin,'/api/keys/create',{name:'fixture-key',user_id:owner.id,scopes:['mcp:call']});
   const host=adminAPI('POST','/api/hosts',{name:'fixture-host',address:'example.com'}).id;

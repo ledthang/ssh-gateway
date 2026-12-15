@@ -185,11 +185,13 @@ test('pre-capability database cannot resurrect old leases, approvals or results 
  const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
  const {createApplication}=require('../src/application'),{loadConfig}=require('../src/config');
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'capability-reset-fixture-'));let app;
- const admin={id:1,role:'admin',kind:'human',enabled:1,must_change:0,source:'session'};
  try{
   app=createApplication(loadConfig({DATA_DIR:dir}));
   let {db,server,adminAPI}=app;
   db.prepare('UPDATE web_users SET must_change=0 WHERE id=1').run();
+  const cookie=require('node:crypto').randomBytes(32).toString('base64url');
+  db.prepare('INSERT INTO web_sessions(hash,user_id,csrf,expires) VALUES(?,?,?,?)').run(require('node:crypto').createHash('sha256').update(cookie).digest('hex'),1,'fixture',Date.now()+3600000);
+  const admin=server.auth.authenticate({headers:{cookie:'sg_session='+cookie}});assert.ok(admin);
   const key=server.auth.api(admin,'/api/keys/create',{name:'fixture-old-mcp',scopes:['mcp:call']});
   const h=adminAPI('POST','/api/hosts',{name:'fixture-old-host',address:'example.com'}).id;
   const i=adminAPI('POST','/api/identities',{host_id:h,username:'operator',key_path:'/fixture/key'}).id;

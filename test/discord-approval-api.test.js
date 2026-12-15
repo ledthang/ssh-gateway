@@ -51,7 +51,7 @@ test('Discord decision settings isolate legacy notices and bind one-shot DMs to 
   assert.ok(!(await (await get(route,headers)).text()).includes(secret));
   assert.equal((await post(route,{enabled:false,revision:0},headers)).status,409);
   assert.deepEqual(await (await post(route+'/test',{revision:1},headers)).json(),{ok:true});
-  const admin={id:1,role:'admin',kind:'human',enabled:1,must_change:0,source:'session'};
+  const admin=server.auth.authenticate({headers});assert.ok(admin,'fixture uses the existing authenticated admin session');
   const user=server.auth.api(admin,'/api/users',{username:'discord-fixture-service',kind:'service',role:'operator'}).user;
   const agent=server.auth.api(admin,'/api/keys/create',{user_id:user.id,name:'fixture-mcp',scopes:['mcp:call']});
   const host=adminAPI('POST','/api/hosts',{name:'discord-fixture-host',address:'192.0.2.10'}).id;
@@ -121,7 +121,11 @@ test('Discord decision settings isolate legacy notices and bind one-shot DMs to 
   const recovery=(await (await post('/api/auth/mfa/confirm',{otp},noMfa)).json()).recovery_codes;
   const ownerHeaders=await ownerSession(recovery[0]);
   exec('INSERT INTO host_ownership(host_id,owner_id,assigned_at) VALUES(?,?,?)',host,owner,Date.now()-5000);
-  exec("INSERT INTO review_key_issuers(key_id,agent_id,recipient_id,issuer_id) SELECT id,agent_id,user_id,? FROM web_keys WHERE agent_id=?",owner,agent.agent_id);
+  // The authenticated setup already recorded the issuer. Preserve the
+  // existing synthetic ownership scenario without inserting a duplicate.
+  const provenance=one('SELECT issuer_id,recipient_id FROM review_key_issuers WHERE agent_id=?',agent.agent_id);
+  assert.equal(provenance.issuer_id,admin.id);assert.equal(provenance.recipient_id,user.id);
+  assert.equal(exec('UPDATE review_key_issuers SET issuer_id=? WHERE agent_id=?',owner,agent.agent_id).changes,1);
   assert.equal((await post(route,{enabled:true,revision:2,guild_id:guild,channel_id:channel,approvers:[{discord_id:person,username:'admin'},{discord_id:ownerDiscord,username:'fixture-owner'}],disclose:[command],disclose_destination:true,dm_approvals:true,command_mode:'all',lease_approvals:true},headers)).status,200);
   const approved=request(agent.agent_id,identity,command).job_id;
   const denied=request(agent.agent_id,identity,command).job_id;
