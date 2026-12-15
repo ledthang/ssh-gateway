@@ -44,11 +44,11 @@ function createApplication(config=loadConfig(),{fileEditor}={}){
  webFeatures=require('./ssh/workspace').installWebFeatures(server,{fileEditor,limits,managed,db,DIR,one,many,exec,audit,webAuth,retention,serialWeb,transaction:storage.transaction});
  server.webFeatures=webFeatures;server.auth=webAuth;
  discord=createDiscordBridge({...shared,...execution,adminAPI});
- retention.start();execution.start();
+ retention.start();execution.start();webAuth.start();
  let shutdownPromise,closePromise;
  const closeListener=listener=>listener.listening?new Promise((resolve,reject)=>listener.close(error=>error?reject(error):resolve())):Promise.resolve();
  server.shutdown=()=>shutdownPromise??=(async()=>{
-  serialWeb.shutdown();retention.stop();execution.stop();
+  serialWeb.shutdown();retention.stop();execution.stop();webAuth.shutdown();
   const mcpClosed=closeListener(mcpServer);
   await Promise.all([mcpClosed,discord.shutdown(),webFeatures.shutdown(),execution.shutdown(),consoleService.shutdownConsole()]);
  })();
