@@ -171,7 +171,14 @@ function renderSessionChildren(){
  }
 }
 function renderHosts(){
- const wrap=$('hostList');wrap.replaceChildren();
+ const wrap=$('hostList'),focused=document.activeElement;
+ const focusedFavorite=wrap.contains(focused)&&focused.matches('.star')?focused.closest('.host-row')?.dataset.identity:null;
+ wrap.replaceChildren();
+ const restoreFavoriteFocus=()=>{
+  if(!focusedFavorite)return;
+  const replacement=[...wrap.querySelectorAll('.host-row')].find(row=>row.dataset.identity===focusedFavorite)?.querySelector('.star');
+  (replacement&&!replacement.hidden?replacement:$('filterOptions')).focus({preventScroll:true});
+ };
  const query=$('filter').value.trim().toLowerCase(),group=$('groups').value,onlyFavorites=$('favorites').checked;
  const hosts=state.hosts.filter(h=>(!group||h.folder===group)&&(!onlyFavorites||h.favorite)).sort((a,b)=>Number(b.favorite)-Number(a.favorite)||a.name.localeCompare(b.name));
  const folders=new Map();
@@ -187,7 +194,7 @@ function renderHosts(){
  const filters=Number(!!group)+Number(onlyFavorites);
  $('filterOptions').textContent=filters?'Filters ('+filters+')':'Filters';
  $('toggleFolders').disabled=!!query||!folders.size;
- if(!folders.size){const p=node('p',state.hosts.length?'No matching SSH accounts.':'No connections configured.');p.className='muted';p.style.padding='12px';wrap.append(p);return;}
+ if(!folders.size){const p=node('p',state.hosts.length?'No matching SSH accounts.':'No connections configured.');p.className='muted';p.style.padding='12px';wrap.append(p);restoreFavoriteFocus();return;}
  for(const [folder,items] of [...folders].sort((a,b)=>a[0].localeCompare(b[0]))){
   const details=node('details');details.className='folder';details.dataset.folder=folder;details.open=!!query||!state.collapsed.has(folder);const summary=node('summary');const name=node('span',folder),count=node('span',items.filter(x=>x.i).length);name.className='folder-name';count.className='folder-count';summary.append(name,count);details.append(summary);
   details.addEventListener('toggle',()=>{if(query||!details.isConnected)return;if(details.open)state.collapsed.delete(folder);else state.collapsed.add(folder);updateFolderButton();});
@@ -219,7 +226,7 @@ function renderHosts(){
    const sessions=node('div');sessions.className='account-sessions';sessions.dataset.identity=String(i.id);sessions.setAttribute('role','group');sessions.setAttribute('aria-label','Open terminals for '+h.name+' / '+i.username);sessions.hidden=true;hostGroup.append(sessions);
   }wrap.append(details);
  }
- renderSessionChildren();updateFolderButton();
+ renderSessionChildren();updateFolderButton();restoreFavoriteFocus();
 }
 function updateFolderButton(){const groups=[...$('hostList').querySelectorAll('.folder')];$('toggleFolders').textContent=groups.some(g=>g.open)?'Collapse all':'Expand all';}
 $('toggleFolders').onclick=()=>{const groups=[...$('hostList').querySelectorAll('.folder')],open=!groups.some(g=>g.open);for(const group of groups){group.open=open;if(open)state.collapsed.delete(group.dataset.folder);else state.collapsed.add(group.dataset.folder);}updateFolderButton();};
