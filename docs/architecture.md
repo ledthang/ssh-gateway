@@ -41,7 +41,7 @@ The composition root constructs SQLite storage, account auth, authorization, man
 - MCP listener accepts only scoped account-owned bearer credentials, validates before and after body read, and exposes only MCP/health routes. It cannot serve Web assets or terminal upgrades.
 - Core authorization resolves live principal, account/group assignment, identity and host enabled state, key execution mode, lease and distinct human approver for command approval. Revocation invalidates dependent state.
 - Execution validates exact command bytes, checks policy and lease, reserves a job, then uses the bounded local worker queue. AI/Discord decisions bind to the immutable request and are revalidated before dispatch. Local SSH processes run with pinned host keys.
-- Browser PTY consumes a short-lived single-use ticket, uses ssh2 transport and revalidates live access. Browser SFTP opens a channel on the exact live terminal; scoped API-key SFTP has a separate connection. Telemetry uses a bounded separate channel.
+- Browser PTY consumes a short-lived single-use ticket bound to the exact live issuing browser session, uses ssh2 transport and revalidates live access. API clients must supply the same live scoped API key in the WebSocket Authorization header that issued their ticket; a ticket alone is not an authentication credential. Browser SFTP opens a channel on the exact live terminal; scoped API-key SFTP has a separate connection. Telemetry uses a bounded separate channel.
 - Approval providers and Discord are optional outbound services. Their failures never grant authorization.
 
 ## Data and lifecycle
