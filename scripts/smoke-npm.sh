@@ -17,6 +17,7 @@ cli="$root/install/bin/ssh-gateway"
 cd "$root"
 export DATA_DIR="$root/data" BIND=127.0.0.1 MCP_BIND=127.0.0.1 PORT=3018 MCP_PORT=3019
 "$cli" --help | grep -q 'Usage: ssh-gateway'
+"$cli" reset-admin --help | grep -q -- '--confirm USER'
 version="$(node -p "require(process.argv[1]).version" "$root/install/lib/node_modules/@ledthang/ssh-gateway/package.json")"
 test "$("$cli" --version)" = "$version"
 test ! -e "$DATA_DIR"
@@ -40,5 +41,10 @@ test "$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:3018/mcp
 test "$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:3019/mcp)" = 401
 kill "$pid";wait "$pid";pid=""
 "$cli" audit-retention --days 90 | grep -q '"dry_run":true'
+# Exercise the installed CLI against the stopped synthetic database. Do not log the generated password.
+if "$cli" reset-admin --reset-mfa --user admin --confirm other >/dev/null 2>&1; then exit 1; fi
+"$cli" reset-admin --reset-mfa --user admin --confirm admin > "$root/recovery-receipt"
+grep -q 'Account recovery completed' "$root/recovery-receipt"
+rm -f "$root/recovery-receipt"
 test -f "$DATA_DIR/gateway.sqlite"
 echo "Packed native gateway smoke passed on Node $(node -v)."

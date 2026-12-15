@@ -5,7 +5,7 @@ const {version}=require('../package.json');
 const [command='start',...args]=process.argv.slice(2);
 if(command==='--version'||command==='-v'){console.log(version);}
 else if(command==='--help'||command==='-h'||command==='help'){
- console.log('Usage: ssh-gateway [start | --version | reset-admin [--reset-mfa] | audit-retention OPTIONS]\nLinux with Node.js 22.13+ and OpenSSH client tools.\nDATA_DIR defaults to ~/.local/share/ssh-gateway; Web and MCP bind to loopback by default.');
+ console.log('Usage: ssh-gateway [start | --version | reset-admin OPTIONS | audit-retention OPTIONS]\nUse ssh-gateway reset-admin --help for account recovery options.\nLinux with Node.js 22.13+ and OpenSSH client tools.\nDATA_DIR defaults to ~/.local/share/ssh-gateway; Web and MCP bind to loopback by default.');
 }else{
  if(!['start','reset-admin','audit-retention'].includes(command)||command==='start'&&args.length){
   console.error('Unknown command or arguments; see ssh-gateway --help');process.exitCode=1;
