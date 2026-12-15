@@ -21,7 +21,7 @@ test('file model keeps context, path validation and sorting independent of DOM',
  assert.deepEqual(names('','modified'),['z','b.txt','a.txt']);
  assert.deepEqual(names('A.TXT','name'),['a.txt']);
  assert.deepEqual(entries.map(e=>e.name),['b.txt','a.txt','z']);
- assert.equal(MAX_SELECTION,20);assert.equal(MAX_TRANSFER_BYTES,8388608);
+ assert.equal(MAX_SELECTION,20);assert.equal(MAX_TRANSFER_BYTES,2**40);
 });
 
 test('dot entries are hidden before filtering and sorting unless explicitly shown',async()=>{

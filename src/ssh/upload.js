@@ -4,12 +4,15 @@ const {randomUUID}=require('node:crypto');
 const {err}=require('../core/validation');
 
 const STAGE_PREFIX='.ssh-gateway-upload-';
+const {checkSize}=require('./transfer');
 const CHUNK_BYTES=32768;
 const unknownPublication=(status=502)=>Object.assign(Error('Upload outcome unknown. Refresh and inspect the destination before retrying.'),{status});
 
 // SFTP v3 rename is not a portable atomic no-replace operation. Publish with
 // an OpenSSH hard link instead, and never fall back to writing the final path.
-async function uploadNewFile({sftp,call,guard,remotePath,bytes,beforePublish=()=>{},onStart=()=>{},onBytes=()=>{}}){
+async function uploadNewFile({sftp,call,guard,remotePath,bytes,source=[bytes],limit=8*1024*1024,expected=bytes?.length,beforePublish=()=>{},onStart=()=>{},onBytes=()=>{}}){
+ if(expected!=null)checkSize(expected,limit);
+ let size=0;
  const split=remotePath.lastIndexOf('/')+1;
  const name=remotePath.slice(split);
  if(!name||name==='.'||name==='..'||name.startsWith(STAGE_PREFIX))err('Choose a valid destination filename');
@@ -22,14 +25,22 @@ async function uploadNewFile({sftp,call,guard,remotePath,bytes,beforePublish=()=
   try{
    handle=await call(sftp,'open',stage,'wx',{mode:0o600});
    created=true;onStart();
-   for(let offset=0;offset<bytes.length;offset+=CHUNK_BYTES){
-    const length=Math.min(CHUNK_BYTES,bytes.length-offset);
-    await call(sftp,'write',handle,bytes,offset,length,offset);
-    onBytes(length);
+   for await(const chunk of source){
+    guard();
+    checkSize(size+chunk.length,limit);
+    if(expected!=null&&size+chunk.length>expected)err('Upload size mismatch');
+    for(let offset=0;offset<chunk.length;offset+=CHUNK_BYTES){
+     const length=Math.min(CHUNK_BYTES,chunk.length-offset);
+     await call(sftp,'write',handle,chunk,offset,length,size);
+     size+=length;
+     onBytes(length);
+    }
    }
+   if(expected!=null&&size!==expected)err('Upload size mismatch');
    await call(sftp,'close',handle);handle=null;
-  }catch{
+  }catch(error){
    guard();
+   if([400,413].includes(error.status))throw error;
    err('Could not stage the upload',502);
   }
   beforePublish();
@@ -49,6 +60,6 @@ async function uploadNewFile({sftp,call,guard,remotePath,bytes,beforePublish=()=
   if(handle)try{await call(sftp,'close',handle);}catch{/* The operation closes the channel. */}
   if(created)try{await call(sftp,'unlink',stage);}catch{cleanupPending=true;}
  }
- return {cleanupPending};
+ return {cleanupPending,...(bytes?{}:{size})};
 }
 module.exports={uploadNewFile,unknownPublication};

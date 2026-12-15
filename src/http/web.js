@@ -6,7 +6,8 @@ const {LOGIN_UI,ADMIN_UI,APP_UI,publicAssets}=require('./assets');
 const {actorName}=require('../core/principal');
 const {reservedControl,isGrowth,storageError}=require('./control');
 const {ownerInbox}=require('../approval/owner-inbox');
-function createWeb({recovery,serialWeb,enrollment,one,many,webAuth,allowed,validJob,describeApproval,approvalReuseOptions,audit,managed,accessRequests,adminAPI,getWebFeatures,handleSettings,buildVersion,consoleAPI,retention}){
+const {rawUpload,uploadMetadata,downloadForm}=require('./file-transfer');
+function createWeb({limits,recovery,serialWeb,enrollment,one,many,webAuth,allowed,validJob,describeApproval,approvalReuseOptions,audit,managed,accessRequests,adminAPI,getWebFeatures,handleSettings,buildVersion,consoleAPI,retention}){
 // Workspace inventory must never be derived from the administrative state:
  // avoid loading unrelated execution history, audit data or credential metadata.
  function workspaceState(actor){
@@ -28,7 +29,15 @@ function createWeb({recovery,serialWeb,enrollment,one,many,webAuth,allowed,valid
    agents:[],grants:[],leases:[],jobs:[],audit:[],managed_ssh:[]};
  }
  const admit=gate(32,4,8),recordDenial=createDenialAudit({audit,retention});
-const server=configureListener(http.createServer(listenerOptions,async(req,res)=>{
+const server=configureListener(http.createServer({...listenerOptions,requestTimeout:0},async(req,res)=>{
+ // Keep the original body deadline except for streaming uploads.
+ const raw=req.url.split('?')[0]==='/api/sftp/upload'&&rawUpload(req);
+ if(raw)req.setTimeout(65000);
+ else if(!req.complete){
+  const timer=setTimeout(()=>req.destroy(),30000);
+  const clear=()=>clearTimeout(timer);
+  req.once('end',clear);req.once('close',clear);
+ }
  let auditActor=null,auditPath='',auditData=null;
  const send=(response,status,body)=>{
   if(auditActor)recordDenial(auditActor,req.method,auditPath,auditData,status);
@@ -57,7 +66,7 @@ const server=configureListener(http.createServer(listenerOptions,async(req,res)=
     res.writeHead(303,{location:'/','cache-control':'no-store'});return res.end();
    }
    res.writeHead(200,{'content-type':'text/html; charset=utf-8','cache-control':'no-store','x-frame-options':'DENY',
-    'content-security-policy':"default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' ws: wss:; font-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"});
+    'content-security-policy':"default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' ws: wss:; font-src 'self'; base-uri 'none'; frame-ancestors 'none'; frame-src 'self'; form-action 'self'"});
    return res.end((pathname==='/login'?LOGIN_UI:pathname==='/'?APP_UI:ADMIN_UI).replaceAll('__APP_VERSION__',buildVersion));
   }
   if(!pathname.startsWith('/api/'))return send(res,404,{error:'Not found'});
@@ -72,8 +81,10 @@ const server=configureListener(http.createServer(listenerOptions,async(req,res)=
   let actor=webAuth.authenticate(req);
 
   if(!actor)return send(res,401,{error:'Login required'});
+  const native=pathname==='/api/sftp/download'&&req.method==='POST'&&req.headers['content-type']?.split(';')[0]==='application/x-www-form-urlencoded';
+  const form=native?await downloadForm(req):null;
   if(req.method==='POST'&&pathname!=='/api/auth/login'&&!webAuth.csrf(actor,req))return send(res,403,{error:'Invalid CSRF token'});
-  const data=req.method==='POST'?await readWithLimit(req,pathname==='/api/sftp/upload'?12*1024*1024:pathname.startsWith('/api/serial/')?2048:65536):{};
+  const data=raw?uploadMetadata(req,limits.bytes()):form??(req.method==='POST'?await readWithLimit(req,pathname==='/api/sftp/upload'?12*1024*1024:pathname.startsWith('/api/serial/')?2048:65536):{});
   if(req.method==='POST'){
    const current=webAuth.authenticate(req);
    if(!current||!webAuth.stillActive(current))return send(res,401,{error:'Session or API key expired'});
@@ -218,6 +229,7 @@ const server=configureListener(http.createServer(listenerOptions,async(req,res)=
    return send(res,200,adminAPI(req.method,pathname,data,'user:'+actor.id));
   }
   const feature=await getWebFeatures().handle(req,res,pathname,data,actor,scope);
+  if(res.headersSent)return;
   if(feature!==false)return send(res,200,feature);
   if(actor.role!=='admin')return send(res,403,{error:'Admin-only management API'});
   const result=adminAPI(req.method,pathname,data,actorName(actor));
@@ -225,6 +237,8 @@ const server=configureListener(http.createServer(listenerOptions,async(req,res)=
   return send(res,200,result);
  }catch(e){
   if(storageError(e))retention.fault();
+  if(res.headersSent)return res.destroy();
+  if(raw&&!req.complete)res.setHeader('Connection','close');
   if(!res.headersSent)send(res,e.status||500,{error:e.status?e.message:'Internal server error'});
   if(!e.status)console.error('Web request failed:',e.code||e.name||'Error');
  }

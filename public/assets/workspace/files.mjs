@@ -1,3 +1,4 @@
+import {GatewayAuth} from '../shared/auth.mjs';
 import {$,node} from '../shared/dom.mjs';
 import {UI} from '../shared/dialog.mjs';
 import {state,notice,api,hasCapability} from './state.mjs';
@@ -56,7 +57,7 @@ function updateFileControls(){
  $('filePreview').title=valid&&!selected.is_dir&&selected.size>PREVIEW_LIMIT?'Preview requires a file of at most 64 KiB':'Read-only text preview';
  $('fileOpen').disabled=!valid||selected.is_dir;$('fileRename').disabled=!valid||!writable;$('fileDelete').disabled=!writable||!!busy||!chosen.size||![...chosen.values()].every(f=>currentContext(f.context));
 }
-const requests=createFileRequests({api,capture:captureContext,isCurrent:currentContext,onChange:updateFileControls,isVisible:()=>!document.hidden});
+const requests=createFileRequests({api,download:GatewayAuth.download,capture:captureContext,isCurrent:currentContext,onChange:updateFileControls,isVisible:()=>!document.hidden});
 const sftp=requests.run;
 $('fileCancel').onclick=async()=>{
  try{await requests.cancel();}
@@ -150,17 +151,15 @@ async function browse(uploadMessage='',cleanupPending=false){
   const result=await sftp('list');if(sequence!==state.browseSequence||selected!==connectedTab()?.sessionId||requested!==$('remoteDir').value)return;
   $('remoteDir').value=result.path;const context=captureContext();if(!context)return;
   loadedDir=result.path;
-  listing={context,entries:result.entries.filter(entry=>validName(entry.name)).map(entry=>({...entry,path:result.path,context}))};
+  const limit=Math.min(result.transfer_limit??10*2**30,MAX_TRANSFER_BYTES);
+  $('fileLimit').textContent=(limit/2**30)+' GiB max per file';
+  listing={context,limit,entries:result.entries.filter(entry=>validName(entry.name)).map(entry=>({...entry,path:result.path,context}))};
   renderCrumbs(context);renderListing();notice('Files: '+result.path);
  }catch(error){if(sequence!==state.browseSequence||selected!==connectedTab()?.sessionId||requested!==$('remoteDir').value)return;$('files').replaceChildren(node('p','Could not load directory: '+error.message));notice('SFTP: '+error.message,true);}
 }
 async function download(name){
  const context=captureContext();if(!context||!validName(name))return;
- try{const data=await sftp('download',{path:remoteJoin(context.dir,name)});if(!currentContext(context))return;
-  const binary=atob(data.data),bytes=new Uint8Array(binary.length);
-  for(let i=0;i<binary.length;i++)bytes[i]=binary.charCodeAt(i);
-  const url=URL.createObjectURL(new Blob([bytes],{type:'application/octet-stream'}));
-  const a=node('a');a.href=url;a.download=data.filename;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+ try{await sftp('download',{path:remoteJoin(context.dir,name)});
  }catch(e){if(currentContext(context))notice(e.message,e.message!=='File transfer cancelled');}
 }
 $('fileEditPath').onclick=async()=>{
@@ -206,8 +205,8 @@ $('uploadFile').addEventListener('change',async()=>{
  const file=$('uploadFile').files[0],context=pickerContext;pickerContext=null;$('uploadFile').value='';if(!file)return;
  if(!currentContext(context)||listing?.context!==context||!validName(file.name))return notice('Connection or directory changed; retry the upload.',true);
  if(paneBusy())return;
- if(file.size>MAX_TRANSFER_BYTES){
-  const message='File too large. Limit: 8 MiB per file. '+file.name+' ('+file.size.toLocaleString()+' bytes) was not uploaded.';
+ if(file.size>listing.limit){
+  const message='File too large. Limit: '+(listing.limit/2**30)+' GiB per file. '+file.name+' ('+file.size.toLocaleString()+' bytes) was not uploaded.';
   uploadResult(message,true);notice(message,true);return;
  }
  uploadResult();
@@ -215,11 +214,8 @@ $('uploadFile').addEventListener('change',async()=>{
  let dispatched=false;
  updateFileControls();
  try{
-  const arr=new Uint8Array(await file.arrayBuffer());let binary='';
-  for(let i=0;i<arr.length;i+=8192)binary+=String.fromCharCode(...arr.subarray(i,i+8192));
-  if(!currentContext(context))return notice('Connection or directory changed; retry the upload.',true);
   preparing=null;dispatched=true;
-  const result=await sftp('upload',{path:remoteJoin(context.dir,file.name),data:btoa(binary)});
+  const result=await sftp('upload',{path:remoteJoin(context.dir,file.name),file});
   if(!currentContext(context))return;
   if(result?.ok!==true)throw Error('Upload acknowledgement missing');
   if(result.cleanup_pending===true){
