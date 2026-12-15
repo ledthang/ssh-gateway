@@ -218,7 +218,9 @@ function install(db,log=console.log,revokeRunning=()=>{},onAccessRemoved=()=>{},
  const humanAdmin=a=>{if(a.source!=='session'||a.kind!=='human'||a.role!=='admin'||!scope(a,'users:manage'))fail('Human administrator session required',403);};
  const changePassword=(a,b,prepared)=>{
   if(a.source!=='session'||a.kind!=='human')fail('Human session required',403);
-  if(prepared?prepared.previous!==get('SELECT password FROM web_users WHERE id=?',a.id)?.password:!verifyPassword(b.current_password,get('SELECT password FROM web_users WHERE id=?',a.id).password))fail('Current password incorrect',403);
+  const current=get('SELECT password,must_change FROM web_users WHERE id=?',a.id);
+  if(!current||(prepared?prepared.previous!==current.password:!verifyPassword(b.current_password,current.password)))fail('Current password incorrect',403);
+  if(current.must_change&&typeof b.new_password==='string'&&Buffer.from(b.current_password).equals(Buffer.from(b.new_password)))fail('Choose a different password to complete account setup');
   run('UPDATE web_users SET password=?,must_change=0 WHERE id=?',prepared?prepared.hash:hashPassword(b.new_password),a.id);
   run('DELETE FROM web_sessions WHERE user_id=? AND hash<>?',a.id,a.sessionHash);return{ok:true};
  };

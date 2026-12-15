@@ -41,8 +41,13 @@ test('login, session/csrf, human and service users, groups and scoped keys',asyn
  assert.equal(sessionB.csrf,csrf,'concurrent tabs share a stable CSRF token');
  const wrongCsrf=await post('/api/auth/password',{current_password:bootstrap,new_password:'A_New_Secure_Password_0123'},{cookie});
  assert.equal(wrongCsrf.status,403);
+ const unchanged=await post('/api/auth/password',{current_password:bootstrap,new_password:bootstrap},header);
+ assert.equal(unchanged.status,400);
+ assert.equal(db.prepare('SELECT must_change FROM web_users WHERE username=?').get('admin').must_change,1);
+ assert.equal((await post('/api/users',{username:'blocked-fixture'},header)).status,403);
  const changed=await post('/api/auth/password',{current_password:bootstrap,new_password:'A_New_Secure_Password_0123'},header);
  assert.equal(changed.status,200);
+ assert.equal(db.prepare('SELECT must_change FROM web_users WHERE username=?').get('admin').must_change,0);
  const operator=await post('/api/users',{username:'operator01',role:'operator',kind:'human'},header);
  assert.equal(operator.status,200,JSON.stringify(operator.data));
  assert.ok(operator.data.password.length>=24);
