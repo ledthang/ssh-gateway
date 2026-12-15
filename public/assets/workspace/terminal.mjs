@@ -168,6 +168,7 @@ function failTab(tab,stage,fromGateway=false){
 function makeTabLabel(id,label){
  const wrapper=node('div');wrapper.className='tab'+(state.current===id?' active':'');
  const tab=state.tabs.get(id),button=node('button');if(tab.serial)wrapper.classList.add('serial-tab');button.className='quiet tab-label';const dot=node('span');dot.className='session-dot '+tab.status.toLowerCase();dot.setAttribute('aria-hidden','true');const title=node('span',label);title.className='tab-title';const status=node('span',tab.status);status.className='tab-status';button.append(dot,title,status);button.setAttribute('aria-pressed',String(state.current===id));button.title=label+' ('+tab.status+')';button.addEventListener('click',()=>activate(id));
+ if(!tab.serial)panes.dragSource(button,id);
  const close=node('button','×');close.className='close-tab';close.title=tab.serial?'Close serial console':'Close SSH session';close.setAttribute('aria-label','Close '+label);
  close.addEventListener('click',()=>closeTab(id));wrapper.append(button,close);return wrapper;
 }

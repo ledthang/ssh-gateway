@@ -16,7 +16,9 @@ Restore to an empty private volume with original owner (UID 10001 in the image) 
 
 ## Working across terminals
 
-Open two SSH sessions and choose **Dual view** on the tab bar. With three sessions, **Quad view** puts the third across the lower row. Four sessions fill a 2 × 2 grid. A pane header shows the host, account and session number. Click the terminal or its header to focus it, or press **Alt+Shift+1** through **Alt+Shift+4** in reading order. Use the swap arrow on another pane to exchange positions. Selecting an off-screen tab replaces the focused pane.
+Use the tab bar to choose **Single**, **Dual**, **Triple** or **Quad**. Each mode requires that many open SSH tabs. Triple shows two terminals above a full-width third terminal, even when more tabs are open. Quad fills a 2 × 2 grid. A pane header shows the host, account and session number. Click the terminal or its header to focus it, or press **Alt+Shift+1** through **Alt+Shift+4** in reading order. Use the swap arrow on another pane to exchange positions. Selecting an off-screen tab replaces the focused pane.
+
+Drag a pane header onto another terminal to swap positions. Drag an off-grid SSH tab onto the highlighted destination to replace just that pane. The displaced session stays open in the tab bar. Drag the vertical or horizontal divider to resize the grid between 25% and 75%. Double-click a divider to reset it. With keyboard focus on a divider, arrow keys adjust it in 5% steps and Enter resets it.
 
 Input, paste, diagnostics and reconnect follow the highlighted pane. Changing focus closes Files. Reopen it on the new session to browse there. **Single view** preserves the other sessions in the tab bar. At widths of 760 px or less, the workspace temporarily shows only the selected terminal. Serial consoles always use a single pane. Layout changes never open new connections.
 

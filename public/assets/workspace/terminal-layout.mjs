@@ -16,11 +16,88 @@ export function arrange(ids,slots,current,previous,count){
  return visible;
 }
 
+function divider(area,vertical){
+ const bar=document.createElement('div');
+ const axis=vertical?'columns':'rows';
+ bar.className='pane-divider '+axis;
+ bar.tabIndex=0;bar.hidden=true;
+ bar.setAttribute('role','separator');
+ bar.setAttribute('aria-label','Resize terminal '+axis);
+ bar.setAttribute('aria-orientation',vertical?'vertical':'horizontal');
+ bar.setAttribute('aria-valuemin','25');bar.setAttribute('aria-valuemax','75');
+ bar.title='Drag to resize. Double-click to reset.';
+ let value=50;
+ function set(next){
+  value=Math.max(25,Math.min(75,Math.round(next)));
+  bar.setAttribute('aria-valuenow',String(value));
+  area.style.setProperty('--pane-'+axis,value+'%');
+ }
+ bar.onpointerdown=event=>{
+  if(event.button!==0)return;
+  event.preventDefault();bar.setPointerCapture(event.pointerId);
+ };
+ bar.onpointermove=event=>{
+  if(bar.hidden||!bar.hasPointerCapture(event.pointerId))return;
+  const {left,top,width,height}=area.getBoundingClientRect();
+  if(width&&height)set(100*(vertical?(event.clientX-left)/width:(event.clientY-top)/height));
+ };
+ bar.ondblclick=()=>set(50);
+ bar.onkeydown=event=>{
+  const less=vertical?'ArrowLeft':'ArrowUp',more=vertical?'ArrowRight':'ArrowDown';
+  if(![less,more,'Home','End','Enter'].includes(event.key))return;
+  event.preventDefault();
+  if(event.key===less||event.key===more)set(value+(event.key===less?-5:5));
+  else set(event.key==='Home'?25:event.key==='End'?75:50);
+ };
+ set(50);area.append(bar);
+ return bar;
+}
+
 export function createTerminalLayout({state,activate,resizeTab}){
  const area=document.getElementById('terminalArea'),controls=document.getElementById('terminalLayout');
  const narrow=window.matchMedia('(max-width:760px)');
  let count=1,slots=[],previous=null,shown=[];
  const buttons=[...controls.querySelectorAll('button')];
+ const columns=divider(area,true),rows=divider(area,false);
+ let dragged=null,target=null;
+ function highlight(next){
+  if(next===target)return;
+  target?.classList.remove('pane-drop');
+  target=next;target?.classList.add('pane-drop');
+ }
+ function cancelDrag(){dragged=null;highlight(null);}
+ function dragSource(element,id){
+  element.draggable=true;
+  element.addEventListener('dragstart',event=>{
+   if(shown.length<2||state.view!=='terminal'||state.tabs.get(id)?.serial||!state.tabs.has(id)){
+    event.preventDefault();return;
+   }
+   dragged=id;
+   event.dataTransfer.effectAllowed='move';
+   event.dataTransfer.setData('application/x-terminal-pane','move');
+  });
+  element.addEventListener('dragend',cancelDrag);
+ }
+ function destination(container,id){
+  const valid=()=>dragged!==null&&dragged!==id&&state.tabs.has(dragged)&&shown.includes(id)&&shown.length>1;
+  container.addEventListener('dragover',event=>{
+   if(!valid())return;
+   event.preventDefault();event.dataTransfer.dropEffect='move';highlight(container);
+  });
+  container.addEventListener('dragleave',event=>{
+   if(target===container&&!container.contains(event.relatedTarget))highlight(null);
+  });
+  container.addEventListener('drop',event=>{
+   if(!valid())return;
+   event.preventDefault();
+   const source=dragged,from=slots.indexOf(source),to=slots.indexOf(id);
+   cancelDrag();
+   if(to<0)return;
+   if(from>=0)slots[from]=id;
+   slots[to]=source;
+   activate(source);
+  });
+ }
  function fit(tab){
   if(state.view!=='terminal'||!tab.container.clientWidth||!tab.container.clientHeight)return;
   tab.fit.fit();
@@ -36,12 +113,12 @@ export function createTerminalLayout({state,activate,resizeTab}){
  function render(){
   const ssh=sshIds();
   const current=state.current,serial=state.tabs.get(current)?.serial;
-  if(ssh.length<2)count=1;
-  else if(count===4&&ssh.length<3)count=2;
+  cancelDrag();
+  count=Math.max(1,Math.min(count,ssh.length));
   controls.hidden=!!serial||narrow.matches||ssh.length<2;
   for(const button of buttons){
    const size=Number(button.dataset.layout);
-   button.disabled=size===4&&ssh.length<3;
+   button.disabled=size>ssh.length;
    button.setAttribute('aria-pressed',String(count===size));
   }
   if(!serial){
@@ -51,6 +128,7 @@ export function createTerminalLayout({state,activate,resizeTab}){
   const split=!serial&&!narrow.matches&&count>1;
   shown=split?slots:current?[current]:[];
   area.dataset.panes=String(shown.length);
+  columns.hidden=shown.length<2;rows.hidden=shown.length<3;
   for(const [id,tab] of state.tabs){
    const index=shown.indexOf(id),active=id===current,visible=index>=0;
    const {container,header,terminal}=tab;
@@ -65,7 +143,7 @@ export function createTerminalLayout({state,activate,resizeTab}){
    const label=tab.label+(tab.sessionNumber===1?' #1':'');
    const button=header.firstElementChild;
    button.textContent=label;
-   button.title='Focus '+label+' (Alt+Shift+'+(index+1)+')';
+   button.title='Focus '+label+' (Alt+Shift+'+(index+1)+'). Drag to swap panes.';
    button.setAttribute('aria-pressed',String(active));
    header.children[1].textContent=tab.status;
    header.children[1].classList.toggle('error',tab.status==='Failed'||tab.status==='Disconnected');
@@ -88,6 +166,7 @@ export function createTerminalLayout({state,activate,resizeTab}){
    [slots[a],slots[b]]=[slots[b],slots[a]];
    activate(state.current);
   };
+  dragSource(header,id);destination(container,id);
   header.append(focus,status,swap);container.append(header);
   container.addEventListener('pointerdown',event=>{
    if(event.button!==0||header.contains(event.target)||!shown.includes(id)||state.current===id||state.view!=='terminal')return;
@@ -100,7 +179,9 @@ export function createTerminalLayout({state,activate,resizeTab}){
  }
  for(const button of buttons)button.onclick=()=>{
   if(controls.hidden||button.disabled)return;
-  count=Number(button.dataset.layout);
+  const size=Number(button.dataset.layout);
+  if(count===size)return;
+  count=size;
   slots=sshIds().slice(0,count);
   activate(state.current);
  };
@@ -112,6 +193,6 @@ export function createTerminalLayout({state,activate,resizeTab}){
   if(!id)return;
   event.preventDefault();event.stopImmediatePropagation();activate(id);
  },true);
- return {attach,render,fit,detach:tab=>observer.unobserve(tab.container),
+ return {attach,render,fit,dragSource,detach:tab=>observer.unobserve(tab.container),
   next:()=>shown.find(id=>state.tabs.has(id))??state.tabs.keys().next().value};
 }
