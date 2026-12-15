@@ -4,6 +4,7 @@ const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypt
 const {execFile}=require('node:child_process');
 const vault=require('./key-vault');
 const {snapshot}=require('./trust');
+const {installRetirements}=require('./key-retirements');
 const {promisify}=require('node:util');
 const runFile=promisify(execFile);
 const fail=(message,status=400)=>{throw Object.assign(Error(message),{status});};
@@ -17,7 +18,7 @@ function knownHostsFor(dir,keyPath,fallback){
  if(rel.length!==2||!keyIdOK(rel[0])||rel[1]!=='id_ed25519')fail('Invalid managed key location',500);
  return path.join(root,rel[0],'known_hosts');
 }
-function install({db,DIR,one,many,exec,audit,webAuth,revokeIdentity,runCommand=runFile,runKeygen=runFile}){
+function install({db,DIR,one,many,exec,audit,webAuth,revokeIdentity,runCommand=runFile,runKeygen=runFile,removeRetiredPrivate}){
  const root=rootFor(DIR);
  fs.mkdirSync(root,{recursive:true,mode:0o700});
  if(fs.lstatSync(root).isSymbolicLink())throw Error('Managed key directory cannot be a symlink');
@@ -42,7 +43,7 @@ function install({db,DIR,one,many,exec,audit,webAuth,revokeIdentity,runCommand=r
    catch{fs.rmSync(dir,{recursive:true,force:true});fail('SSH key generation failed',500);}
   }finally{generating--;}
  }
- function removePrivate(id){if(id)fs.rmSync(privatePath(id),{force:true});}
+ const retirements=installRetirements({db,one,many,exec,audit,webAuth,privatePath,transaction,removeRetiredPrivate});
  function policy(host){return one('SELECT * FROM enrollment_policy WHERE host_id=?',host);}
  function pinned(id){
   const parts=fs.readFileSync(knownPath(id),'utf8').trim().split(/\s+/);
@@ -149,6 +150,7 @@ function install({db,DIR,one,many,exec,audit,webAuth,revokeIdentity,runCommand=r
  async function handle(route,data,actor){
   if(!webAuth.liveHuman(actor))fail('Active host owner browser session required',403);
   const action=route.slice('/api/managed-ssh/'.length);
+  if(action==='ack-retirement'||action==='retry-retirement')return retirements.handle(action,data,actor);
   if(action==='generate'){
    const readHost=id=>one('SELECT id,address,port,suspended,enabled FROM hosts WHERE id=? AND archived=0',id);
    const host=readHost(Number(data.host_id));
@@ -186,13 +188,25 @@ function install({db,DIR,one,many,exec,audit,webAuth,revokeIdentity,runCommand=r
    if(action==='revoke'){
     if(t.status==='revoked')fail('Account already revoked',409);
     const old=publicKey(t.active_key),pending=t.pending_key?publicKey(t.pending_key):null;
-    transaction(()=>{exec('UPDATE identities SET enabled=0 WHERE id=?',id);exec("UPDATE managed_ssh SET status='revoked',verified=0,pending_key=NULL WHERE identity_id=?",id);revokeIdentity(id,'user:'+actor.id);audit('user:'+actor.id,'ssh.key.revoke',id);});
-    removePrivate(t.active_key);removePrivate(t.pending_key);
+    const receipts=transaction(()=>{
+     const rows=[retirements.record(t,t.active_key,old,'revoked',actor)];
+     if(t.pending_key)rows.push(retirements.record(t,t.pending_key,pending,'revoked',actor));
+     exec('UPDATE identities SET enabled=0 WHERE id=?',id);
+     exec("UPDATE managed_ssh SET status='revoked',verified=0,pending_key=NULL WHERE identity_id=?",id);
+     revokeIdentity(id,'user:'+actor.id);audit('user:'+actor.id,'ssh.key.revoke',id);return rows;
+    });
+    for(const receipt of receipts)retirements.cleanup(receipt);
     return {public_key:old,pending_public_key:pending};
    }
    if(action==='cancel-rotation'){
     if(!t.pending_key)fail('No pending rotation',409);
-    const old=publicKey(t.pending_key);transaction(()=>{exec('UPDATE managed_ssh SET pending_key=NULL,verified=0 WHERE identity_id=?',id);audit('user:'+actor.id,'ssh.key.rotate.cancel',id);});removePrivate(t.pending_key);
+    const old=publicKey(t.pending_key);
+    const receipt=transaction(()=>{
+     const row=retirements.record(t,t.pending_key,old,'cancelled',actor);
+     exec('UPDATE managed_ssh SET pending_key=NULL,verified=0 WHERE identity_id=?',id);
+     audit('user:'+actor.id,'ssh.key.rotate.cancel',id);return row;
+    });
+    retirements.cleanup(receipt);
     return {public_key:old};
    }
    if(action==='regenerate'){
@@ -228,19 +242,21 @@ function install({db,DIR,one,many,exec,audit,webAuth,revokeIdentity,runCommand=r
     if(action==='test'){transaction(()=>{exec('UPDATE managed_ssh SET verified=? WHERE identity_id=?',Date.now(),id);audit('user:'+actor.id,'ssh.key.test',id);});return keyDetails(state(id));}
     const rotating=!!t.pending_key,old=rotating?publicKey(t.active_key):null;
     if(!rotating&&!t.host_enabled&&data.enable_host!==true)fail('Confirm enabling the host before activating its account',409);
-    transaction(()=>{
+    const receipt=transaction(()=>{
+     const row=rotating?retirements.record(t,t.active_key,old,'rotated',actor):null;
      if(!rotating&&data.enable_host===true)exec('UPDATE hosts SET enabled=1 WHERE id=?',t.host_id);
      exec('UPDATE identities SET key_path=?,enabled=? WHERE id=?',privatePath(key),rotating?t.enabled:1,id);
      exec("UPDATE managed_ssh SET active_key=?,pending_key=NULL,status='active',verified=? WHERE identity_id=?",key,Date.now(),id);
      if(rotating)revokeIdentity(id,'user:'+actor.id);
      audit('user:'+actor.id,rotating?'ssh.key.rotate.finish':'ssh.key.activate',id);
+     return row;
     });
-    if(rotating)removePrivate(t.active_key);
+    if(receipt)retirements.cleanup(receipt);
     return {id,active:true,retired_public_key:old};
    }
    fail('Unknown managed SSH action',404);
   }finally{locks.delete(id);}
  }
- return {handle,assertEnable,beforeToggle,metadata,ensureLegacyPath,canConnect,hasPinnedKey};
+ return {handle,assertEnable,beforeToggle,metadata,ensureLegacyPath,canConnect,hasPinnedKey,retirementReceipts:retirements.list};
 }
 module.exports={install,knownHostsFor};

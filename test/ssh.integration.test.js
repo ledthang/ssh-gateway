@@ -289,6 +289,17 @@ test('delegated enrollment and managed rotation invalidate live SSH sessions',{s
  }
  const oldSocket=await openTerminal(),oldTicket=await ticket();
  const oldPath=one('SELECT key_path FROM identities WHERE id=?',id).key_path;
+ const cancelled=await call('rotate',{id});
+ await call('cancel-rotation',{id});
+ const receipts=async()=>{
+  const response=await fetch(base+'/api/hosts/settings?host_id='+host.id,{headers:owner});
+  assert.equal(response.status,200);return (await response.json()).retirements;
+ };
+ const firstReceipt=(await receipts()).find(row=>row.reason==='cancelled');
+ assert.equal(firstReceipt.public_key,cancelled.public_key);
+ assert.ok(firstReceipt.local_removed_at);assert.equal(firstReceipt.remote_confirmed_at,null);
+ await call('ack-retirement',{host_id:host.id,id:firstReceipt.id,confirm:true});
+ assert.equal((await receipts()).length,0);
  const rotated=await call('rotate',{id});
  assert.notEqual(rotated.public_key,initial.public_key);
  assert.equal(rotated.pinned_fingerprint,fingerprint);
@@ -298,6 +309,8 @@ test('delegated enrollment and managed rotation invalidate live SSH sessions',{s
  const oldClosed=waitClosed(oldSocket);
  await call('activate',{id});
  await oldClosed;
+ const rotationReceipt=(await receipts()).find(row=>row.reason==='rotated');
+ assert.equal(rotationReceipt.public_key,initial.public_key);assert.ok(rotationReceipt.local_removed_at);
  assert.equal(server.webFeatures.sessions.size,0);
  assert.notEqual(one('SELECT key_path FROM identities WHERE id=?',id).key_path,oldPath);
  const stale=connect(oldTicket.ticket);
@@ -309,6 +322,8 @@ test('delegated enrollment and managed rotation invalidate live SSH sessions',{s
  const freshClosed=waitClosed(fresh);
  await call('revoke',{id});
  await freshClosed;
+ const revokeReceipt=(await receipts()).find(row=>row.reason==='revoked');
+ assert.equal(revokeReceipt.public_key,rotated.public_key);assert.ok(revokeReceipt.local_removed_at);
  assert.equal(server.webFeatures.sessions.size,0);
  await post('/api/terminal/ticket',{identity_id:id},owner,403);
 });

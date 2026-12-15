@@ -4,7 +4,7 @@ const statusRoutes=new Map([
  ['/api/console/cancel','ssh:connect'],['/api/jobs/cancel','agents:manage'],['/api/keys/revoke','users:manage'],['/api/leases/revoke','agents:manage'],['/api/toggle','hosts:manage'],['/api/users/update','users:manage'],['/api/users/reset','users:manage'],['/api/users/grant','users:manage'],['/api/hosts/share','web:read'],['/api/groups/member','users:manage'],['/api/managed-ssh/revoke','hosts:manage']
 ]);
 const ownerReads=new Set(['/api/workspace/state','/api/state','/api/hosts/settings','/api/owner/inbox','/api/access-requests']);
-const ownerWrites=new Set(['/api/hosts/share','/api/users/grant','/api/managed-ssh/revoke','/api/managed-ssh/cancel-rotation','/api/toggle','/api/approvals','/api/access-requests','/api/hosts/archive','/api/identities/archive','/api/settings/discord/link']);
+const ownerWrites=new Set(['/api/hosts/share','/api/users/grant','/api/managed-ssh/revoke','/api/managed-ssh/cancel-rotation','/api/managed-ssh/ack-retirement','/api/managed-ssh/retry-retirement','/api/toggle','/api/approvals','/api/access-requests','/api/hosts/archive','/api/identities/archive','/api/settings/discord/link']);
 function reservedControl(pathname,req,auth){
  if(pathname==='/api/sftp/cancel'&&req.method==='POST'){
   const actor=auth.authenticate(req,false);
@@ -26,7 +26,7 @@ function reservedControl(pathname,req,auth){
  return false;
 }
 function isGrowth(path,data){
- if(['/api/auth/logout','/api/auth/password','/api/auth/mfa/start','/api/auth/mfa/confirm','/api/keys/revoke','/api/leases/revoke','/api/jobs/cancel','/api/console/cancel','/api/sftp/cancel','/api/sftp/transfer-status','/api/managed-ssh/revoke','/api/managed-ssh/cancel-rotation','/api/hosts/archive','/api/identities/archive'].includes(path))return false;
+ if(['/api/auth/logout','/api/auth/password','/api/auth/mfa/start','/api/auth/mfa/confirm','/api/keys/revoke','/api/leases/revoke','/api/jobs/cancel','/api/console/cancel','/api/sftp/cancel','/api/sftp/transfer-status','/api/managed-ssh/revoke','/api/managed-ssh/cancel-rotation','/api/managed-ssh/ack-retirement','/api/managed-ssh/retry-retirement','/api/hosts/archive','/api/identities/archive'].includes(path))return false;
  if(['/api/toggle','/api/users/update','/api/users/grant','/api/hosts/share','/api/groups/member'].includes(path)&&data.enabled===false)return false;
  if(path==='/api/grants'&&(data.mode==='denied'||data.enabled===false))return false;
  if(path==='/api/approvals'&&data.approve!==true)return false;
