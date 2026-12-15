@@ -112,7 +112,7 @@ function install({db,dir,env=process.env,adminId,audit,linkedActor=()=>true,insp
  const key=()=>storageKey(env,dir);
  let socket=null,heartbeat=null,handshake=null,reconnectAt=0,ready=false,botId=null,busy=false,closed=false,generation=0,connectRevision=null,seq=null,ack=true,status='Disabled';
  const interactions=new Set(),sessionDecisions=new Map();
- let cleanupOffset=0,notificationRetryAt=0;
+ let cleanupOffset=0,notificationRetryAt=0,pendingRevision=null,pendingBatch=[];
  function cleanupBatch(c){const rows=db.prepare('SELECT * FROM discord_deliveries WHERE message_id IS NOT NULL AND finished=0 ORDER BY revision,job_id').all().filter(row=>retirementNeeded(c,row));if(!rows.length)return [];const start=cleanupOffset%rows.length;cleanupOffset=(start+3)%rows.length;return rows.slice(start).concat(rows.slice(0,start)).slice(0,3);}
  const tickTimer=autoStart?setInterval(()=>void tick(),3000):null;tickTimer?.unref();
  function settings(){
@@ -318,6 +318,9 @@ function install({db,dir,env=process.env,adminId,audit,linkedActor=()=>true,insp
   if(busy||closed)return;busy=true;
   try{
    const c=settings();
+   if(pendingRevision!==c.revision){
+    pendingRevision=c.revision;pendingBatch=[];
+   }
    // A lost receipt cannot authorize a decision or be cleaned up by message ID.
    // After one hour, release only its capacity slot, keep its no-resend row and
    // retain the uncertainty warning for as long as the record is retained.
@@ -345,9 +348,16 @@ function install({db,dir,env=process.env,adminId,audit,linkedActor=()=>true,insp
    const capacity=DELIVERY_LIMIT-db.prepare('SELECT COUNT(*) n FROM discord_deliveries WHERE finished=0').get().n;
    if(capacity<=0){status='Notification backlog full; review cleanup in WebUI';return;}
    status='Connected';
-   const pending=pendingJobs?pendingJobs(c,capacity):db.prepare("SELECT id FROM jobs WHERE status='pending' AND created<=? AND expires>? AND NOT EXISTS(SELECT 1 FROM discord_deliveries d WHERE d.job_id=jobs.id) ORDER BY created LIMIT 3").all(Date.now()-3000,Date.now());
-   for(const {id} of pending.slice(0,capacity)){
-    if(!current(c))return;const j=inspect(id,c);if(!j||j.status!=='pending'||!j.binding||j.expires<=Date.now())continue;
+   // The selector advances its cursors when it returns a batch. Keep only
+   // unattempted IDs (at most six), even if a rate limit interrupts this tick.
+   // Revalidate each ID and current settings before any reservation or send.
+   if(!pendingBatch.length){
+    const pending=pendingJobs?pendingJobs(c,capacity):db.prepare("SELECT id FROM jobs WHERE status='pending' AND created<=? AND expires>? AND NOT EXISTS(SELECT 1 FROM discord_deliveries d WHERE d.job_id=jobs.id) ORDER BY created LIMIT 3").all(Date.now()-3000,Date.now());
+    pendingBatch=pending.slice(0,Math.min(capacity,6)).map(row=>row.id);
+   }
+   for(let remaining=Math.min(capacity,pendingBatch.length);remaining>0;remaining--){
+    if(!current(c))return;
+    const id=pendingBatch.shift(),j=inspect(id,c);if(!j||j.status!=='pending'||!j.binding||j.expires<=Date.now())continue;
     const n=notification(j,c);
     let destination=c.channel_id;
     // Reserve before any request, including DM creation: repeated failures must
