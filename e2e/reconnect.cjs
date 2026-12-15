@@ -118,6 +118,20 @@ const {chromium}=require('playwright');
   await page.locator('#toggleExplorer').click();
   await page.setViewportSize({width:390,height:844});
   await page.locator('.app.explorer-hidden').waitFor();
+  // Delay an inert fixture frame before disconnecting. The next ticket must
+  // not be requested while the old xterm write callback is outstanding.
+  await page.evaluate(async()=>{
+   const {state}=await import('/assets/workspace/state.mjs'),tab=state.tabs.get(state.current);
+   const write=tab.terminal.write.bind(tab.terminal);
+   tab.terminal.write=(data,done)=>{
+    if(data==='delayed fixture output\r\n'){
+     tab.terminal.write=write;
+     window.releaseFixtureWrite=()=>write(data,done);
+    }else write(data,done);
+   };
+  });
+  sessions[0].send(JSON.stringify({type:'data',data:'delayed fixture output\r\n'}));
+  await page.waitForFunction(()=>typeof window.releaseFixtureWrite==='function');
   sessions[0].close();
   await reconnect.waitFor();
   assert.equal(await files.isDisabled(),true);
@@ -131,6 +145,9 @@ const {chromium}=require('playwright');
   await page.screenshot({path:'browser-screenshots/reconnect-disconnected.png'});
   const newSocket=new Promise(resolve=>{upcoming=resolve;});
   await reconnect.press('Enter');
+  await page.locator('#tabs').getByText('Connecting',{exact:true}).waitFor();
+  assert.equal(tickets.length,1,'reconnect must wait for the previous parser');
+  await page.evaluate(()=>{window.releaseFixtureWrite();delete window.releaseFixtureWrite;});
   await newSocket;
   await page.keyboard.type('not sent before ready');
   assert.deepEqual(input,[]);
@@ -139,6 +156,7 @@ const {chromium}=require('playwright');
   await page.locator('#tabs').getByText('Connected',{exact:true}).waitFor();
   await hasOutput('Connected to a new SSH shell.');
   await hasOutput('previous shell output');
+  await hasOutput('delayed fixture output');
   const lines=await page.evaluate(async()=>{
    const {state}=await import('/assets/workspace/state.mjs'),buffer=state.tabs.get(state.current).terminal.buffer.active;
    return Array.from({length:buffer.length},(_,index)=>buffer.getLine(index)?.translateToString(true)||'').join('\n');

@@ -1,5 +1,6 @@
 import {createTerminalLayout} from './terminal-layout.mjs';
 import {createTerminalFind} from './terminal-find.mjs';
+import {createParserQueue} from './terminal-parser-queue.mjs';
 import {trackDirectory} from './file-model.mjs';
 import {$,node} from '../shared/dom.mjs';
 import {state,notice,api,identity,hostFor} from './state.mjs';
@@ -161,7 +162,8 @@ function failTab(tab,stage,fromGateway=false){
  stopDeadline(tab);
  if(!tab.failure||fromGateway&&!tab.failureFromGateway){
   tab.failure=connectionFailure(stage);tab.failureFromGateway=fromGateway;
-  tab.terminal.writeln('\r\n\x1b[31m'+tab.failure.message+'\x1b[0m');
+  if(!tab.parserQueue.write('\r\n\x1b[31m'+tab.failure.message+'\x1b[0m\r\n')&&state.tabs.get(state.current)===tab)
+   notice(tab.failure.message,true);
  }
  tab.status='Failed';tab.sessionId=null;renderTabs();
 }
@@ -220,27 +222,34 @@ async function connectTab(id,tab,reconnect=false){
  const attempt=Symbol('terminal attempt'),previous=tab.ws;
  tab.attempt=attempt;tab.ws={readyState:0,close:()=>{}};
  const live=()=>state.tabs.get(id)===tab&&tab.attempt===attempt;
- trackDirectory(tab,live);
+ tab.cwd=null;tab.cwdHandler?.dispose();tab.cwdHandler=null;
  try{previous.close();}catch{/* The old transport is already inactive. */}
  const {terminal}=tab;
  tab.sessionId=null;tab.failure=null;tab.failureFromGateway=false;
  tab.telemetry=null;tab.telemetryReceived=0;tab.telemetryRequested=0;tab.telemetryUnavailable=false;
  tab.status='Connecting';renderTabs();
- if(reconnect){
-  // Returning from an active alternate buffer restores its saved cursor.
-  // Do not restore a cursor in the normal buffer: it would overwrite history.
-  const leaveAlternate=terminal.buffer.active.type==='alternate'?'\x1b[?1049l':'';
-  terminal.writeln(leaveAlternate+'\x1b[!p\r\n[Reconnecting with a new SSH shell. Previous output is local.]');
-  if(state.current===id&&state.view==='terminal')terminal.focus();
- }else terminal.writeln('\x1b[36mConnecting…\x1b[0m');
+ let draining=true;
  try{
   tab.readyTimer=setTimeout(()=>{
    if(!live()||tab.status!=='Connecting')return;
    tab.attempt=null;
    controller.abort();
    tab.ws.close();
-   failTab(tab,'ready_timeout');
+   failTab(tab,draining?'parser_timeout':'ready_timeout');
   },READY_TIMEOUT_MS);
+  // Old writes can emit protocol replies asynchronously. Keep the socket
+  // inactive until every submitted parser callback has completed.
+  if(!await tab.parserQueue.drain(controller.signal)||!live())return;
+  if(!tabTargetAvailable(tab)){closeTab(id);return;}
+  trackDirectory(tab,live,tab.parserQueue.write);
+  if(reconnect){
+   // Inspect the alternate buffer only after the previous writes complete.
+   const leaveAlternate=terminal.buffer.active.type==='alternate'?'\x1b[?1049l':'';
+   tab.parserQueue.write(leaveAlternate+'\x1b[!p\r\n[Reconnecting with a new SSH shell. Previous output is local.]\r\n');
+   if(state.current===id&&state.view==='terminal')terminal.focus();
+  }else tab.parserQueue.write('\x1b[36mConnecting…\x1b[0m\r\n');
+  if(!await tab.parserQueue.drain(controller.signal)||!live())return;
+  draining=false;
   const ticket=await api('/api/terminal/ticket',{identity_id:tab.identity,cols:terminal.cols,rows:terminal.rows},controller.signal);
   if(!live())return;
   if(!tabTargetAvailable(tab)){closeTab(id);return;}
@@ -253,24 +262,36 @@ async function connectTab(id,tab,reconnect=false){
    if(!live())return;
    try{
     const data=JSON.parse(event.data);
-    if(data.type==='data'&&['Connecting','Connected'].includes(tab.status))terminal.write(data.data);
+    if(data.type==='data'&&['Connecting','Connected'].includes(tab.status)){
+     if(!tab.parserQueue.write(data.data)){
+      // Reject rather than drop arbitrary terminal stream bytes and continue.
+      tab.attempt=null;controller.abort();
+      failTab(tab,'parser_limit');ws.close();return;
+     }
+    }
     if(data.type==='ready'&&tab.status==='Connecting'){
      stopDeadline(tab);tab.sessionId=data.session_id;tab.status='Connected';renderTabs();requestMetrics();
-     terminal.writeln(reconnect?'\r\n\x1b[32mConnected to a new SSH shell.\x1b[0m':'\r\n\x1b[32mConnected.\x1b[0m');
+     if(!tab.parserQueue.write(reconnect?'\r\n\x1b[32mConnected to a new SSH shell.\x1b[0m\r\n':'\r\n\x1b[32mConnected.\x1b[0m\r\n')){
+      tab.attempt=null;controller.abort();failTab(tab,'parser_limit');ws.close();return;
+     }
     }
     if(data.type==='telemetry'&&tab.status==='Connected'){
      tab.telemetry=data.metrics||null;tab.telemetryReceived=Date.now();tab.telemetryUnavailable=!!data.unavailable;
      if(state.current===id)renderMetrics();
     }
     if(data.type==='error')failTab(tab,data.stage==='browser'?'unknown':data.stage,true);
-   }catch{terminal.writeln('\r\nInvalid terminal event');}
+   }catch{
+    if(!tab.parserQueue.write('\r\nInvalid terminal event\r\n')){
+     tab.attempt=null;controller.abort();failTab(tab,'parser_limit');ws.close();
+    }
+   }
   };
   ws.onclose=()=>{
    if(!live())return;
    tab.sessionId=null;
    if(tab.status==='Connecting')failTab(tab,socketOpened?'unknown':'browser');
    else if(tab.status!=='Failed')tab.status='Disconnected';
-   renderTabs();terminal.writeln('\r\n\x1b[33m[SSH disconnected]\x1b[0m');
+   renderTabs();tab.parserQueue.write('\r\n\x1b[33m[SSH disconnected]\x1b[0m\r\n');
   };
   ws.onerror=()=>{if(live())failTab(tab,socketOpened?'unknown':'browser');};
  }catch(error){
@@ -325,6 +346,7 @@ function createTab(){
   const tab={...terminalSurface(id,label),sessionNumber,identity:user.id,hostId:host.id,address:host.address,port:host.port,username:user.username,
    attemptCommand:nativeSshCommand(user,host),label,status:'Connecting',ws:{readyState:0,close:()=>{}}};
   const {terminal}=tab;
+  tab.parserQueue=createParserQueue(terminal);
   const connected=()=>state.tabs.get(id)===tab&&tab.status==='Connected'&&tab.ws.readyState===WebSocket.OPEN;
   terminal.onData(data=>{
    if(!connected())return;
@@ -360,7 +382,7 @@ function closeTab(id){
  const tab=state.tabs.get(id);if(!tab)return;
  find.clear(tab);
  const wasActive=state.current===id;state.tabs.delete(id);
- stopDeadline(tab);tab.pendingRequest?.abort();
+ stopDeadline(tab);tab.pendingRequest?.abort();tab.parserQueue?.dispose();tab.cwdHandler?.dispose();
  try{tab.cancelSerial?.();tab.ws.close();}catch{}
  panes.detach(tab);tab.terminal.dispose();tab.container.remove();
  if(wasActive){state.current=null;state.selected=null;closeFiles();selectIdentity(null);if(state.tabs.size)activate(panes.next());else renderTabs();}else renderTabs();

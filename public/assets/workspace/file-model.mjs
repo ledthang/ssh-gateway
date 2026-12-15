@@ -37,11 +37,11 @@ export function terminalDirectory(uri,address){
  return path;
 }
 
-export function trackDirectory(tab,live){
+export function trackDirectory(tab,live,write=(data,done)=>tab.terminal.write(data,done)){
  tab.cwd=null;
  tab.cwdHandler?.dispose();
  // Queue CAN behind old writes to cancel partial OSC sequences on reconnect.
- tab.terminal.write('\x18',()=>{
+ write('\x18',()=>{
   if(!live())return;
   tab.cwdHandler=tab.terminal.parser.registerOscHandler(7,uri=>{
    if(live())tab.cwd=terminalDirectory(uri,tab.address);
