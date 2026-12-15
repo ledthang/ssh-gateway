@@ -51,7 +51,7 @@ test('Discord decision settings isolate legacy notices and bind one-shot DMs to 
   assert.ok(!(await (await get(route,headers)).text()).includes(secret));
   assert.equal((await post(route,{enabled:false,revision:0},headers)).status,409);
   assert.deepEqual(await (await post(route+'/test',{revision:1},headers)).json(),{ok:true});
-  const admin={id:1,role:'admin',kind:'human',enabled:1,must_change:0,source:'session'};
+  const admin=server.auth.authenticate({headers});assert.ok(admin,'fixture uses the existing authenticated admin session');
   const user=server.auth.api(admin,'/api/users',{username:'discord-fixture-service',kind:'service',role:'operator'}).user;
   const agent=server.auth.api(admin,'/api/keys/create',{user_id:user.id,name:'fixture-mcp',scopes:['mcp:call']});
   const host=adminAPI('POST','/api/hosts',{name:'discord-fixture-host',address:'192.0.2.10'}).id;
