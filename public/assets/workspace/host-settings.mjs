@@ -159,7 +159,8 @@ recoveryForm.onsubmit=async event=>{
  busy(true);error('');
  try{
   await api('/api/hosts/recovery',payload);
-  if(await fetchSettings(current))error('Recovery settings saved.');
+  if(await fetchSettings(current))error('Console & recovery settings saved.');
+  await current.refresh();
  }catch(e){if(context===current&&dialog.open)error(e.message);}
  finally{if(context===current&&dialog.open)busy(false);}
 };
