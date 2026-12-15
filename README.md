@@ -59,6 +59,18 @@ Use a tested revision tag (`sha-<short-commit>`) or immutable digest rather than
 an unpinned `latest`. See [operations](docs/operations.md) for upgrades and rollback.
 Publishing a build does not certify its suitability for production.
 
+## Native Linux (npm distribution)
+
+The npm distribution is intended for a dedicated unprivileged Linux service account with Node.js 22.13+ (22, 24 or 26), system OpenSSH client tools and a Linux tmpfs at `/dev/shm`. Once a release is published, install an explicit reviewed version (replace X.Y.Z with the published version):
+
+```sh
+npm install -g --ignore-scripts @ledthang/ssh-gateway@X.Y.Z
+ssh-gateway --version
+ssh-gateway start
+```
+
+Use a user-owned npm prefix. The CLI defaults to `~/.local/share/ssh-gateway` for data, loopback Web/MCP listeners on 3000/3001, and administrator MFA enforcement. Set `DATA_DIR` explicitly for a long-running service. The initial password is printed to private logs. The package does not install a service, start at install time or include the Docker serial worker. See [native installation](docs/getting-started.md#native-linux-installation) and [release workflow](docs/development.md#npm-distribution).
+
 ## Documentation
 
 | Guide | Purpose |
