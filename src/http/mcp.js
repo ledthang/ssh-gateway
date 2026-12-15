@@ -10,7 +10,7 @@ const defs=[
  ['request_access','Request a human host owner to grant temporary access for an already assigned SSH identity. Submission does not create a lease.',{type:'object',additionalProperties:false,properties:{identity_id:{type:'integer',minimum:1},minutes:{type:'integer',minimum:1,maximum:240},purpose:{type:'string',enum:accessRequestModule.purposes}},required:['identity_id','minutes','purpose']}],
  ['get_access_request','Check your access request status; approved includes the issued lease expiry and whether that lease is active.',{type:'object',additionalProperties:false,properties:{request_id:{type:'string',format:'uuid'}},required:['request_id']}],
  ['execute','Run a command or request approval',{type:'object',properties:{identity_id:{type:'integer'},command:{type:'string'}},required:['identity_id','command']}],
- ['execute_batch','Run up to 10 commands',{type:'object',properties:{identity_id:{type:'integer'},commands:{type:'array',items:{type:'string'}}},required:['identity_id','commands']}],
+ ['execute_batch','Submit up to 10 commands in order; returns per-item admission receipts and stops at the first error',{type:'object',properties:{identity_id:{type:'integer'},commands:{type:'array',items:{type:'string'}}},required:['identity_id','commands']}],
  ['cancel_job','Cancel a queued, pending, or running command owned by this agent',{type:'object',properties:{job_id:{type:'string'}},required:['job_id']}],
  ['get_job','Check execution status and result availability',{type:'object',properties:{job_id:{type:'string'}},required:['job_id']}],
  ['get_approval_status','Check approval status',{type:'object',properties:{job_id:{type:'string'}},required:['job_id']}]
@@ -27,7 +27,21 @@ function tool(a,name,args){
  if(name==='execute_batch'){
   if(!Array.isArray(args.commands)||!args.commands.length||args.commands.length>10)err('Batch size must be 1-10');
   if(allowed(a.id,num(args.identity_id))?.mode==='standing')err('Standing access accepts one command per request',403);
-  return args.commands.map(c=>request(a.id,args.identity_id,c));
+  // Preserve existing sequential stop-on-error semantics, but retain every
+  // earlier receipt and explicitly identify items that were never attempted.
+  const results=[];
+  let stopped=false;
+  for(const [index,command] of args.commands.entries()){
+   if(stopped){results.push({index,admission:'not_attempted'});continue;}
+   try{results.push({...request(a.id,args.identity_id,command),index,admission:'admitted'});}
+   catch(e){
+    if(storageError(e))retention.fault();
+    const rejected=Number.isInteger(e?.status)&&e.status>=400&&e.status<500;
+    results.push({index,admission:rejected?'rejected':'unknown',error:e?.status?e.message:'Tool execution failed'});
+    stopped=true;
+   }
+  }
+  return results;
  }
  if(name==='cancel_job')return cancelJob(str(args.job_id,80),'agent:'+a.id,a.id);
  if(name==='get_job'||name==='get_approval_status'){

@@ -49,7 +49,7 @@ Use POST /mcp on the dedicated listener, with an account-owned `sgk_` key and Au
 | list_hosts | List assigned enabled SSH accounts |
 | get_access_status | Effective mode and current lease |
 | request_access / get_access_request | Request and track human lease review |
-| execute / execute_batch | Submit command(s); batch 1–10 independent requests, not atomic |
+| execute / execute_batch | Submit command(s); batch 1–10 independent requests with per-item receipts, not atomic |
 | get_job | Poll job state, result availability and scoped results |
 | get_approval_status | Same job fields plus bounded approval metadata |
 | cancel_job | Cancel own pending/queued/running job |
@@ -77,6 +77,8 @@ The inventory endpoint `/api/state` returns only scoped workspace inventory to A
 
 
 Command admission is limited to 50 outstanding jobs and 60 requests/minute per agent, plus 500 outstanding jobs and 300 requests/minute across the gateway. These are engineering guardrails, not throughput guarantees.
+
+`execute_batch` preserves the existing independent, sequential admission behavior: it stops at the first error and does not roll back previous admissions. A valid batch response is an array in input order, with a zero-based `index` and an `admission` value per item. `admitted` includes the ordinary `job_id` and `status` receipt; `rejected` means a known request rejection and includes a bounded error message; `unknown` means an unexpected failure prevents confirming admission; `not_attempted` means the request was never dispatched. Inspect every item even if the MCP response is not marked as an error. Poll admitted job IDs; do not retry admitted or unknown items blindly. Only consider retrying rejected items after resolving the cause, or explicitly unattempted items. A lost whole-batch response remains ambiguous; batch submission is not idempotent. Invalid batch envelopes and standing-access batches are rejected before any item is submitted.
 
 Administrative noninteractive console jobs are scoped to the exact initiating administrator session or API key with ssh:connect. A different login or key cannot read or cancel them. Logout, key revocation, role change, host disable and restart invalidate result access; running local processes are terminated on revocation checks. Access is audited by account. Remote descendants may survive local cancellation.
 

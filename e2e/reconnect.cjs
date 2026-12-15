@@ -19,7 +19,7 @@ const {chromium}=require('playwright');
   page.on('pageerror',error=>errors.push(error.message));
   const hosts=[{id:1,name:'Example host',address:'example.com',port:22,enabled:true}];
   let identities=[{id:10,host_id:1,username:'operator',enabled:true,capabilities:['ssh:connect','sftp:read']}];
-  const tickets=[],sessions=[],input=[],sftpRequests=[];
+  const tickets=[],sessions=[],input=[],sftpRequests=[],resizes=[];
   let upcoming,confirmInput,confirmCursor;
   await page.route('**/api/workspace/state',route=>route.fulfill({json:{hosts,identities}}));
   await page.route('**/api/terminal/ticket',route=>{
@@ -32,7 +32,7 @@ const {chromium}=require('playwright');
   });
   await page.routeWebSocket('**/ws/terminal',ws=>{
    const index=sessions.push(ws);
-   ws.onMessage(message=>{const parsed=JSON.parse(message);if(parsed.type==='input'){input.push([index,parsed.data]);if(input.map(([,data])=>data).join('').endsWith('new-input'))confirmInput?.();if(/^\x1b\[\d+;\d+R$/.test(parsed.data))confirmCursor?.();}});
+   ws.onMessage(message=>{const parsed=JSON.parse(message);if(parsed.type==='resize')resizes.push(parsed);if(parsed.type==='input'){input.push([index,parsed.data]);if(input.map(([,data])=>data).join('').endsWith('new-input'))confirmInput?.();if(/^\x1b\[\d+;\d+R$/.test(parsed.data))confirmCursor?.();}});
    if(index===1)ws.send(JSON.stringify({type:'ready',session_id:'fixture-shell-1'}));
    else upcoming?.();
   });
@@ -74,6 +74,14 @@ const {chromium}=require('playwright');
   await page.locator('#backWorkspace').click();
   await files.click();await page.locator('#files table').waitFor();
   assert.equal(sftpRequests[0].session_id,'fixture-shell-1');
+  // Force the transient minimum grid independently of browser layout timing.
+  await page.evaluate(async()=>{
+   const {state}=await import('/assets/workspace/state.mjs'),tab=state.tabs.get(state.current);
+   tab.terminal.resize(2,2);
+  });
+  for(let n=0;n<50&&!resizes.some(r=>r.cols===10&&r.rows===5);n++)await new Promise(resolve=>setTimeout(resolve,20));
+  assert.ok(resizes.some(r=>r.cols===10&&r.rows===5),'tiny grid is bounded to valid PTY dimensions');
+  assert.ok(resizes.every(r=>r.cols>=10&&r.cols<=500&&r.rows>=5&&r.rows<=250));
   await page.setViewportSize({width:390,height:844});
   await page.locator('.app.explorer-hidden').waitFor();
   assert.equal(await page.locator('#fileOpen').isVisible(),true);

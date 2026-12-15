@@ -194,7 +194,14 @@ function activate(id){
  renderTabs();requestMetrics();
  const tab=state.tabs.get(id);if(state.view==='terminal'){tab.fit.fit();tab.terminal.focus();resizeTab(tab);}
 }
-function resizeTab(tab){if(!tab.serial&&state.view==='terminal'&&tab.ws.readyState===WebSocket.OPEN)tab.ws.send(JSON.stringify({type:'resize',cols:tab.terminal.cols,rows:tab.terminal.rows}));}
+function resizeTab(tab){
+ if(tab.serial||state.view!=='terminal'||tab.ws.readyState!==WebSocket.OPEN)return;
+ const {cols,rows}=tab.terminal;
+ // Fit can briefly report a tiny grid while responsive panes are reflowing.
+ // Do not send a resize outside the gateway's existing PTY dimensions.
+ if(!Number.isInteger(cols)||!Number.isInteger(rows))return;
+ tab.ws.send(JSON.stringify({type:'resize',cols:Math.max(10,Math.min(500,cols)),rows:Math.max(5,Math.min(250,rows))}));
+}
 function tabTargetAvailable(tab){
  if(tab.serial)return serialTabAvailable(tab);
  const account=state.identities.find(i=>i.id===tab.identity),host=account&&hostFor(account.host_id);
