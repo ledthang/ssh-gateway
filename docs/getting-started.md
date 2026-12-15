@@ -43,7 +43,7 @@ For mounted credentials, mount the private key and pinned known_hosts read-only 
 
 ## Workspace
 
-Click an enabled account to connect or focus an existing tab. Use the plus picker’s **New session** choice to open another independent shell for the same account, or select an existing session from the picker. A multi-account host expands to show its accounts. Close the tab to close its SSH transport; disconnected tabs offer intentional reconnect. The idle timeout is 15 minutes; no persistent terminal reconnect or recording is implemented.
+Click an enabled account to start a new SSH connection. Select its indented terminal child to focus that exact existing session without reconnecting. The plus picker also offers open sessions and a **New session** choice for each eligible account. A multi-account host expands to show its accounts. Close the tab to close its SSH transport; disconnected tabs offer intentional reconnect. The idle timeout is 15 minutes; no persistent terminal reconnect or recording is implemented.
 
 Open Files from the active connected terminal footer. File browse, stat, upload/download (8 MiB limit), mkdir, rename and delete operate through that exact authenticated terminal session. Switching or closing the terminal resets the pane. Operations inherit the remote SSH user's filesystem permissions; there is no independent path sandbox.
 

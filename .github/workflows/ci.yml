@@ -382,6 +382,8 @@ jobs:
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ghcr.io/${{ github.repository }}
+          flavor: |
+            latest=false
           tags: |
             type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
             type=sha,format=short,prefix=sha-
@@ -459,12 +461,15 @@ jobs:
           TAGS: ${{ steps.meta.outputs.tags }}
         run: |
           set -euo pipefail
+          # Refresh after scanning, while this serialized publisher owns the slot.
+          git ls-remote origin 'refs/heads/main' 'refs/tags/v*' > "$RUNNER_TEMP/promotion-refs"
+          node scripts/ghcr-promotion.js "$RUNNER_TEMP/promotion-refs" > "$RUNNER_TEMP/promotion-tags"
           args=()
           while IFS= read -r tag; do
             [[ -n "$tag" ]] || continue
             [[ "$tag" == "$IMAGE:"* ]]
             args+=(--tag "$tag")
-          done <<< "$TAGS"
+          done < "$RUNNER_TEMP/promotion-tags"
           (( ${#args[@]} > 0 ))
           docker buildx imagetools create "${args[@]}" "$IMAGE@$DIGEST"
           while IFS= read -r tag; do
@@ -472,4 +477,4 @@ jobs:
             actual="$(docker buildx imagetools inspect "$tag" --format '{{.Manifest.Digest}}')"
             test "$actual" = "$DIGEST"
             printf 'Promoted: %s @ %s\n' "$tag" "$actual" >> "$GITHUB_STEP_SUMMARY"
-          done <<< "$TAGS"
+          done < "$RUNNER_TEMP/promotion-tags"
