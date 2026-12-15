@@ -66,12 +66,17 @@ test('browser HTTP serial grants and tickets require live MFA, explicit authoriz
  assert.equal((await req(admin,'grants',{...grant,device:'/example/device'}))[0],400);
  assert.equal((await req(admin,'grants',{...grant,expected_enrollment:'stale'}))[0],409);
  assert.equal((await req(admin,'grants',grant))[0],200);
- assert.deepEqual(await req(operator,'state'),[200,{port:{id:port.id,label:port.label}}]);
+ const [stateStatus,state]=await req(operator,'state');
+ assert.equal(stateStatus,200);
+ assert.deepEqual(state.port,{id:port.id,label:port.label,selection:state.port.selection});
+ assert.match(state.port.selection,/^[a-f0-9]{64}$/);
  const [,management]=await req(admin,'grants');
  assert.deepEqual(management.grants,[{user_id:2,username:'operator'}]);
  assert.equal((await req(operator,'grants'))[0],403);
- assert.equal((await req(operator,'ticket',{port_id:'another-port'}))[0],404);
- const [status,issued]=await req(operator,'ticket',{port_id:port.id});
+ assert.equal((await req(operator,'ticket',{port_id:'another-port',selection:state.port.selection}))[0],404);
+ assert.equal((await req(operator,'ticket',{port_id:port.id}))[0],400);
+ assert.equal((await req(operator,'ticket',{port_id:port.id,selection:'0'.repeat(64)}))[0],409);
+ const [status,issued]=await req(operator,'ticket',{port_id:port.id,selection:state.port.selection});
  assert.equal(status,200);assert.match(issued.ticket,/^sgs_/);assert.equal(issued.expires_in,15);
  assert.equal((await req(admin,'grants',{...grant,enabled:false}))[0],200);
  assert.equal(app.serialAccess.consumeTicket(operator.actor,port.id,issued.ticket),null);
@@ -101,7 +106,7 @@ test('serial WebSocket uses one browser credential and raw binary only, closes o
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  t.after(async()=>{web.shutdown();await new Promise(resolve=>server.close(resolve));});
  const host='127.0.0.1:'+server.address().port;
- const ticket=()=>app.serialAccess.issueTicket(operator.actor,port.id).ticket;
+ const ticket=()=>app.serialAccess.issueTicket(operator.actor,port.id,app.serialAccess.visiblePort(operator.actor).selection).ticket;
  const connect=(credential,token,origin='https://'+host,route='/ws/serial')=>{
   const socket=new WebSocket('ws://'+host+route,['ssh-gateway-serial',token],{headers:{cookie:credential.headers.cookie,origin}});
   socket.on('error',()=>{});

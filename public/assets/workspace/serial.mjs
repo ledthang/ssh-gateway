@@ -14,7 +14,8 @@ const CLOSE_STATUS=new Map([
 const encoder=new TextEncoder();
 let port=null,sequence=0;
 
-function serialTabAvailable(tab){return !!port&&tab.serial?.id===port.id&&tab.serial.label===port.label;}
+function samePort(a,b){return !!a&&!!b&&a.id===b.id&&a.label===b.label&&typeof a.selection==='string'&&a.selection===b.selection;}
+function serialTabAvailable(tab){return samePort(tab.serial,port);}
 async function refreshSerialPort(){
  if(location.protocol!=='https:')return;
  const request=++sequence;
@@ -31,7 +32,7 @@ async function refreshSerialPort(){
  return port;
 }
 function openSerialTab(makeTab,expected=null){
- if(!port||state.view!=='terminal'||expected&&(expected.id!==port.id||expected.label!==port.label))return;
+ if(!port||state.view!=='terminal'||expected&&!samePort(expected,port))return;
  if(state.tabs.has('serial')){activate('serial');$('serialAction').focus();}
  else makeTab(port);
 }
@@ -84,7 +85,7 @@ async function connectSerial(tab){
   if(!live())return;
   if(!isActive(tab)||!serialTabAvailable(tab)){stop();return;}
   tab.terminal.reset();
-  const ticket=await api('/api/serial/ticket',{port_id:tab.serial.id});
+  const ticket=await api('/api/serial/ticket',{port_id:tab.serial.id,selection:tab.serial.selection});
   if(!live())return;
   if(!isActive(tab)||!serialTabAvailable(tab)){stop();return;}
   ws=new WebSocket('wss://'+location.host+'/ws/serial',[PROTOCOL,ticket.ticket]);tab.ws=ws;
@@ -113,9 +114,15 @@ async function connectSerial(tab){
   };
  }catch(error){
   if(!live())return;
+  if(error.status===409){
+   stop('Serial selection changed');
+   port=null;++sequence;$('openSerial').hidden=true;
+   closeTab('serial');notice('Serial access or enrollment changed. Select the port again.',true);
+   void refreshSerialPort();return;
+  }
   stop([401,403,404].includes(error.status)?'Serial access unavailable':'Serial connection unavailable');
   if([401,403,404].includes(error.status))void refreshSerialPort();
  }
 }
 
-export {serialTabAvailable,refreshSerialPort,openSerialTab,syncSerialAction,serialInput};
+export {samePort,serialTabAvailable,refreshSerialPort,openSerialTab,syncSerialAction,serialInput};

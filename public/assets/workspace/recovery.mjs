@@ -1,7 +1,7 @@
 import {$,node} from '../shared/dom.mjs';
 import {state,api,hostFor,notice} from './state.mjs';
 import {openWorkspaceSerial} from './terminal.mjs';
-import {refreshSerialPort} from './serial.mjs';
+import {refreshSerialPort,samePort} from './serial.mjs';
 
 const dialog=$('hostRecovery');
 const links=$('hostRecoveryLinks'),status=$('hostRecoveryStatus'),notes=$('hostRecoveryNotes');
@@ -32,7 +32,6 @@ function externalOrigin(value){
  }catch{return null;}
 }
 
-function samePort(a,b){return !!a&&!!b&&a.id===b.id&&a.label===b.label;}
 function addSerial(attempt,port){
  const button=node('button','Open serial console');
  button.type='button';

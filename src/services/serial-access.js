@@ -44,8 +44,12 @@ function createSerialAccess({db,one,exec,transaction,audit,hash,retention,webAut
    id,actor.id,serialPort.enrollment)?.revision??null;
  }
 
+ // Selection is a comparison value, not a bearer credential. It changes
+ // on replacement of the enrollment or the user's explicit grant.
+ const selection=revision=>hash(JSON.stringify([serialPort.id,serialPort.enrollment,revision]));
  function visiblePort(actor){
-  return serialPort&&grantFor(actor,serialPort.id)?{id:serialPort.id,label:serialPort.label}:null;
+  const revision=serialPort&&grantFor(actor,serialPort.id);
+  return revision?{id:serialPort.id,label:serialPort.label,selection:selection(revision)}:null;
  }
 
  function manage(actor){
@@ -79,9 +83,10 @@ function createSerialAccess({db,one,exec,transaction,audit,hash,retention,webAut
    serialPort?.enrollment===binding.enrollment&&grantFor(actor,binding.portId)===binding.revision;
  }
 
- function issueTicket(actor,id){
+ function issueTicket(actor,id,expectedSelection){
   const revision=grantFor(actor,id);
   if(!revision)err('Serial port unavailable',404);
+  if(expectedSelection!==selection(revision))err('Serial enrollment or access changed. Select the port again.',409);
   const time=now();
   // Exactly one pending ticket per credential. Neither storage nor access
   // logs receive the raw ticket, and unrelated credentials cannot evict it.

@@ -60,12 +60,16 @@ test('serial authority requires a live MFA browser credential and explicit revis
  assert.throws(()=>serial.setGrant(admin,{...grant(),user_id:3}),{status:404});
  assert.throws(()=>serial.setGrant(admin,{...grant(),port_id:'another-port'}),{status:404});
  serial.setGrant(admin,grant());
- assert.deepEqual(serial.visiblePort(operator),{id:port,label:config.label});
+ const selected=serial.visiblePort(operator);
+ assert.deepEqual(selected,{id:port,label:config.label,selection:selected.selection});
+ assert.match(selected.selection,/^[a-f0-9]{64}$/);
+ assert.throws(()=>serial.issueTicket(operator,port),{status:409});
+ const issue=()=>serial.issueTicket(operator,port,serial.visiblePort(operator).selection);
  assert.equal(serial.visiblePort(passwordOnly),null);
  assert.equal(serial.visiblePort({...operator,source:'key'}),null);
  assert.throws(()=>serial.issueTicket(operator,'another-port'),{status:404});
 
- const first=serial.issueTicket(operator,port);
+ const first=issue();
  assert.equal(first.expires_in,15);
  assert.equal(serial.consumeTicket(otherSession,port,first.ticket),null);
  assert.equal(serial.consumeTicket(operator,'another-port',first.ticket),null);
@@ -73,21 +77,22 @@ test('serial authority requires a live MFA browser credential and explicit revis
  assert.ok(serial.stillAuthorized(operator,binding));
  assert.equal(serial.stillAuthorized(otherSession,binding),false);
  assert.equal(serial.consumeTicket(operator,port,first.ticket),null);
- const older=serial.issueTicket(operator,port);
- const next=serial.issueTicket(operator,port);
+ const older=issue();
+ const next=issue();
  assert.equal(serial.consumeTicket(operator,port,older.ticket),null);
  now+=15000;
  assert.equal(serial.consumeTicket(operator,port,next.ticket),null);
 
- const stale=serial.issueTicket(operator,port);
+ const stale=issue();
  serial.setGrant(admin,grant(false));
  assert.equal(serial.stillAuthorized(operator,binding),false);
  serial.setGrant(admin,grant());
  assert.equal(serial.consumeTicket(operator,port,stale.ticket),null);
+ assert.throws(()=>serial.issueTicket(operator,port,selected.selection),{status:409});
  assert.equal(serial.stillAuthorized(operator,binding),false);
  assert.equal(one("SELECT COUNT(*) n FROM audit WHERE action IN ('serial.grant','serial.revoke')").n,3);
 
- const loggedOut=serial.issueTicket(operator,port);
+ const loggedOut=issue();
  webAuth.logout({setHeader(){}},operator);
  assert.equal(one('SELECT 1 FROM web_mfa_sessions WHERE session_hash=?',operator.sessionHash),undefined);
  assert.equal(serial.consumeTicket(operator,port,loggedOut.ticket),null);
@@ -95,5 +100,11 @@ test('serial authority requires a live MFA browser credential and explicit revis
 
  const reconfigured=create(replacement);
  assert.equal(reconfigured.visiblePort(otherSession),null);
+ reconfigured.setGrant(admin,grant());
+ const fresh=reconfigured.visiblePort(otherSession);
+ assert.equal(fresh.id,selected.id);assert.equal(fresh.label,selected.label);
+ assert.notEqual(fresh.selection,selected.selection);
+ assert.throws(()=>reconfigured.issueTicket(otherSession,port,selected.selection),{status:409});
+ assert.ok(reconfigured.issueTicket(otherSession,port,fresh.selection).ticket);
  assert.equal(create(config).visiblePort(otherSession),null,'reverting enrollment must not restore a grant');
 });

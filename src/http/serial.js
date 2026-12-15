@@ -63,9 +63,9 @@ function createSerialWeb({serialEnabled,serialPort,serialAccess,webAuth,audit,re
   }
   if(pathname==='/api/serial/ticket'){
    if(req.method!=='POST')err('POST required',405);
-   if(Object.keys(data).length!==1||typeof data.port_id!=='string')err('Expected exact serial port ID');
+   if(Object.keys(data).length!==2||typeof data.port_id!=='string'||typeof data.selection!=='string'||!/^[a-f0-9]{64}$/.test(data.selection))err('Expected exact serial port ID and selection');
    if(retention.failed())err('Serial unavailable',503);
-   return serialAccess.issueTicket(actor,data.port_id);
+   return serialAccess.issueTicket(actor,data.port_id,data.selection);
   }
   err('Serial endpoint unavailable',404);
  }
