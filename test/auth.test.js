@@ -119,7 +119,11 @@ test('login, session/csrf, human and service users, groups and scoped keys',asyn
  assert.equal((await fetch(base()+'/api/auth/me',{
   headers:{Authorization:'Bearer '+resetKey.data.token}
  })).status,200);
+ const link=db.prepare('INSERT INTO discord_owner_links(user_id,discord_id,bot_id) VALUES(?,?,?)');
+ link.run(resetTarget.data.user.id,'111111111111111111','333333333333333333');link.run(1,'222222222222222222','333333333333333333');
  const reset=await post('/api/users/reset',{id:resetTarget.data.user.id},header);
+ assert.equal(db.prepare('SELECT 1 FROM discord_owner_links WHERE user_id=?').get(resetTarget.data.user.id),undefined);
+ assert.ok(db.prepare('SELECT 1 FROM discord_owner_links WHERE user_id=1').get());
  assert.equal(reset.status,200);
  assert.ok(reset.data.password.length>=24);
  assert.equal((await fetch(base()+'/api/auth/me',{

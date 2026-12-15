@@ -1,5 +1,6 @@
 'use strict';
 const {rollbackAndThrow}=require('../core/storage');
+const {invalidateDiscordRecovery}=require('../approval/recovery');
 const crypto=require('node:crypto');
 const {actorName}=require('../core/principal');
 const N=Date.now,random=()=>crypto.randomBytes(32).toString('base64url'),digest=s=>crypto.createHash('sha256').update(s).digest('hex');
@@ -286,6 +287,7 @@ function install(db,log=console.log,revokeRunning=()=>{},onAccessRemoved=()=>{},
    if(prepared&&prepared.previous!==get('SELECT password FROM web_users WHERE id=?',id)?.password)fail('Account changed; retry',409);
    const password=prepared?prepared.password:random().slice(0,32);
    run('UPDATE web_users SET password=?,must_change=1 WHERE id=?',prepared?prepared.hash:hashPassword(password),id);
+   invalidateDiscordRecovery(db,id);
    run('DELETE FROM web_sessions WHERE user_id=?',id);
    run('UPDATE web_keys SET revoked=1 WHERE user_id=?',id);
    for(const entry of all('SELECT agent_id FROM web_keys WHERE user_id=? AND agent_id IS NOT NULL',id)){
