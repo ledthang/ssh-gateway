@@ -227,7 +227,7 @@ async function executeJob(id){
  const reason=running.get(id)?.reason;
  running.delete(id);
  const latest=one('SELECT * FROM jobs WHERE id=?',id),current=latest?.status;
- const status=reason==='shutdown'?'interrupted':current==='cancelling'||current==='cancelled'?'cancelled':reason==='timed_out'?'timed_out':
+ const status=reason==='shutdown'?'interrupted':current==='cancelling'||current==='cancelled'||reason==='cancelled'?'cancelled':reason==='timed_out'?'timed_out':
    (reason==='revoked'||!validJob(latest||j,allowed(j.agent_id,j.identity_id))||hardDenied(j.agent_id,j.identity_id,j.command))?'revoked':
    result.code===0?'completed':'failed';
  const flush=status!=='revoked'&&validJob(latest||j,allowed(j.agent_id,j.identity_id))&&!hardDenied(j.agent_id,j.identity_id,j.command);
@@ -242,9 +242,21 @@ function cancelJob(id,actor,agentId=null){
  if(!j)err('Job not found',404);
  if(!['queued','pending','running','cancelling'].includes(j.status))return {job_id:id,status:j.status};
  const next=j.status==='running'||j.status==='cancelling'?'cancelling':'cancelled';
- const changed=exec("UPDATE jobs SET status=? WHERE id=? AND status=?",next,id,j.status);
- if(changed.changes){audit(actor,'command.cancel',id);if(next==='cancelling')terminate(id,'cancelled');}
- return {job_id:id,status:changed.changes?next:one('SELECT status FROM jobs WHERE id=?',id).status};
+ // Ownership has been checked. Stopping a local process is a safety action,
+ // not a receipt: it must not depend on a successful database or audit write.
+ if(next==='cancelling')terminate(id,'cancelled');
+ try{
+  const changed=exec("UPDATE jobs SET status=? WHERE id=? AND status=?",next,id,j.status);
+  if(changed.changes)audit(actor,'command.cancel',id);
+  return {job_id:id,status:changed.changes?next:one('SELECT status FROM jobs WHERE id=?',id).status};
+ }catch{
+  // Keep a successfully persisted stop state even if the audit insert fails.
+  // Fail the receipt and pause execution until storage maintenance recovers.
+  retention.fault();
+  err(next==='cancelling'
+   ?'Cancellation could not be recorded reliably; local stop requested. Check job and remote state.'
+   :'Cancellation could not be recorded reliably. Check job state before retrying.',503);
+ }
 }
 
 let stopMonitor=null;
