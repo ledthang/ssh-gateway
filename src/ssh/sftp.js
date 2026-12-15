@@ -4,7 +4,7 @@ const {WebSocket}=require('ws');
 const {promiseSSH}=require('./connection');
 const {actorName}=require('../core/principal');
 const {uploadNewFile,unknownPublication}=require('./upload');
-const {downloadFile,transferLimit}=require('./transfer');
+const {downloadFile,downloadBufferedFile,transferLimit}=require('./transfer');
 const {openEditor,saveEditor,unknownSave}=require('./editor');
 const {validateMode,changeMode}=require('./permissions');
 const {previewText}=require('./preview');
@@ -93,7 +93,7 @@ function createSftp({fileEditor,limits={bytes:transferLimit},DIR,knownHosts,getT
           bytes:count=>{slot.progress.bytes+=count;if(count>0&&isTransfer)timer.refresh();},
           publish:()=>{slot.progress.phase='publishing';}
          };
-         const result=await fn(channel,meter);guard();
+         const result=await fn(channel,meter,controller.signal);guard();
          if(host)exec('UPDATE hosts SET last_connected=? WHERE id=?',Date.now(),host.host_id);
          return result;
         })(),
@@ -166,12 +166,10 @@ function createSftp({fileEditor,limits={bytes:transferLimit},DIR,knownHosts,getT
       return result;
     }
     if (action === 'download') {
-      const result = await runSftp(async (sftp,meter) => {
-        const chunks=[];
-        const size=await downloadFile({sftp,remotePath,call,guard,limit:MAX_FILE,meter,write:chunk=>chunks.push(chunk)});
-        const data=Buffer.concat(chunks,size);
-        return { filename: path.posix.basename(remotePath), data: data.toString('base64'), bytes: data.length };
-      });
+      const result = await runSftp(async (sftp,meter,signal) => ({
+        filename: path.posix.basename(remotePath),
+        ...await downloadBufferedFile({sftp,remotePath,call,guard,limit:MAX_FILE,meter,signal})
+      }));
       safeAudit(actorName(actor), 'sftp.download', identity);
       return result;
     }

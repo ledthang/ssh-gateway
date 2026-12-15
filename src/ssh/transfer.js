@@ -35,4 +35,19 @@ async function downloadFile({sftp,remotePath,call,guard,limit,write,meter}){
  }finally{await call(sftp,'close',handle);}
  return size;
 }
-module.exports={transferLimit,checkSize,downloadFile};
+// JSON downloads retain one fixed-size accumulator, never a list of read buffers.
+async function downloadBufferedFile({signal,...options}){
+ signal.throwIfAborted();
+ let buffer=Buffer.alloc(options.limit),offset=0;
+ const release=()=>{buffer=null;};
+ signal.addEventListener('abort',release,{once:true});
+ try{
+  const bytes=await downloadFile({...options,write:chunk=>{
+   signal.throwIfAborted();
+   chunk.copy(buffer,offset);offset+=chunk.length;
+  }});
+  signal.throwIfAborted();
+  return {data:buffer.toString('base64',0,bytes),bytes};
+ }finally{release();signal.removeEventListener('abort',release);}
+}
+module.exports={transferLimit,checkSize,downloadFile,downloadBufferedFile};
