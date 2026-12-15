@@ -1,6 +1,7 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
-const {execFileSync}=require('node:child_process');
+const {execFile}=require('node:child_process');
+const runFile=require('node:util').promisify(execFile);
 const MAGIC=Buffer.from('SGKEY1\0'),TMP='/dev/shm';
 const ID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const root=dir=>path.resolve(dir,'keys');
@@ -104,12 +105,12 @@ function materialize(dir,file){
  try{plain=load(dir,file);const output=path.join(temp.dir,'identity');fs.writeFileSync(output,plain,{flag:'wx',mode:0o600});return {file:output,cleanup:temp.cleanup};}
  catch(e){temp.cleanup();throw e;}finally{plain?.fill(0);}
 }
-function generate(dir,id,file){
+async function generate(dir,id,file,runKeygen=runFile){
  const temp=temporary(dir);let key,plain;
  try{
   key=master(dir);
   const output=path.join(temp.dir,'identity');
-  execFileSync('/usr/bin/ssh-keygen',['-q','-t','ed25519','-N','','-C','ssh-gateway-'+id,'-f',output],{timeout:5000,stdio:'ignore'});
+  await runKeygen('/usr/bin/ssh-keygen',['-q','-t','ed25519','-N','','-C','ssh-gateway-'+id,'-f',output],{timeout:5000,maxBuffer:65536});
   plain=read(output);atomic(file,seal(key,id,plain));
   fs.copyFileSync(output+'.pub',file+'.pub',fs.constants.COPYFILE_EXCL);fs.chmodSync(file+'.pub',0o600);
  }finally{plain?.fill(0);key?.fill(0);temp.cleanup();}
