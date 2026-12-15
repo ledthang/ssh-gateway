@@ -13,6 +13,23 @@ For a published image, replace `build: .` with `image: ghcr.io/ledthang/ssh-gate
 
 Open the WebUI on port 3000. Sign in as `admin`, immediately change the temporary password, and complete [authenticator enrollment](#authenticator-enrollment) before entering Administration when MFA is enforced. No runtime environment variables for users, hosts or command approval are needed.
 
+## Native Linux installation
+
+Use an unprivileged dedicated service account, a user-owned global npm prefix, Node.js 22.13+ (22, 24 or 26), OpenSSH client tools at `/usr/bin/ssh`, `/usr/bin/ssh-keygen` and `/usr/bin/ssh-keyscan`, and Linux tmpfs at `/dev/shm`. macOS and Windows are not supported by this native distribution. The source checkout and Docker paths remain available.
+
+After a reviewed npm version is available, substitute its exact version for X.Y.Z:
+
+```sh
+npm install --global --ignore-scripts @ledthang/ssh-gateway@X.Y.Z
+ssh-gateway --version
+export DATA_DIR="$HOME/.local/share/ssh-gateway"
+ssh-gateway start
+```
+
+Run the gateway in the foreground initially. Protect the initial administrator password in its private output and complete the password change and authenticator setup. Native CLI starts with loopback listeners and administrator MFA enabled unless explicitly overridden; other settings are in [configuration](configuration.md). Installation executes no package lifecycle scripts when using the command above and does not automatically start the gateway. Use an operator-managed service supervisor for persistence.
+
+Stop the gateway before upgrading or offline maintenance; preserve its data directory and external keys with a consistent backup. Install the exact new version, start and verify both listeners and access workflows. For maintenance use the same `DATA_DIR` and service account: `ssh-gateway audit-retention --days 90` previews eligible rows, and `ssh-gateway reset-admin` invokes the existing offline administrator recovery procedure. See [operations](operations.md) for safeguards and rollback. The serial worker remains a separate optional Docker deployment; the npm package does not bundle or enroll it.
+
 ## Managed SSH account
 
 1. Create a host in Administration → Hosts. Specify a name, reachable address and SSH port. Host/account start disabled.

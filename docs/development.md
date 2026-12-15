@@ -30,6 +30,34 @@ Read AGENTS.md and SECURITY.md. Use a focused branch/PR. Keep transport separati
 
 Package and lockfile version must match. On a reviewed release PR update both together (npm version can update them), validate all CI gates and outstanding [release readiness](release-readiness.md) items. Create a matching vX.Y.Z tag only after review; no automatic version increment. The pipeline builds AMD64/ARM64 and publishes main/latest, source revision and semantic tags with OCI metadata and provenance/SBOM. Build revision is injected as a validated Git SHA; WebUI and MCP version include its short suffix. Native source runs without build revision display the package version. Pin an image digest or tested tag and use the operations upgrade checklist. Never force release a failed build.
 
+## npm distribution
+
+The source package remains private. `scripts/build-npm.js` prepares an isolated runtime-only scoped package, `@ledthang/ssh-gateway`, from the source version and production lockfile. It includes the WebUI assets, command policy, CLI, existing maintenance scripts, documentation and license notices, but no tests, workflow files, runtime data, secrets or installed dependencies. The production-only shrinkwrap retains pinned dependency metadata. Build into a new empty directory:
+
+```sh
+out="$(mktemp -d)"
+node scripts/build-npm.js "$out"
+bash scripts/smoke-npm.sh "$out"
+```
+
+The smoke starts a temporary global install on loopback ports 3018/3019; use an isolated test machine without those ports in use. CI creates one tarball and SHA-512 manifest, uploads them as the npm-release artifact, and downloads the same bytes for all three Node install-smoke jobs. Review the tarball contents as part of the release gate. The existing GHCR job also waits for the npm smoke matrix.
+
+Before the first public npm release, confirm that the maintainer controls the proposed `@ledthang` scope and approves the package name. Keep `NPM_PUBLISH_ENABLED` unset. Create a reviewed version/tag through the normal release process, verify all CI gates and release readiness, then download and inspect that exact run's npm-release artifact and verify SHA-512. An authenticated npm maintainer with 2FA must explicitly publish the first approved tarball (for example, `npm publish PATH_TO_APPROVED_TARBALL --ignore-scripts --access public --tag latest`). Do not publish a placeholder or the current development build just to register the name.
+
+After the first publication, configure a trusted publisher in npm package settings:
+
+| Setting | Value |
+| --- | --- |
+| GitHub owner | ledthang |
+| Repository | ssh-gateway |
+| Workflow filename | ci.yml |
+| Environment | npm-release |
+| Allowed actions | npm publish |
+
+Create the GitHub `npm-release` environment with maintainer approval and release-tag protection, then explicitly enable repository variable `NPM_PUBLISH_ENABLED=true`. Configure trust close to the first OIDC release because npm expires unused new trust configurations. No long-lived npm publish token is needed. See [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/).
+
+Subsequent stable vX.Y.Z tags can publish the exact tested tarball after all existing checks, npm install smoke and successful GHCR promotion. The publisher verifies tag/package/lock version and refuses an older or equal npm latest version. Main commits, PRs and prerelease tags never publish to npm. A failed npm publish is not atomic with Docker promotion: investigate and verify both registries before announcing a release. If a version already exists, verify the published integrity rather than overwriting or blindly retrying. Creating GitHub releases and enabling actual npm publication remain maintainer-controlled.
+
 ## Documentation ownership
 
 README: entry point and links. docs/getting-started.md, configuration.md, access.md, approval.md and operations.md: operator workflows. architecture.md and this guide: development. SECURITY.md: threats, safeguards, gaps/reporting. DESIGN.md: current UX contract. COMMAND_APPROVAL.md: actual versioned runtime prompt. release-readiness.md: release gate and residual risks. Update the canonical owner, link rather than duplicate, track unresolved work in issues.
