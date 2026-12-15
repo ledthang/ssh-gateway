@@ -126,6 +126,8 @@ function createHostLifecycle({
     if (data.confirm !== true) err('Explicit archive confirmation required');
     const record = wholeHost ? host(data.id) : null;
     if (record?.enabled) err('Disable the host before archiving', 409);
+    if (record&&one('SELECT 1 FROM managed_key_retirements WHERE host_id=? LIMIT 1',record.id))
+      err('Complete pending managed key cleanup in Host Settings before archiving the host',409);
     const accounts = record
       ? many('SELECT * FROM identities WHERE host_id=? AND archived=0', record.id)
       : [identity(data.id)];
