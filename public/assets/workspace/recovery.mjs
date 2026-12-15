@@ -5,12 +5,12 @@ import {refreshSerialPort} from './serial.mjs';
 
 const dialog=$('hostRecovery');
 const links=$('hostRecoveryLinks'),status=$('hostRecoveryStatus'),notes=$('hostRecoveryNotes');
-const labels=new Map([['kvm','Open KVM'],['hypervisor','Open Hypervisor Console']]);
+const labels=new Map([['kvm','Open remote KVM'],['hypervisor','Open VM console']]);
 let current=null;
 
 function canRead(hostId){
  const host=hostFor(hostId);
- return !!host&&(host.can_manage||host.enabled&&!host.suspended&&state.identities.some(account=>account.host_id===hostId&&account.enabled&&account.capabilities.includes('ssh:connect')));
+ return !!host?.recovery_available;
 }
 
 async function recoveryDetails(hostId){
@@ -34,7 +34,7 @@ function externalOrigin(value){
 
 function samePort(a,b){return !!a&&!!b&&a.id===b.id&&a.label===b.label;}
 function addSerial(attempt,port){
- const button=node('button','Open Serial');
+ const button=node('button','Open serial console');
  button.type='button';
  const row=node('li');row.append(button);links.append(row);
  const live=()=>dialog.open&&current===attempt&&canRead(attempt.hostId);
@@ -67,12 +67,12 @@ async function openRecovery(hostId){
  if(dialog.open||!canRead(hostId))return;
  const attempt={hostId};current=attempt;reset();
  $('hostRecoveryName').textContent=hostFor(hostId).name;
- status.textContent='Loading recovery options…';dialog.showModal();
+ status.textContent='Loading consoles and instructions…';dialog.showModal();
  try{
   const result=await recoveryDetails(hostId);
   if(!dialog.open||current!==attempt)return;
-  if(!result){status.textContent='Recovery unavailable.';return;}
-  if(!result.configured){status.textContent='No recovery options configured or shared with you.';return;}
+  if(!result){status.textContent='No recovery options available.';return;}
+  if(!result.configured){status.textContent='No recovery options available.';return;}
   for(const {kind,url} of result.links){
    const href=externalOrigin(url),label=labels.get(kind);
    if(!href||!label)continue;
@@ -84,9 +84,9 @@ async function openRecovery(hostId){
   if(result.serial)addSerial(attempt,result.serial);
   notes.textContent=result.notes;
   notes.hidden=!result.notes;
-  status.textContent=links.querySelector('a')?'External consoles require separate sign-in. Availability is not checked.':
-   result.serial?'Connect from the Serial tab. Availability is not checked.':result.notes?'Console links are unavailable.':'Recovery unavailable.';
- }catch{if(dialog.open&&current===attempt)status.textContent='Recovery unavailable.';}
+  status.textContent=links.querySelector('a')?'External consoles open in a new tab and may require a separate sign-in.':
+   result.serial?'Open a serial tab, then connect when ready.':result.notes?'Recovery instructions':'No recovery options available.';
+ }catch{if(dialog.open&&current===attempt)status.textContent='No recovery options available.';}
 }
 
 function updateRecovery(){
