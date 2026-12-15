@@ -66,6 +66,8 @@ It generates a temporary administrator password, forces change and revokes that 
 
 ## SSH credential lifecycle
 
+Managed key generation, rotation and replacement run the SSH key generator asynchronously, with at most two concurrent generations per gateway. If both slots are occupied, retry after an in-progress operation completes. Unrelated requests do not wait for key generation. The gateway rechecks the live owner and target state before saving a generated key and discards the new key if setup is no longer valid.
+
 Rotation generates a new managed key, retains old active key and verified pin, and switches only after successful test and explicit activation. Remove the displayed retired public key from remote authorized_keys. Revocation disables the identity, cancels affected local sessions/leases and removes the local private key; remote authorization must be removed separately. Cancel rotation also requires removal of its pending remote public key. Generate replacement re-enrolls a disabled draft, requiring verification again.
 
 ## Troubleshooting

@@ -17,7 +17,7 @@ function knownHostsFor(dir,keyPath,fallback){
  if(rel.length!==2||!keyIdOK(rel[0])||rel[1]!=='id_ed25519')fail('Invalid managed key location',500);
  return path.join(root,rel[0],'known_hosts');
 }
-function install({db,DIR,one,many,exec,audit,webAuth,revokeIdentity,runCommand=runFile}){
+function install({db,DIR,one,many,exec,audit,webAuth,revokeIdentity,runCommand=runFile,runKeygen=runFile}){
  const root=rootFor(DIR);
  fs.mkdirSync(root,{recursive:true,mode:0o700});
  if(fs.lstatSync(root).isSymbolicLink())throw Error('Managed key directory cannot be a symlink');
@@ -26,15 +26,21 @@ function install({db,DIR,one,many,exec,audit,webAuth,revokeIdentity,runCommand=r
  db.exec("CREATE TABLE IF NOT EXISTS managed_ssh(identity_id INTEGER PRIMARY KEY REFERENCES identities(id),active_key TEXT NOT NULL,pending_key TEXT,status TEXT NOT NULL DEFAULT 'draft',verified INTEGER NOT NULL DEFAULT 0)");
  require('../services/enrollment').ensureEnrollmentSchema(db);
  const locks=new Map();
+ const MAX_KEY_GENERATIONS=2;
+ let generating=0;
  function folder(id){if(!keyIdOK(id))fail('Invalid key reference',500);return path.join(root,id);}
  const privatePath=id=>path.join(folder(id),'id_ed25519');
  const knownPath=id=>path.join(folder(id),'known_hosts');
  const publicKey=id=>fs.readFileSync(privatePath(id)+'.pub','utf8').trim();
- function generate(){
-  const id=crypto.randomUUID(),dir=folder(id);fs.mkdirSync(dir,{mode:0o700});
+ async function generate(){
+  if(generating>=MAX_KEY_GENERATIONS)fail('SSH key generation is busy; retry shortly',409);
+  generating++;
+  const id=crypto.randomUUID(),dir=folder(id);
   try{
-   vault.generate(DIR,id,privatePath(id));return id;
-  }catch{fs.rmSync(dir,{recursive:true,force:true});fail('SSH key generation failed',500);}
+   fs.mkdirSync(dir,{mode:0o700});
+   try{await vault.generate(DIR,id,privatePath(id),runKeygen);return id;}
+   catch{fs.rmSync(dir,{recursive:true,force:true});fail('SSH key generation failed',500);}
+  }finally{generating--;}
  }
  function removePrivate(id){if(id)fs.rmSync(privatePath(id),{force:true});}
  function policy(host){return one('SELECT * FROM enrollment_policy WHERE host_id=?',host);}
@@ -144,13 +150,21 @@ function install({db,DIR,one,many,exec,audit,webAuth,revokeIdentity,runCommand=r
   if(!webAuth.liveHuman(actor))fail('Active host owner browser session required',403);
   const action=route.slice('/api/managed-ssh/'.length);
   if(action==='generate'){
-   const host=one('SELECT id,address,port,suspended FROM hosts WHERE id=? AND archived=0',Number(data.host_id));
+   const readHost=id=>one('SELECT id,address,port,suspended,enabled FROM hosts WHERE id=? AND archived=0',id);
+   const host=readHost(Number(data.host_id));
    if(!host||!webAuth.ownsHost(actor,host.id))fail('Active host owner browser session required',403);
    checkPolicy({...host,host_id:host.id,username:data.username});
    if(typeof data.username!=='string'||!/^[a-z_][a-z0-9_-]{0,31}$/.test(data.username))fail('Choose a host and a valid SSH username');
    if(one('SELECT id FROM identities WHERE host_id=? AND username=?',host.id,data.username))fail('SSH account already exists; open its setup or rotation action',409);
-   const key=generate();let id;
-   try{id=transaction(()=>{const id=Number(exec('INSERT INTO identities(host_id,username,key_path,enabled) VALUES(?,?,?,0)',host.id,data.username,privatePath(key)).lastInsertRowid);exec('INSERT INTO managed_ssh(identity_id,active_key) VALUES(?,?)',id,key);audit('user:'+actor.id,'ssh.key.generate',id);return id;});}
+   const username=data.username,key=await generate();let id;
+   try{
+    ensureActor(actor,host.id);
+    const current=readHost(host.id);
+    if(!current||['address','port','suspended','enabled'].some(field=>current[field]!==host[field]))fail('Host changed during key generation; refresh and retry',409);
+    checkPolicy({...current,host_id:host.id,username});
+    if(one('SELECT id FROM identities WHERE host_id=? AND username=?',host.id,username))fail('SSH account already exists; open its setup or rotation action',409);
+    id=transaction(()=>{const id=Number(exec('INSERT INTO identities(host_id,username,key_path,enabled) VALUES(?,?,?,0)',host.id,username,privatePath(key)).lastInsertRowid);exec('INSERT INTO managed_ssh(identity_id,active_key) VALUES(?,?)',id,key);audit('user:'+actor.id,'ssh.key.generate',id);return id;});
+   }
    catch(e){fs.rmSync(folder(key),{recursive:true,force:true});throw e;}
    return keyDetails(state(id));
   }
@@ -164,8 +178,8 @@ function install({db,DIR,one,many,exec,audit,webAuth,revokeIdentity,runCommand=r
    if(action==='rotate'){
     checkPolicy(t,t.active_key);
     if(t.status!=='active'||t.pending_key)fail('Account must be active with no pending rotation',409);
-    key=generate();
-    try{fs.copyFileSync(knownPath(t.active_key),knownPath(key),fs.constants.COPYFILE_EXCL);fs.chmodSync(knownPath(key),0o600);transaction(()=>{exec('UPDATE managed_ssh SET pending_key=?,verified=0 WHERE identity_id=?',key,id);audit('user:'+actor.id,'ssh.key.rotate.begin',id);});}
+    key=await generate();
+    try{ensureActor(actor,t.host_id);assertUnchanged(t);checkPolicy(t,t.active_key);fs.copyFileSync(knownPath(t.active_key),knownPath(key),fs.constants.COPYFILE_EXCL);fs.chmodSync(knownPath(key),0o600);transaction(()=>{exec('UPDATE managed_ssh SET pending_key=?,verified=0 WHERE identity_id=?',key,id);audit('user:'+actor.id,'ssh.key.rotate.begin',id);});}
     catch(e){fs.rmSync(folder(key),{recursive:true,force:true});throw e;}
     return keyDetails(state(id));
    }
@@ -183,8 +197,8 @@ function install({db,DIR,one,many,exec,audit,webAuth,revokeIdentity,runCommand=r
    }
    if(action==='regenerate'){
     if(t.status!=='revoked')fail('Only revoked accounts can be regenerated',409);
-    key=generate();
-    try{transaction(()=>{
+    key=await generate();
+    try{ensureActor(actor,t.host_id);assertUnchanged(t);transaction(()=>{
      exec('UPDATE identities SET key_path=?,enabled=0 WHERE id=?',privatePath(key),id);
      exec("UPDATE managed_ssh SET active_key=?,pending_key=NULL,status='draft',verified=0 WHERE identity_id=?",key,id);audit('user:'+actor.id,'ssh.key.regenerate',id);
     });}catch(e){fs.rmSync(folder(key),{recursive:true,force:true});throw e;}
