@@ -18,7 +18,8 @@ function fixture(t,ownerScoped=false){
  db.exec('CREATE TABLE jobs(id TEXT PRIMARY KEY,status TEXT,created INTEGER,expires INTEGER)');
  const job={id:jobId,status:'pending',binding:'immutable-request',owner_id:2,command:'systemctl restart example.service',target:'operator@example',requester:'fixture-key',expires:Date.now()+60000,reason:'human review',...(ownerScoped?{dm_recipient:person,approver_id:1,web_only:false}:{})};
  db.prepare('INSERT INTO jobs VALUES(?,?,?,?)').run(job.id,job.status,Date.now()-5000,job.expires);
- let socket,active=true,privacy=true,dmAudited=true,callbacksFail=false,decisions=0;const failedPatches=new Set();const calls=[];
+ let socket,active=true,privacy=true,dmAudited=true,callbacksFail=false,decisions=0;
+ let now=Date.now(),messageFailure=null;const extraJobs=new Map(),failedPatches=new Set(),calls=[];
  const cfg={revision:0,enabled:true,guild_id:guild,channel_id:channel,web_url:'https://gateway.example.com',approvers:[{discord_id:person,username:'admin'}],disclose:[job.command],disclose_destination:true,dm_approvals:ownerScoped,token:credential};
  const transport=async(token,method,route,body)=>{
   calls.push({method,route,body});
@@ -27,17 +28,25 @@ function fixture(t,ownerScoped=false){
   if(route==='/users/@me/channels'){assert.equal(body.recipient_id,person);return {id:dm,type:1,recipients:[{id:person}]};}
   if(route==='/channels/'+dm)return {id:dm,type:dmAudited?1:3,recipients:[{id:person}]};
   if(route.endsWith('/callback')){if(callbacksFail)throw Error('callback failed');return null;}
-  if(method==='POST'&&route.endsWith('/messages'))return {id:message,channel_id:ownerScoped?dm:channel};
+  if(method==='POST'&&route.endsWith('/messages')){
+   if(messageFailure)throw messageFailure;
+   return {id:message,channel_id:ownerScoped?dm:channel};
+  }
   if(method==='PATCH'){if(failedPatches.has(route))throw Error('fixture retirement failure');return {};}
   throw Error('Unexpected route');
  };
- const service=install({db,dir,env:{},autoStart:false,ownerScoped,adminId:name=>active&&name==='admin'?1:null,inspect:id=>id===job.id?{...job}:null,
+ const service=install({db,dir,env:{},autoStart:false,ownerScoped,adminId:name=>active&&name==='admin'?1:null,inspect:id=>id===job.id?{...job}:extraJobs.get(id),clock:()=>now,
   decide:data=>{if(job.status!=='pending')throw Error('already resolved');decisions++;job.status=data.approve?'queued':'denied';db.prepare('UPDATE jobs SET status=? WHERE id=?').run(job.status,job.id);},
   transport,connect:url=>{assert.equal(url,'wss://gateway.discord.gg/?v=10&encoding=json');socket=new FakeSocket();return socket;}});
  t.after(async()=>{await service.shutdown();db.close();fs.rmSync(dir,{recursive:true,force:true});});
  const start=async()=>{service.save(cfg);if(ownerScoped)db.prepare('INSERT INTO discord_owner_links VALUES(1,?,?)').run(person,bot);await service.tick();socket.emit('message',JSON.stringify({op:10,d:{heartbeat_interval:40000}}));socket.emit('message','{"op":11}');socket.event('READY',{user:{id:bot,bot:true}});await service.tick();};
  const click=(overrides={})=>socket.event('INTERACTION_CREATE',{id:interactionId,token:'synthetic.interaction.fixture.token',application_id:bot,type:3,...(ownerScoped?{channel_id:dm,user:{id:person}}:{guild_id:guild,channel_id:channel,member:{user:{id:person}}}),message:{id:message,author:{id:bot}},data:{custom_id:'sg:a:'+jobId},...overrides});
- return {db,service,cfg,job,calls,start,click,dm,dmPrivacy:v=>dmAudited=v,decisions:()=>decisions,socket:()=>socket,active:v=>active=v,privacy:v=>privacy=v,failCallback:v=>callbacksFail=v,failedPatches};
+ function addJob(id){
+  const next={...job,id,binding:'fixture-'+id,status:'pending',expires:Date.now()+60000};
+  extraJobs.set(id,next);db.prepare('INSERT INTO jobs VALUES(?,?,?,?)').run(id,next.status,Date.now()-4000,next.expires);
+ }
+ return {db,service,cfg,job,calls,start,click,dm,dmPrivacy:v=>dmAudited=v,decisions:()=>decisions,socket:()=>socket,active:v=>active=v,privacy:v=>privacy=v,failCallback:v=>callbacksFail=v,failedPatches,
+  failMessage:v=>messageFailure=v,advance:ms=>now+=ms,addJob};
 }
 const settle=()=>new Promise(resolve=>setImmediate(resolve));
 test('explicit disclosure only; arbitrary and compound commands are never sent or actionable',()=>{
@@ -156,4 +165,39 @@ test('unlink revokes the owner’s pending Discord consent before dispatch',asyn
  assert.equal(result.linked,false);
  assert.equal(result.revoked_pending,1);
  assert.equal(f.service.unlink(1).revoked_pending,0);
+});
+
+test('definite notification failure releases capacity without retrying that job',async t=>{
+ const f=fixture(t);
+ f.failMessage(Object.assign(Error('fixture rejection'),{discordHttpStatus:403}));
+ await f.start();
+ const row=f.db.prepare('SELECT * FROM discord_deliveries WHERE job_id=?').get(f.job.id);
+ assert.equal(row.finished,1);assert.equal(row.outcome,'rejected');assert.equal(f.service.summary().delivery_uncertain,0);
+ f.failMessage(null);f.addJob('next-fixture');await f.service.tick();
+ assert.ok(f.db.prepare('SELECT message_id FROM discord_deliveries WHERE job_id=?').get('next-fixture').message_id);
+ assert.equal(f.calls.filter(c=>c.method==='POST'&&c.route.endsWith('/messages')).length,2);
+});
+test('lost receipt ages out of capacity without erasing warning or resending',async t=>{
+ const f=fixture(t);f.failMessage(Error('fixture lost receipt'));await f.start();
+ const insert=f.db.prepare('INSERT INTO discord_deliveries(job_id,revision,binding,exact,channel_id,reserved_at) VALUES(?,1,?,0,?,?)');
+ const reserved=f.db.prepare('SELECT reserved_at FROM discord_deliveries WHERE job_id=?').get(f.job.id).reserved_at;
+ for(let i=0;i<499;i++)insert.run('old-'+i,'fixture',channel,reserved);
+ f.addJob('next-fixture');f.failMessage(null);await f.service.tick();
+ assert.equal(f.service.summary().delivery_uncertain,500);
+ assert.equal(f.db.prepare('SELECT * FROM discord_deliveries WHERE job_id=?').get('next-fixture'),undefined);
+ f.advance(60*60*1000+1);await f.service.tick();
+ assert.equal(f.service.summary().delivery_uncertain,500);
+ const row=f.db.prepare('SELECT * FROM discord_deliveries WHERE job_id=?').get(f.job.id);
+ assert.equal(row.finished,1);assert.equal(row.outcome,'uncertain_aged');
+ assert.ok(f.db.prepare('SELECT message_id FROM discord_deliveries WHERE job_id=?').get('next-fixture').message_id);
+ assert.equal(f.calls.filter(c=>c.method==='POST'&&c.route.endsWith('/messages')).length,2);
+});
+test('rate limit defers later notifications without replaying the rejected job',async t=>{
+ const f=fixture(t);f.failMessage(Object.assign(Error('fixture rate limit'),{discordHttpStatus:429,retryAfter:'12'}));
+ await f.start();f.addJob('next-fixture');f.failMessage(null);
+ await f.service.tick();f.advance(11999);await f.service.tick();
+ assert.equal(f.calls.filter(c=>c.method==='POST'&&c.route.endsWith('/messages')).length,1);
+ f.advance(1);await f.service.tick();
+ assert.equal(f.calls.filter(c=>c.method==='POST'&&c.route.endsWith('/messages')).length,2);
+ assert.ok(f.db.prepare('SELECT message_id FROM discord_deliveries WHERE job_id=?').get('next-fixture').message_id);
 });

@@ -6,6 +6,14 @@ const snow=v=>typeof v==='string'&&/^[0-9]{17,20}$/.test(v);
 const tokenOk=v=>typeof v==='string'&&/^[A-Za-z0-9_.-]{30,200}$/.test(v);
 const interactionTokenOk=v=>typeof v==='string'&&/^[A-Za-z0-9_.-]{20,512}$/.test(v);
 const bad=(message,status=400)=>{throw Object.assign(Error(message),{status});};
+const DELIVERY_LIMIT=500,UNCERTAIN_AGE_MS=60*60*1000;
+// A rejected HTTP message request is different from a lost receipt or a
+// server-side error. Never infer that an ambiguous request was not delivered.
+const definiteMessageFailure=error=>[400,401,403,404,405,413,415,422,429].includes(error?.discordHttpStatus);
+function retryDelay(value){
+ const seconds=Number(value);
+ return Number.isFinite(seconds)&&seconds>0?Math.max(3000,Math.ceil(seconds*1000)):60000;
+}
 const fixed=new Set(['uptime','free -h','df -h','hostname','id','date']);
 const allowedCommand=cmd=>typeof cmd==='string'&&!/[\r\n]/.test(cmd)&&(fixed.has(cmd)||/^systemctl (?:is-active|is-enabled|restart|start|stop) [A-Za-z0-9][A-Za-z0-9_.@-]{0,63}$/.test(cmd)||/^systemctl show [A-Za-z0-9][A-Za-z0-9_.@-]{0,63} --property=ActiveState,SubState --no-pager$/.test(cmd));
 // Broad disclosure is opt-in; ambiguous text and recognizable credential markers
@@ -38,7 +46,11 @@ async function rest(token,method,route,body){
  // All paths are constructed exclusively from validated snowflakes and fixed API routes.
  const response=await fetch('https://discord.com/api/v10'+route,{method,redirect:'error',signal:AbortSignal.timeout(2500),
   headers:{...(token?{Authorization:'Bot '+token}:{}),'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});
- if(!response.ok){await response.body?.cancel().catch(()=>{});throw Error('Discord request failed ('+response.status+')');}
+ if(!response.ok){
+  const error=Object.assign(Error('Discord request failed ('+response.status+')'),{discordHttpStatus:response.status});
+  if(response.status===429)error.retryAfter=response.headers.get('retry-after');
+  await response.body?.cancel().catch(()=>{});throw error;
+ }
  if(response.status===204||!response.body)return null;
  const reader=response.body.getReader();let bytes=0;const chunks=[];
  try{while(true){const {done,value}=await reader.read();if(done)break;bytes+=value.length;if(bytes>65536)throw Error('Discord response too large');chunks.push(Buffer.from(value));}
@@ -75,8 +87,14 @@ function notification(job,c){
  if(c.web_url)buttons.push({type:2,style:5,label:'Open WebUI',url:c.web_url+'/'});
  return {exact,payload:{content,allowed_mentions:{parse:[]},components:buttons.length?[{type:1,components:buttons}]:[]}};
 }
-function install({db,dir,env=process.env,adminId,audit,linkedActor=()=>true,inspect,decide,ownerScoped=false,pendingJobs,transport=rest,connect=url=>new WebSocket(url,{maxPayload:1024*1024,followRedirects:false,handshakeTimeout:5000}),autoStart=true}){
+function install({db,dir,env=process.env,adminId,audit,linkedActor=()=>true,inspect,decide,ownerScoped=false,pendingJobs,transport=rest,connect=url=>new WebSocket(url,{maxPayload:1024*1024,followRedirects:false,handshakeTimeout:5000}),autoStart=true,clock=Date.now}){
  db.exec("CREATE TABLE IF NOT EXISTS discord_settings(id INTEGER PRIMARY KEY CHECK(id=1),revision INTEGER NOT NULL,enabled INTEGER NOT NULL,config TEXT NOT NULL,secret_box TEXT); CREATE TABLE IF NOT EXISTS discord_deliveries(job_id TEXT PRIMARY KEY,revision INTEGER NOT NULL,binding TEXT NOT NULL,exact INTEGER NOT NULL,channel_id TEXT NOT NULL,message_id TEXT,finished INTEGER NOT NULL DEFAULT 0)");
+ // Existing reservations have no timestamp. Start their bounded aging window
+ // at migration; never resend them just because the process restarted.
+ const columns=new Set(db.prepare('PRAGMA table_info(discord_deliveries)').all().map(row=>row.name));
+ if(!columns.has('reserved_at'))db.exec('ALTER TABLE discord_deliveries ADD COLUMN reserved_at INTEGER NOT NULL DEFAULT 0');
+ if(!columns.has('outcome'))db.exec("ALTER TABLE discord_deliveries ADD COLUMN outcome TEXT");
+ db.prepare('UPDATE discord_deliveries SET reserved_at=? WHERE reserved_at=0').run(clock());
  db.exec('CREATE TABLE IF NOT EXISTS discord_owner_links(user_id INTEGER PRIMARY KEY,discord_id TEXT NOT NULL,bot_id TEXT NOT NULL)');
  const get=db.prepare('SELECT * FROM discord_settings WHERE id=1');
  const links=db.prepare('SELECT * FROM discord_owner_links WHERE user_id=?');
@@ -94,7 +112,7 @@ function install({db,dir,env=process.env,adminId,audit,linkedActor=()=>true,insp
  const key=()=>storageKey(env,dir);
  let socket=null,heartbeat=null,handshake=null,reconnectAt=0,ready=false,botId=null,busy=false,closed=false,generation=0,connectRevision=null,seq=null,ack=true,status='Disabled';
  const interactions=new Set(),sessionDecisions=new Map();
- let cleanupOffset=0;
+ let cleanupOffset=0,notificationRetryAt=0;
  function cleanupBatch(c){const rows=db.prepare('SELECT * FROM discord_deliveries WHERE message_id IS NOT NULL AND finished=0 ORDER BY revision,job_id').all().filter(row=>retirementNeeded(c,row));if(!rows.length)return [];const start=cleanupOffset%rows.length;cleanupOffset=(start+3)%rows.length;return rows.slice(start).concat(rows.slice(0,start)).slice(0,3);}
  const tickTimer=autoStart?setInterval(()=>void tick(),3000):null;tickTimer?.unref();
  function settings(){
@@ -109,7 +127,7 @@ function install({db,dir,env=process.env,adminId,audit,linkedActor=()=>true,insp
  function summary(){
   const {token,...cfg}=settings();
   const known=db.prepare('SELECT * FROM discord_deliveries WHERE finished=0 AND message_id IS NOT NULL').all();
-  return {...cfg,connected:ready&&connectRevision===cfg.revision,status:cfg.enabled?status:'Disabled',can_store_secret:!!key(),cleanup_pending:known.filter(row=>retirementNeeded(cfg,row)).length,delivery_uncertain:db.prepare('SELECT COUNT(*) n FROM discord_deliveries WHERE message_id IS NULL AND finished=0').get().n};
+  return {...cfg,connected:ready&&connectRevision===cfg.revision,status:cfg.enabled?status:'Disabled',can_store_secret:!!key(),cleanup_pending:known.filter(row=>retirementNeeded(cfg,row)).length,delivery_uncertain:db.prepare("SELECT COUNT(*) n FROM discord_deliveries WHERE message_id IS NULL AND (finished=0 OR outcome='uncertain_aged')").get().n};
  }
  function authorizedDecision(record){
   if(closed||!record)return false;
@@ -300,6 +318,10 @@ function install({db,dir,env=process.env,adminId,audit,linkedActor=()=>true,insp
   if(busy||closed)return;busy=true;
   try{
    const c=settings();
+   // A lost receipt cannot authorize a decision or be cleaned up by message ID.
+   // After one hour, release only its capacity slot, keep its no-resend row and
+   // retain the uncertainty warning for as long as the record is retained.
+   db.prepare("UPDATE discord_deliveries SET finished=1,outcome='uncertain_aged' WHERE finished=0 AND message_id IS NULL AND reserved_at<=?").run(clock()-UNCERTAIN_AGE_MS);
    for(const [id,record] of sessionDecisions)if(record.expires<=Date.now()||record.revision!==c.revision||
       db.prepare("SELECT status FROM jobs WHERE id=?").get(id)?.status!=='queued')sessionDecisions.delete(id);
    // Retire stale messages even if delivery is disabled or the channel changed.
@@ -319,15 +341,18 @@ function install({db,dir,env=process.env,adminId,audit,linkedActor=()=>true,insp
     if(current(c))db.prepare('UPDATE discord_settings SET enabled=0,revision=revision+1 WHERE id=1').run();
     disconnect(30000);return;
    }
-   if(db.prepare('SELECT COUNT(*) n FROM discord_deliveries WHERE finished=0').get().n>=500){status='Notification backlog full; review cleanup in WebUI';return;}
+   if(clock()<notificationRetryAt){status='Notifications rate limited; use WebUI';return;}
+   const capacity=DELIVERY_LIMIT-db.prepare('SELECT COUNT(*) n FROM discord_deliveries WHERE finished=0').get().n;
+   if(capacity<=0){status='Notification backlog full; review cleanup in WebUI';return;}
+   status='Connected';
    const pending=pendingJobs?pendingJobs(c):db.prepare("SELECT id FROM jobs WHERE status='pending' AND created<=? AND expires>? AND NOT EXISTS(SELECT 1 FROM discord_deliveries d WHERE d.job_id=jobs.id) ORDER BY created LIMIT 3").all(Date.now()-3000,Date.now());
-   for(const {id} of pending){
+   for(const {id} of pending.slice(0,Math.min(capacity,3))){
     if(!current(c))return;const j=inspect(id,c);if(!j||j.status!=='pending'||!j.binding||j.expires<=Date.now())continue;
     const n=notification(j,c);
     let destination=c.channel_id;
     // Reserve before any request, including DM creation: repeated failures must
     // not spin or duplicate delivery. A failed DM never falls back to a channel.
-    const reserve=db.prepare('INSERT OR IGNORE INTO discord_deliveries(job_id,revision,binding,exact,channel_id) VALUES(?,?,?,?,?)').run(id,c.revision,j.binding,n.exact?1:0,destination);
+    const reserve=db.prepare('INSERT OR IGNORE INTO discord_deliveries(job_id,revision,binding,exact,channel_id,reserved_at) VALUES(?,?,?,?,?,?)').run(id,c.revision,j.binding,n.exact?1:0,destination,clock());
     if(!reserve.changes)continue;
     if(ownerScoped&&n.exact){
      try{
@@ -337,14 +362,25 @@ function install({db,dir,env=process.env,adminId,audit,linkedActor=()=>true,insp
       if(!privateDM(dm,j.dm_recipient)||!fresh||fresh.web_only||fresh.binding!==j.binding||fresh.dm_recipient!==j.dm_recipient)throw Error('DM recipient unavailable');
       destination=dm.id;
       db.prepare('UPDATE discord_deliveries SET channel_id=? WHERE job_id=?').run(destination,id);
-     }catch{
-      db.prepare('UPDATE discord_deliveries SET finished=1 WHERE job_id=?').run(id);
+     }catch(error){
+      // No message POST was attempted, so this reservation is safe to retire.
+      db.prepare("UPDATE discord_deliveries SET finished=1,outcome='rejected' WHERE job_id=?").run(id);
+      if(error?.discordHttpStatus===429){
+       notificationRetryAt=clock()+retryDelay(error.retryAfter);status='Notifications rate limited; use WebUI';break;
+      }
       continue;
      }
     }
     try{const m=await transport(c.token,'POST','/channels/'+destination+'/messages',n.payload);
      if(snow(m?.id)&&m.channel_id===destination)db.prepare('UPDATE discord_deliveries SET message_id=? WHERE job_id=?').run(m.id,id);
-    }catch{/* Remains available through WebUI. */}
+    }catch(error){
+     if(definiteMessageFailure(error))db.prepare("UPDATE discord_deliveries SET finished=1,outcome='rejected' WHERE job_id=?").run(id);
+     // Network errors, 5xx and unrecognized outcomes remain uncertain, not
+     // eligible for retry. A rate limit defers later notifications, not this job.
+     if(error?.discordHttpStatus===429){
+      notificationRetryAt=clock()+retryDelay(error.retryAfter);status='Notifications rate limited; use WebUI';break;
+     }
+    }
    }
   }catch{status='Discord unavailable';disconnect(30000);}finally{busy=false;}
  }
