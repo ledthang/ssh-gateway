@@ -5,6 +5,7 @@ const {performance}=require('node:perf_hooks');
 const approval=require('../approval/policy');
 const {prepareCommand}=require('../ssh/connection');
 const {createOutput,boundedAppend}=require('../ssh/output');
+const {storageError}=require('../http/control');
 function createExecution({one,many,exec,audit,transaction,uuid,hash,err,str,num,DIR,webAuth,reviewer,accessRequests,retention,getDiscord,target,activeAgent,allowed,reviewOwner,destinationBinding,requestBinding,validJob,activeLease,leaseValid}){
 const running=new Map(),tasks=new Set();
 let stopping=false;
@@ -160,7 +161,7 @@ async function reviewJob(id) {
    return exec("UPDATE jobs SET status='queued',approval_source='ai_reviewer' WHERE id=? AND status='pending'",id).changes===1;
   });
   if(queued)void execute(id);
- }catch{}finally{activeReviews.delete(id);}
+ }catch(error){if(storageError(error))retention.fault();}finally{activeReviews.delete(id);}
 }
 
 function request(a,i,cmd){
