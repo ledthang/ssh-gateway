@@ -14,12 +14,17 @@ The serial worker is optional and built separately. It gives a granted human dir
 
 Use the same Compose project name and directory as the existing gateway, if extending one. Preserve its Compose overrides and existing environment; if it already uses a `.env` file, pass `--env-file .env` before `--env-file .env.serial`. Applying the overlay to an existing gateway can recreate that container, so schedule its initial rollout. `serial-worker` is not a gateway dependency; only an explicitly enabled profile or explicitly targeted worker starts it.
 
+Build from the exact reviewed, clean checkout. Set `BUILD_REVISION` to its full commit SHA for both images; the build argument is provenance metadata, not proof of a clean checkout or an authentication mechanism.
+
 ```sh
+export BUILD_REVISION="$(git rev-parse HEAD)"
 docker compose --env-file .env.serial -f compose.example.yml -f compose.serial.yml config -q
 docker compose --env-file .env.serial -f compose.example.yml -f compose.serial.yml up -d --build --no-deps ssh-gateway
 # Start this only after verifying the physical adapter and target, on a test target first.
 docker compose --env-file .env.serial -f compose.example.yml -f compose.serial.yml up -d --build --no-deps serial-worker
 ```
+
+Before connecting a physical session, inspect the running containers independently. For each service, obtain its container ID using `docker compose` with the same arguments and `ps -q SERVICE`; obtain the exact image ID using `docker inspect --format '{{.Image}}' CONTAINER_ID`; then inspect that image using `docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' IMAGE_ID`. Compare each reported revision with the reviewed checkout. A missing/empty label is unknown, not the current checkout revision. If either revision is unknown or unexpected, keep serial disabled until the images are verified. Rebuilding or retagging an image does not update a running container.
 
 The worker uses only the Python standard library and ships without package installers or third-party Python libraries. It has no network, published ports, privilege, or capability additions. Only it receives the one device with read/write permission. The gateway mounts only the private socket directory, read-only. A human administrator who signed in with MFA must explicitly grant the port in Administration → Users. The recipient signs in with MFA and selects Serial console → Connect serial. The footer shows the line settings reported by the worker after connection, not a guarantee that the target uses those settings. If a profile is not reported, the footer shows Line settings unknown. When updating to the enrollment-bound worker protocol, stop the worker and update both gateway and worker before enabling serial again. Mismatched local versions or enrollment settings cannot connect. For a software-only worker update, verify the existing physical mapping before recreating it. If the mapping changed, create a fresh enrollment. Neither administrator nor SSH permissions imply a serial grant.
 
