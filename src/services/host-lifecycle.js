@@ -49,13 +49,36 @@ function createHostLifecycle({
     const port = num(data.port, 1, 65535);
     const group = folder(data.folder);
     if (!/^[A-Za-z0-9][A-Za-z0-9.-]*$/.test(address)) err('Invalid host address');
-    const changedDestination = address !== record.address || port !== record.port;
-    if (changedDestination && (record.enabled ||
+    const changedAddress = address !== record.address;
+    const changedPort = port !== record.port;
+    if (changedAddress && (record.enabled ||
       one('SELECT id FROM identities WHERE host_id=? LIMIT 1', record.id)))
-      err('Destination is immutable once accounts exist; enroll a new host', 409);
+      err('Address changes require a new enrollment', 409);
+    if (changedPort) {
+      if (data.expected_port !== record.port) err('SSH port changed; refresh and confirm again', 409);
+      if (one('SELECT 1 FROM enrollment_policy WHERE host_id=?', record.id))
+        err('This host uses an administrator-approved enrollment; its destination port is fixed', 409);
+      if (one('SELECT 1 FROM hosts WHERE address=? AND port=? AND id<>? AND archived=0',address,port,record.id) ||
+          one('SELECT 1 FROM enrollment_policy WHERE address=? AND port=?',address,port))
+        err('Destination already registered or reserved', 409);
+      if (one('SELECT 1 FROM identities i LEFT JOIN managed_ssh m ON m.identity_id=i.id WHERE i.host_id=? AND i.archived=0 AND m.identity_id IS NULL', record.id))
+        err('Port changes for mounted SSH keys require trusted local configuration', 409);
+    }
     if (one('SELECT id FROM hosts WHERE name=? AND id<>?', name, record.id))
       err('Host name already exists', 409);
     transaction(() => {
+      if (changedPort) {
+        // Invalidate old destination evidence, but keep shares and key material.
+        for (const account of many('SELECT id FROM identities WHERE host_id=?',record.id)) {
+          managed.beforeToggle(account.id,false);
+          exec('UPDATE managed_ssh SET verified=0 WHERE identity_id=?',account.id);
+          clearStanding(null,account.id);
+          revoke(null,account.id);
+          revokeConsole(account.id,actor);
+          getWebFeatures().revokeSessions(account.id,actor);
+        }
+        audit(actor,'host.port.change',JSON.stringify({host_id:record.id,previous_port:record.port,port}));
+      }
       exec('UPDATE hosts SET name=?,address=?,port=?,folder=? WHERE id=?',
         name, address, port, group, record.id);
       audit(actor, 'host.update', record.id);

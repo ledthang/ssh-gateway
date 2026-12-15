@@ -133,7 +133,7 @@ function install({db,DIR,one,many,exec,audit,webAuth,revokeIdentity,runCommand=r
   if(!fs.existsSync(privatePath(id)))fail('Managed private key is unavailable',409);
   let runtime,trust;
   try{
-   trust=snapshot(knownPath(id),t.address,t.port);
+   trust=snapshot(knownPath(id),t.address,t.port,{managedPort:!policy(t.host_id)});
    runtime=vault.materialize(DIR,privatePath(id));
    await runCommand('/usr/bin/ssh',['-F','/dev/null','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','GlobalKnownHostsFile=/dev/null','-o','UserKnownHostsFile='+trust.file,'-o','HostKeyAlgorithms='+trust.algorithms.join(','),'-o','UpdateHostKeys=no','-o','IdentitiesOnly=yes','-o','PasswordAuthentication=no','-o','KbdInteractiveAuthentication=no','-o','IdentityAgent=none','-o','ConnectTimeout=8','-i',runtime.file,'-p',String(t.port),'--',t.username+'@'+t.address,'true'],{timeout:15000,maxBuffer:65536,env:{PATH:'/usr/bin:/bin',HOME:path.resolve(DIR)}});
   }catch(e){
