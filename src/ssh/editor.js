@@ -2,14 +2,15 @@
 const {createHash,randomUUID}=require('node:crypto');
 const {err}=require('../core/validation');
 const {previewText,decodePreview,MAX_PREVIEW_BYTES}=require('./preview');
+const optimistic=require('./optimistic-editor');
 
 const digest=bytes=>createHash('sha256').update(bytes).digest('hex');
 const conflict=()=>err('File changed. Reopen it before editing again.',409);
 const unknownSave=()=>Object.assign(Error('Save outcome unknown. Reopen the file to verify it before editing again.'),{status:502});
 const unsupported=()=>err('This server cannot safely replace the file.',501);
 
-// A trusted transport adapter must verify the remote primitive for this path.
-// Ordinary SFTP v3 and posix-rename have no conditional replace operation.
+// Strict adapters can implement an atomic conditional replace. The built-in
+// OpenSSH adapter uses a documented optimistic check and POSIX rename.
 async function inspect({adapter,sftp,call,guard,remotePath}){
  if(!adapter||typeof adapter.inspect!=='function'||typeof adapter.replaceStaged!=='function')return null;
  let stamp;
@@ -35,6 +36,7 @@ async function snapshot(ctx){
 
 async function openEditor(ctx){
  const {session,remotePath}=ctx;
+ ctx={...ctx,adapter:ctx.adapter??optimistic};
  session.fileEdit=null;
  const {path,text,hash,version,bom}=await snapshot(ctx);
  const endings=new Set(text.match(/\r\n|\r|\n/g));
@@ -42,10 +44,11 @@ async function openEditor(ctx){
  if(!version||endings.size>1)return result;
  const token=randomUUID();
  session.fileEdit={token,remotePath,path,version,hash,bom,eol:[...endings][0]||'\n'};
- return {...result,token};
+ return {...result,token,...(ctx.adapter===optimistic?{optimistic:true}:{})};
 }
 
 async function saveEditor(ctx,body,publishing){
+ ctx={...ctx,adapter:ctx.adapter??optimistic};
  const {session,remotePath,adapter,sftp,call,guard}=ctx;
  const edit=session.fileEdit;
  if(!edit||edit.token!==body.token||edit.remotePath!==remotePath)conflict();
@@ -66,14 +69,15 @@ async function saveEditor(ctx,body,publishing){
   for(let off=0;off<bytes.length;off+=32768)
    await call(sftp,'write',handle,bytes,off,Math.min(bytes.length-off,32768),off);
   await call(sftp,'close',handle);handle=null;
-  guard();publishing();
+  guard();if(adapter!==optimistic)publishing();
   let outcome;
   try{
    outcome=await adapter.replaceStaged({sftp,call,guard,path:edit.path,originalPath:remotePath,
-    version:edit.version,stage,sha256:digest(bytes)});
+    version:edit.version,stage,sha256:digest(bytes),publishing});
    guard();
   }catch{throw unknownSave();}
   if(outcome==='conflict')conflict();
+  if(adapter===optimistic&&outcome==='refused')unsupported();
   if(outcome!=='saved')throw unknownSave();
   consumed=true;
   return {ok:true};

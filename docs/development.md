@@ -74,9 +74,9 @@ The container uses a dependency build stage and removes npm, Corepack and Yarn f
 
 ### Conditional SFTP edits
 
-The embedded application accepts a trusted transport adapter through `createApplication(config, {fileEditor})`. The default application supplies none. Browser input and server banners cannot enable editing. The adapter operates only on the connected SFTP channel through the guarded call supplied to each method.
+The embedded application accepts a trusted transport adapter through `createApplication(config, {fileEditor})`. The default application uses an optimistic OpenSSH adapter when the negotiated POSIX rename extension and per-file checks permit it. An explicitly supplied strict adapter replaces that default; browser input cannot select or install an adapter. Adapters operate only on the connected SFTP channel through the guarded call supplied to each method.
 
 - `inspect({sftp, call, guard, path})` verifies support for the specific absolute path. Return null unless the server provides an atomic conditional replacement. Return a version string bound to the file identity, revision and metadata plus a lowercase SHA-256 hex digest in `sha256` for the same snapshot.
 - `replaceStaged({sftp, call, guard, path, originalPath, version, stage, sha256})` must use one server operation that validates the original path mapping, regular target, exact version and staged bytes, preserves ownership and permissions and consumes the staging name on success. Return `saved` only on acknowledgement, or `conflict` for a confirmed rejection without publication. Other results are uncertain. Never emulate this with separate stat and rename commands.
 
-The synthetic adapter in the editor tests models that contract. It provides no deployment capability.
+The synthetic strict adapter in the editor tests models that contract. It provides no deployment capability. The built-in optimistic adapter checks SHA-256, resolved path and available POSIX metadata, including numeric ownership and ordinary mode bits, before same-directory POSIX rename. It cannot atomically compare versions, pin inode identity, detect hardlinks, or preserve ACLs and extended attributes. Its final check-to-rename race is intentional and disclosed to the operator. An explicitly supplied strict adapter must not silently degrade to optimistic publication.
