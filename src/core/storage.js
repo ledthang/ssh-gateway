@@ -90,6 +90,8 @@ function transaction(work){
 function migrateAccountAccess({db,one,transaction}){
 db.exec('CREATE INDEX IF NOT EXISTS web_keys_agent_id ON web_keys(agent_id)');
  if(!db.prepare('PRAGMA table_info(hosts)').all().some(c=>c.name==='suspended'))db.exec('ALTER TABLE hosts ADD COLUMN suspended INTEGER NOT NULL DEFAULT 0 CHECK(suspended IN (0,1))');
+ // A confirmation revision is independent of assigned_at and wall-clock time.
+ if(!db.prepare('PRAGMA table_info(hosts)').all().some(c=>c.name==='ownership_revision'))db.exec('ALTER TABLE hosts ADD COLUMN ownership_revision INTEGER NOT NULL DEFAULT 0');
  // Ownership is a relationship, never an account role. Existing hosts are not
  // assigned an owner implicitly; this foundation grants no new authority.
  db.exec(`CREATE TABLE IF NOT EXISTS host_ownership(
@@ -106,7 +108,13 @@ db.exec('CREATE INDEX IF NOT EXISTS web_keys_agent_id ON web_keys(agent_id)');
  BEGIN SELECT RAISE(ABORT,'Invalid host ownership change'); END;
  CREATE TRIGGER IF NOT EXISTS host_owner_kind_guard BEFORE UPDATE OF kind ON web_users
  WHEN NEW.kind<>'human' AND EXISTS(SELECT 1 FROM host_ownership WHERE owner_id=OLD.id)
- BEGIN SELECT RAISE(ABORT,'Host owner must remain a human account'); END;`);
+ BEGIN SELECT RAISE(ABORT,'Host owner must remain a human account'); END;
+ CREATE TRIGGER IF NOT EXISTS host_owner_revision_insert AFTER INSERT ON host_ownership
+ BEGIN UPDATE hosts SET ownership_revision=ownership_revision+1 WHERE id=NEW.host_id; END;
+ CREATE TRIGGER IF NOT EXISTS host_owner_revision_update AFTER UPDATE OF owner_id,assigned_at ON host_ownership
+ BEGIN UPDATE hosts SET ownership_revision=ownership_revision+1 WHERE id=NEW.host_id; END;
+ CREATE TRIGGER IF NOT EXISTS host_owner_revision_delete AFTER DELETE ON host_ownership
+ BEGIN UPDATE hosts SET ownership_revision=ownership_revision+1 WHERE id=OLD.host_id; END;`);
  // Development breaking change: retire all standalone MCP credentials. Keep
  // history, but disable orphan principals and invalidate their execution state.
  transaction(()=>{

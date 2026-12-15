@@ -309,7 +309,12 @@ test('ownership transfer resets host authority and execution evidence without af
   await new Promise(r=>server.listen(0,'127.0.0.1',r));
   const base='http://127.0.0.1:'+server.address().port;
   const post=(route,headers,body)=>fetch(base+route,{method:'POST',headers:{...headers,'content-type':'application/json'},body:JSON.stringify(body)});
-  const transfer={host_id:h,owner_id:next,expected_owner_id:old,confirm:true};
+  const revision=id=>db.prepare('SELECT ownership_revision FROM hosts WHERE id=?').get(id).ownership_revision;
+  const initial=revision(h),otherRevision=revision(other);
+  const inventory=await fetch(base+'/api/state',{headers:adminHeaders});assert.equal(inventory.status,200);
+  assert.equal((await inventory.json()).hosts.find(host=>host.id===h).ownership_revision,initial);
+  const transfer={host_id:h,owner_id:next,expected_owner_id:old,expected_ownership_revision:initial,confirm:true};
+  assert.equal((await post('/api/hosts/transfer',adminHeaders,{...transfer,expected_ownership_revision:undefined})).status,400);
   for(const headers of [oldHeaders,nextHeaders,{authorization:'Bearer '+key.token}])assert.equal((await post('/api/hosts/transfer',headers,transfer)).status,403);
   assert.equal((await post('/api/hosts/transfer',adminHeaders,{...transfer,owner_id:svc})).status,403);
   assert.equal((await post('/api/hosts/transfer',adminHeaders,{...transfer,expected_owner_id:null})).status,409);
@@ -318,6 +323,7 @@ test('ownership transfer resets host authority and execution evidence without af
   db.exec("CREATE TRIGGER fixture_transfer_audit_failure BEFORE INSERT ON audit WHEN NEW.action='host.owner.transfer' BEGIN SELECT RAISE(ABORT,'fixture audit failure'); END");
   assert.equal((await post('/api/hosts/transfer',adminHeaders,transfer)).status,500);
   assert.equal(db.prepare('SELECT owner_id FROM host_ownership WHERE host_id=?').get(h).owner_id,old);
+  assert.equal(revision(h),initial);
   assert.equal(db.prepare('SELECT revoked FROM leases WHERE id=?').get(lease.id).revoked,0);
   assert.equal(auth.hasIdentityPermission(old,i,'ssh:connect'),true);
   db.exec('DROP TRIGGER fixture_transfer_audit_failure');
@@ -335,6 +341,19 @@ test('ownership transfer resets host authority and execution evidence without af
   assert.equal((await fetch(base+'/api/hosts/settings?host_id='+h,{headers:nextHeaders})).status,200);
   assert.equal((await post('/api/terminal/ticket',nextHeaders,{identity_id:i})).status,403);
   assert.equal((await post('/api/hosts/share',nextHeaders,{identity_id:i,subject_type:'user',subject_id:1,enabled:true,capabilities:['mcp:call']})).status,200);
+  assert.equal(revision(h),initial+1);
+  // A -> B -> A must invalidate the original confirmation even if the
+  // owner ID matches again. Ordinary metadata writes leave it unchanged.
+  const back={host_id:h,owner_id:old,expected_owner_id:next,expected_ownership_revision:revision(h),confirm:true};
+  assert.equal((await post('/api/hosts/transfer',adminHeaders,back)).status,200);
+  assert.equal(revision(h),initial+2);
+  assert.equal((await post('/api/hosts/transfer',adminHeaders,transfer)).status,409);
+  assert.equal(db.prepare('SELECT owner_id FROM host_ownership WHERE host_id=?').get(h).owner_id,old);
+  db.prepare('UPDATE hosts SET name=? WHERE id=?').run('fixture-renamed',h);
+  assert.equal(revision(h),initial+2);
+  assert.equal(revision(other),otherRevision);
+  const fresh=await post('/api/hosts/transfer',adminHeaders,{...transfer,expected_ownership_revision:revision(h)});
+  assert.equal(fresh.status,200);assert.equal((await fresh.json()).ownership_revision,initial+3);
   assert.equal(db.prepare('SELECT revoked FROM leases WHERE id=?').get(lease.id).revoked,1);
   assert.equal(db.prepare('SELECT result_revoked FROM jobs WHERE id=?').get('fixture-transfer-result').result_revoked,1);
  }finally{if(app)await app.close();fs.rmSync(dir,{recursive:true,force:true});}

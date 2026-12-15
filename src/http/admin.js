@@ -59,10 +59,12 @@ function dispatch(method,route,d,actor,source){
  if(route==='/api/hosts/transfer'){
   if(!humanAdmin(actor))err('Human administrator session required',403);
   const id=num(d.host_id),next=num(d.owner_id);
-  if(d.confirm!==true||!(d.expected_owner_id===null||Number.isSafeInteger(d.expected_owner_id)&&d.expected_owner_id>0))err('Explicit confirmation and expected owner required');
-  if(!one('SELECT id FROM hosts WHERE id=? AND archived=0',id))err('Host not found',404);
-  const prior=one('SELECT owner_id FROM host_ownership WHERE host_id=?',id)?.owner_id??null;
-  if(prior!==d.expected_owner_id)err('Host ownership changed; refresh and retry',409);
+  if(d.confirm!==true||!(d.expected_owner_id===null||Number.isSafeInteger(d.expected_owner_id)&&d.expected_owner_id>0)||
+   !Number.isSafeInteger(d.expected_ownership_revision)||d.expected_ownership_revision<0)err('Explicit confirmation, expected owner and ownership revision required');
+  const current=one('SELECT h.ownership_revision,o.owner_id FROM hosts h LEFT JOIN host_ownership o ON o.host_id=h.id WHERE h.id=? AND h.archived=0',id);
+  if(!current)err('Host not found',404);
+  const prior=current.owner_id??null;
+  if(prior!==d.expected_owner_id||current.ownership_revision!==d.expected_ownership_revision)err('Host ownership changed; refresh and retry',409);
   if(prior===next)err('Choose a different owner',409);
   if(!one("SELECT id FROM web_users WHERE id=? AND kind='human' AND enabled=1 AND must_change=0",next)||webAuth.mfaRequired(next))err('New owner must be an active human with completed account setup',403);
   // Transfer never conveys the former owner's shares or approval history.
@@ -80,7 +82,7 @@ function dispatch(method,route,d,actor,source){
   exec('DELETE FROM host_recovery WHERE host_id=?',id);
   exec('INSERT INTO host_ownership(host_id,owner_id,assigned_at) VALUES(?,?,?) ON CONFLICT(host_id) DO UPDATE SET owner_id=excluded.owner_id,assigned_at=excluded.assigned_at',id,next,Date.now());
   audit(actor,'host.owner.transfer',JSON.stringify({host_id:id,previous_owner_id:prior,owner_id:next,shares_reset:true}));
-  return {host_id:id,owner_id:next,previous_owner_id:prior,shares_reset:true};
+  return {host_id:id,owner_id:next,previous_owner_id:prior,ownership_revision:one('SELECT ownership_revision FROM hosts WHERE id=?',id).ownership_revision,shares_reset:true};
  }
  if(route==='/api/identities'){
   const user=str(d.username,32),key=str(d.key_path,2048);managed.ensureLegacyPath(key);

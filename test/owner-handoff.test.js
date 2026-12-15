@@ -47,7 +47,7 @@ test('owner handoff serializes decisions and invalidates queued work without aff
   await response.text();return response.status;
  }
  const approve=(job,who=owner)=>post(who,'/api/approvals',{job_id:job,approve:true,minutes:5});
- const transfer=host=>post(admin,'/api/hosts/transfer',{host_id:host,expected_owner_id:2,owner_id:3,confirm:true});
+ const transfer=host=>post(admin,'/api/hosts/transfer',{host_id:host,expected_owner_id:2,expected_ownership_revision:one('SELECT ownership_revision FROM hosts WHERE id=?',host).ownership_revision,owner_id:3,confirm:true});
  function grant(i){
   run("INSERT INTO web_permissions VALUES(?,'user',4,8)",i);
   adminAPI('POST','/api/leases',{agent_id:agent,identity_id:i,minutes:5});
