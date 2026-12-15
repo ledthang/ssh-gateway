@@ -140,6 +140,10 @@ fi
 
 In Files, select a regular file and choose **Preview** to read at most 64 KiB of UTF-8 text. The preview requires the same live terminal and SFTP read permission, renders text without interpreting markup, and clears when the pane, session or selection changes. Unsupported text encodings, binary or larger files remain download-only.
 
+**Edit text file** requires both SFTP read and write on the connected terminal. The stock OpenSSH transport opens a read-only view because SFTP v3 and OpenSSH rename cannot atomically check the expected version while replacing a file. Mixed line endings are also read-only. Preview remains available with read access alone.
+
+On a transport with verified conditional replacement, check the account, host and absolute path before choosing **Save**. The 64 KiB limit includes the UTF-8 BOM and original line endings. Closing a changed draft prompts for confirmation. Switching tabs, losing access or disconnecting clears it. After a conflict, copy your changes before reopening the current file. After a missing receipt, verify the remote contents before editing again. The gateway never retries publication. An interruption may leave a private `.ssh-gateway-edit-*.part` file. Check for active edits before removing it.
+
 Set **Admin → Settings → File transfers** to an integer from 1 to 1024 GiB per file. The default is 10 GiB. Refresh Files after a change. The gateway checks the limit again when a transfer starts and counts actual bytes. The legacy JSON API retains its 8 MiB ceiling.
 
 Files sends raw upload bytes and uses the browser download manager for downloads. Check browser download status for final local completion. The gateway stops a transfer after 60 seconds without byte progress. Keep the terminal and login session active. Session expiry, permission changes, remote disk capacity or a proxy deadline can still interrupt a transfer. Set the reverse proxy body limit at least as high as the configured maximum, disable request and response buffering, allow idle timeouts longer than 60 seconds and avoid a shorter total upstream deadline.

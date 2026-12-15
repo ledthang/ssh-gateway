@@ -5,6 +5,7 @@ const {promiseSSH}=require('./connection');
 const {actorName}=require('../core/principal');
 const {uploadNewFile,unknownPublication}=require('./upload');
 const {downloadFile,transferLimit}=require('./transfer');
+const {openEditor,saveEditor,unknownSave}=require('./editor');
 const {previewText}=require('./preview');
 const MAX_FILE=8*1024*1024,MAX_ENTRIES=10000,MAX_LIST_BYTES=4*1024*1024;
 const fail=(message,status)=>Object.assign(Error(message),{status});
@@ -15,7 +16,7 @@ function validateRemotePath(value) {
   return value;
 }
 
-function createSftp({limits={bytes:transferLimit},DIR,knownHosts,getTarget,exec,sessions,authorized,webAuth,required,safeAudit,connect=promiseSSH,timeoutMs=30000,transferIdleMs=60000}){
+function createSftp({fileEditor,limits={bytes:transferLimit},DIR,knownHosts,getTarget,exec,sessions,authorized,webAuth,required,safeAudit,connect=promiseSSH,timeoutMs=30000,transferIdleMs=60000}){
  const independent=new Set(),operations=new Set();
  const rawCall=(sftp,method,...args)=>new Promise((resolve,reject)=>sftp[method](...args,(error,...values)=>error?reject(error):resolve(values.length<2?values[0]:values)));
  function activeTransfer(body,actor){
@@ -47,12 +48,17 @@ function createSftp({limits={bytes:transferLimit},DIR,knownHosts,getTarget,exec,
       }
       return {...activeTransfer(body,actor).progress};
     }
-    if(!['list','stat','download','preview','upload','mkdir','rename','remove'].includes(action))throw fail('Unknown SFTP operation',404);
-    if(action==='preview'&&actor.source!=='session')throw fail('Connected terminal session required',403);
+    if(!['list','stat','download','preview','edit','save','upload','mkdir','rename','remove'].includes(action))throw fail('Unknown SFTP operation',404);
+    const editing=action==='edit'||action==='save';
+    if((editing||action==='preview')&&actor.source!=='session')throw fail('Connected terminal session required',403);
     const permission=['list','stat','download','preview'].includes(action)?'sftp:read':'sftp:write';
     const identity=required(body.identity_id,actor,permission),remotePath=validateRemotePath(body.path);
     let session=null;
-    const principalLive=()=>{try{return webAuth.stillActive(actor)&&webAuth.scope(actor,permission)&&webAuth.canIdentity(actor,identity,permission)&&!!getTarget(identity);}catch{return false;}};
+    const granted=scope=>webAuth.scope(actor,scope)&&webAuth.canIdentity(actor,identity,scope);
+    const principalLive=()=>{
+      try{return webAuth.stillActive(actor)&&granted(permission)&&(!editing||granted('sftp:read'))&&!!getTarget(identity);}
+      catch{return false;}
+    };
     const live=()=>principalLive()&&(!session||sessions.get(body.session_id)===session&&session.actor.source==='session'&&session.actor.sessionHash===actor.sessionHash&&session.identity===identity&&session.channel&&session.ws.readyState===WebSocket.OPEN&&authorized(session));
     if(actor.source==='session'){
       session=sessions.get(body.session_id);
@@ -69,7 +75,7 @@ function createSftp({limits={bytes:transferLimit},DIR,knownHosts,getTarget,exec,
       guard();
       if(session&&session.fileBusy)throw fail('File operation already running',429);
       if(!session&&independent.size>=4)throw fail('Too many simultaneous API file operations',429);
-      const controller=new AbortController(),slot={actor,identity,session,permission,live,transferId:session&&isTransfer?body.transfer_id:null,abort:null,progress:{phase:'opening',bytes:0,total}};operations.add(slot);if(session)session.fileBusy=true;else independent.add(slot);
+      const controller=new AbortController(),slot={actor,identity,session,permission,editing,live,transferId:session&&isTransfer?body.transfer_id:null,abort:null,progress:{phase:'opening',bytes:0,total}};operations.add(slot);if(session)session.fileBusy=true;else independent.add(slot);
       let conn=session?.conn,channel,timer,monitor,host;
       const disconnected=()=>slot.abort?.('File transfer cancelled',409);
       const close=()=>{try{channel?.end();}catch{}if(!session)try{conn?.end();}catch{}};
@@ -89,7 +95,7 @@ function createSftp({limits={bytes:transferLimit},DIR,knownHosts,getTarget,exec,
          return result;
         })(),
         new Promise((_,reject)=>{
-         const abort=(message,status)=>{slot.abort=null;ended=true;controller.abort();close();reject(action==='upload'&&slot.progress.phase==='publishing'?unknownPublication(status):fail(message,status));};
+         const abort=(message,status)=>{slot.abort=null;ended=true;controller.abort();close();reject(slot.progress.phase==='publishing'?(editing?unknownSave():unknownPublication(status)):fail(message,status));};
          slot.abort=(message='SSH access revoked or disconnected',status=403)=>abort(message,status);
          if(stream){
           stream.res.once('close',disconnected);
@@ -134,6 +140,19 @@ function createSftp({limits={bytes:transferLimit},DIR,knownHosts,getTarget,exec,
       safeAudit(actorName(actor), 'sftp.upload', identity);
       if(cleanupPending)safeAudit(actorName(actor),'sftp.upload.cleanup_pending',identity);
       return {ok:true,bytes:bytes.length,...(cleanupPending?{cleanup_pending:true}:{})};
+    }
+    if(editing){
+      const target=getTarget(identity);
+      const result=await runSftp(async(sftp,meter)=>{
+       const ctx={sftp,call,guard,session,remotePath,adapter:fileEditor};
+       try{return action==='edit'?await openEditor(ctx):await saveEditor(ctx,body,meter.publish);}
+       catch(e){
+        if(e.status)throw e;
+        guard();throw fail('Could not access the remote text file',502);
+       }
+      });
+      safeAudit(actorName(actor),'sftp.'+action,identity);
+      return action==='edit'?{...result,host:target.host_name,account:target.username}:result;
     }
     if (action === 'preview') {
       const result=await runSftp(async sftp=>{
@@ -183,7 +202,11 @@ function createSftp({limits={bytes:transferLimit},DIR,knownHosts,getTarget,exec,
     safeAudit(actorName(actor), 'sftp.' + action, identity);
     return { ok: true };
   }
- handleSftp.revoke=matches=>{for(const slot of operations)if(matches(slot))slot.abort?.();};
+ handleSftp.revoke=matches=>{
+  const losesEdit=entry=>['sftp:read','sftp:write'].some(permission=>matches({...entry,permission}));
+  for(const session of sessions.values())if(session.fileEdit&&losesEdit({session,identity:session.identity,actor:session.actor}))session.fileEdit=null;
+  for(const slot of operations)if(matches(slot)||slot.editing&&losesEdit(slot))slot.abort?.();
+ };
  return handleSftp;
 }
 module.exports={createSftp,validateRemotePath};

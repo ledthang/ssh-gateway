@@ -39,6 +39,7 @@
   <button id="upload" type="button" class="file-icon" title="Upload" aria-label="Upload"  disabled><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V3m-5 5 5-5 5 5M4 15v6h16v-6"/></svg></button>
   <button id="fileOpen" type="button" class="file-icon" title="Download" aria-label="Download"  disabled><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v13m-5-5 5 5 5-5M4 16v5h16v-5"/></svg></button>
   <button id="filePreview" type="button" class="file-icon" title="Preview" aria-label="Preview"  disabled><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3h10l4 4v14H5zM14 3v5h5M8 12h8m-8 4h6"/></svg></button>
+  <button id="fileEdit" type="button" class="file-icon" title="Edit text file" aria-label="Edit text file" disabled><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="m4 16 12-12 4 4-12 12-5 1zM13 7l4 4"/></svg></button>
   <button id="fileRename" type="button" class="file-icon" title="Rename" aria-label="Rename"  disabled><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 16 16 4l4 4L8 20H4zM13 7l4 4"/></svg></button>
   <button id="fileDelete" type="button" class="file-icon" title="Delete" aria-label="Delete"  disabled><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/></svg></button>
   <span class="toolbar-rule" aria-hidden="true"></span>
@@ -73,7 +74,8 @@
  <form method="dialog"><div class="dialog-heading"><h2 id="textPreviewTitle">Read-only preview</h2><button type="submit" class="quiet">Close</button></div></form>
  <p id="textPreviewName"></p>
  <p id="textPreviewStatus" role="status"></p>
- <label class="field" id="textPreviewContent" hidden>File contents<textarea id="textPreviewSource" readonly rows="12" spellcheck="false"></textarea></label>
+ <label class="field" id="textPreviewContent" hidden>File contents<textarea id="textPreviewSource" autocomplete="off" autocorrect="off" autocapitalize="off" readonly rows="12" spellcheck="false"></textarea></label>
+ <div class="actions" id="textEditActions" hidden><button type="button" id="textSave" class="primary" disabled>Save</button></div>
 </dialog>
 <dialog id="connectionDiagnostics" aria-labelledby="connectionDiagnosticsTitle">
  <form method="dialog"><div class="dialog-heading"><h2 id="connectionDiagnosticsTitle">Connection details</h2><button type="submit" class="quiet">Close</button></div></form>

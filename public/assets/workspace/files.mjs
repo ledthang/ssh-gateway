@@ -52,8 +52,9 @@ function updateFileControls(){
  $('fileCancel').hidden=!canCancel;$('fileCancel').disabled=!canCancel||busy.cancelling||progress?.phase==='publishing';
  const selected=chosen.size===1?[...chosen.values()][0]:null,valid=active&&!busy&&!!selected&&currentContext(selected.context);
  $('fileReadOnly').hidden=!active||writable;
- if(preview.open&&(!currentContext(previewFile?.context)||selected!==previewFile))closePreview();
+ if(preview.open&&(!currentContext(previewFile?.context)||selected!==previewFile||editor&&!writable))closePreview();
  $('filePreview').disabled=!valid||selected.is_dir||selected.size>PREVIEW_LIMIT;
+ $('fileEdit').disabled=$('filePreview').disabled||!writable;
  $('filePreview').title=valid&&!selected.is_dir&&selected.size>PREVIEW_LIMIT?'Preview requires a file of at most 64 KiB':'Read-only text preview';
  $('fileOpen').disabled=!valid||selected.is_dir;$('fileRename').disabled=!valid||!writable;$('fileDelete').disabled=!writable||!!busy||!chosen.size||![...chosen.values()].every(f=>currentContext(f.context));
 }
@@ -74,37 +75,99 @@ function toggleFile(file,checked){if(!currentContext(file.context))return;if(che
 function selectedFile(){const file=state.fileSelection;return file&&currentContext(file.context)?file:null;}
 function openFile(){const file=selectedFile();if(!file||paneBusy())return;if(file.is_dir){$('remoteDir').value=remoteJoin(file.path,file.name);void browse();}else void download(file.name);}
 $('fileOpen').onclick=()=>{const file=selectedFile();if(file&&!file.is_dir&&!paneBusy())void download(file.name);};
+const source=$('textPreviewSource'),status=$('textPreviewStatus'),save=$('textSave');
+let editor=null,previewGeneration=0;
 function clearPreview(){
- previewFile=null;
- $('textPreviewName').textContent='';
- $('textPreviewStatus').textContent='';
- $('textPreviewSource').value='';
- $('textPreviewContent').hidden=true;
+ previewGeneration++;previewFile=null;editor=null;
+ $('textPreviewTitle').textContent='Read-only preview';
+ $('textPreviewName').textContent='';status.textContent='';
+ source.value='';source.readOnly=true;
+ $('textPreviewContent').hidden=$('textEditActions').hidden=true;
+ save.disabled=true;
 }
 function closePreview(){
  clearPreview();
  if(preview.open)preview.close();
 }
+function dirty(){return editor?.initial!==undefined&&source.value!==editor.initial;}
+async function requestClose(event){
+ event.preventDefault();
+ const generation=previewGeneration;
+ if(editor?.saving)return;
+ if(dirty()&&!await UI.confirm('Discard changes?','Your unsaved changes will be lost.'))return;
+ if(generation===previewGeneration)closePreview();
+}
+preview.querySelector('form').addEventListener('submit',requestClose);
+preview.addEventListener('cancel',requestClose);
 preview.addEventListener('close',()=>{if(!preview.open)clearPreview();});
-$('filePreview').onclick=async()=>{
+window.addEventListener('beforeunload',event=>{if(dirty()){event.preventDefault();event.returnValue=true;}});
+window.addEventListener('pagehide',closePreview);
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&editor)closePreview();});
+source.addEventListener('input',()=>{
+ if(!editor?.token)return;
+ const tooLarge=new TextEncoder().encode(source.value).length>PREVIEW_LIMIT;
+ save.disabled=tooLarge||!dirty();
+ status.textContent=tooLarge?'File exceeds 64 KiB.':dirty()?'Unsaved changes. Switching tabs or disconnecting clears this draft.':'';
+});
+$('filePreview').onclick=()=>openText(false);
+$('fileEdit').onclick=()=>openText(true);
+async function openText(edit){
  const file=selectedFile();
  if(!file||file.is_dir||file.size>PREVIEW_LIMIT||paneBusy()||preview.open)return;
+ if(edit&&!hasCapability(file.context.identity,'sftp:write'))return;
  clearPreview();previewFile=file;
+ const generation=previewGeneration,path=remoteJoin(file.path,file.name);
+ if(edit)editor={path};
  $('textPreviewName').textContent=file.name;
- $('textPreviewStatus').textContent='Loading preview…';
+ status.textContent='Loading preview…';
  preview.showModal();
- const live=()=>preview.open&&previewFile===file&&selectedFile()===file;
+ const live=()=>generation===previewGeneration&&preview.open&&previewFile===file&&selectedFile()===file&&currentContext(file.context);
  try{
-  const result=await sftp('preview',{path:remoteJoin(file.path,file.name)});
+  const result=await sftp(edit?'edit':'preview',{path});
   if(!live())return;
   if(typeof result.text!=='string'||result.text.length>PREVIEW_LIMIT)throw Error('Invalid preview');
-  $('textPreviewSource').value=result.text;
+  source.value=result.text;
   $('textPreviewContent').hidden=false;
-  $('textPreviewStatus').textContent=result.text?'':'This file is empty.';
+  status.textContent=result.text?'':'This file is empty.';
+  if(!edit)return;
+  $('textPreviewName').textContent=result.account+'@'+result.host+' · '+result.path;
+  if(!result.token||!result.host||!result.account||!result.path){
+   status.textContent='Read-only. This server or file cannot prevent overwriting someone else’s changes.';
+   return;
+  }
+  editor={path,token:result.token,initial:source.value};
+  $('textPreviewTitle').textContent='Edit text file';
+  $('textEditActions').hidden=false;
+  source.readOnly=false;source.focus();
  }catch(error){
   if(!live())return;
-  $('textPreviewStatus').textContent=error.status===413?'This file is too large to preview. Download it instead.':
+  if(edit&&error.status===403){closePreview();notice('File access is no longer available.',true);return;}
+  status.textContent=error.status===413?'This file is too large to preview. Download it instead.':
    error.status===415?'This file is not supported for text preview. Download it instead.':'Could not load this preview.';
+ }
+}
+save.onclick=async()=>{
+ const draft=editor;
+ if(!draft?.token||save.disabled||!dirty()||!currentContext(previewFile?.context)||paneBusy())return;
+ const token=draft.token;
+ draft.token=null;draft.saving=true;save.disabled=source.readOnly=true;
+ status.textContent='Saving…';
+ try{
+  const result=await sftp('save',{token,path:draft.path,text:source.value});
+  if(editor!==draft)return;
+  if(result?.ok!==true)throw Error();
+  draft.initial=source.value;
+  $('textPreviewTitle').textContent='Saved file';
+  status.textContent='Saved. Reopen the file to edit again.';
+ }catch(error){
+  if(editor!==draft)return;
+  if(error.status===403){closePreview();notice('File access is no longer available. Check the file before retrying.',true);return;}
+  status.textContent=error.status===409?'File changed. Your edits were not saved. Copy them before reopening.':
+   [400,413,415,501].includes(error.status)?'Save refused. Copy your changes and reopen the file.':
+   'Save outcome unknown. Reopen the file and verify its contents before editing again.';
+ }finally{
+  draft.saving=false;
+  if(editor===draft)$('textEditActions').hidden=true;
  }
 };
 $('fileRename').onclick=async()=>{const file=selectedFile();if(!file||paneBusy())return;const name=await UI.input('Rename','Choose a new name for '+file.name,file.name);if(file!==selectedFile())return notice('Connection or directory changed; try again.',true);if(!validName(name)||name===file.name)return;try{await sftp('rename',{path:remoteJoin(file.path,file.name),to:remoteJoin(file.path,name)});if(currentContext(file.context))await browse();}catch(e){if(currentContext(file.context))notice(e.message,true);}};
