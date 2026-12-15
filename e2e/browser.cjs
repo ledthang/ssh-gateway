@@ -720,6 +720,9 @@ const {chromium}=require('playwright');
   const fixtureHost=db.prepare('SELECT host_id FROM identities WHERE id=?').get(draft.id).host_id;
   const secondAccount=db.prepare('INSERT INTO identities(host_id,username,key_path) VALUES(?,?,?)').run(fixtureHost,'fixture-disabled','/nonexistent/fixture-key').lastInsertRowid;
   try{
+   // A recovery shortcut is present only when the owner has configured it.
+   // Keep exercising both actions on the collapsed multi-account header.
+   db.prepare('INSERT INTO host_recovery(host_id,notes,kvm,hypervisor,shared) VALUES(?,?,?,?,?)').run(fixtureHost,'Fixture recovery instructions',0,0,0);
    await page.locator('#reload').click();
    const hostGroup=page.locator('#hostList details.host-group');
    const disclosure=hostGroup.locator('summary');
@@ -730,7 +733,7 @@ const {chromium}=require('playwright');
    assert.equal(await hostGroup.locator('.identity:visible').count(),0);
    for(const width of [1440,390]){
     await page.setViewportSize({width,height:900});
-    for(const [action,dialog] of [['Host Settings','#hostSettings'],['Recovery','#hostRecovery']]){
+    for(const [action,dialog] of [['Host Settings','#hostSettings'],['Console & recovery','#hostRecovery']]){
      const button=hostGroup.getByRole('button',{name:action+' for example-host',exact:true});
      await button.waitFor();
      await button.press('Enter');
@@ -750,7 +753,7 @@ const {chromium}=require('playwright');
    assert.equal(await page.locator('#hostList .identity:visible').count(),1);
    assert.equal(await page.locator('#hostList .identity:visible').isDisabled(),true);
    await page.locator('#filter').clear();
-  }finally{db.prepare('DELETE FROM identities WHERE id=?').run(secondAccount);}
+  }finally{db.prepare('DELETE FROM host_recovery WHERE host_id=?').run(fixtureHost);db.prepare('DELETE FROM identities WHERE id=?').run(secondAccount);}
   assert.deepEqual(errors,[]);
   await page.goto(base+'/admin#hosts/'+db.prepare('SELECT host_id FROM identities WHERE id=?').get(draft.id).host_id);await page.getByRole('button',{name:'Manage example-host / testoperator',exact:true}).click();await page.getByRole('button',{name:'Revoke key',exact:true}).click();await page.getByRole('button',{name:'Confirm',exact:true}).click();await page.getByRole('textbox',{name:'SSH public key',exact:true}).waitFor();
   assert.match(await page.getByRole('textbox',{name:'SSH public key',exact:true}).inputValue(),/^ssh-ed25519 /);
