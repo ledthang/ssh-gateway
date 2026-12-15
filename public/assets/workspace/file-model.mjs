@@ -49,3 +49,15 @@ export function trackDirectory(tab,live){
   });
  });
 }
+
+export function permissionText(mode){
+ if(!Number.isInteger(mode)||!mode)return '—';
+ const chars=Array.from('rwxrwxrwx',(ch,i)=>mode&(1<<(8-i))?ch:'-');
+ for(const [bit,index,symbol] of [[0o4000,2,'s'],[0o2000,5,'s'],[0o1000,8,'t']]){
+  if(mode&bit)chars[index]=chars[index]==='x'?symbol:symbol.toUpperCase();
+ }
+ return chars.join('');
+}
+export function parsePermissions(text){
+ return /^0?[0-7]{3}$/.test(text)?Number.parseInt(text,8):null;
+}

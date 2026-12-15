@@ -4,13 +4,15 @@ const {randomUUID}=require('node:crypto');
 const {err}=require('../core/validation');
 
 const STAGE_PREFIX='.ssh-gateway-upload-';
+const {setHandleMode,validateMode}=require('./permissions');
 const {checkSize}=require('./transfer');
 const CHUNK_BYTES=32768;
 const unknownPublication=(status=502)=>Object.assign(Error('Upload outcome unknown. Refresh and inspect the destination before retrying.'),{status});
 
 // SFTP v3 rename is not a portable atomic no-replace operation. Publish with
 // an OpenSSH hard link instead, and never fall back to writing the final path.
-async function uploadNewFile({sftp,call,guard,remotePath,bytes,source=[bytes],limit=8*1024*1024,expected=bytes?.length,beforePublish=()=>{},onStart=()=>{},onBytes=()=>{}}){
+async function uploadNewFile({sftp,call,guard,remotePath,mode,bytes,source=[bytes],limit=8*1024*1024,expected=bytes?.length,beforePublish=()=>{},onStart=()=>{},onBytes=()=>{}}){
+ if(mode!==undefined)validateMode(mode);
  if(expected!=null)checkSize(expected,limit);
  let size=0;
  const split=remotePath.lastIndexOf('/')+1;
@@ -20,7 +22,7 @@ async function uploadNewFile({sftp,call,guard,remotePath,bytes,source=[bytes],li
  // change the meaning of ".." after a remote symlink.
  const stage=remotePath.slice(0,split)+STAGE_PREFIX+randomUUID()+'.part';
  if(stage.length>2048)err('Upload directory path is too long');
- let created=false,handle=null,cleanupPending=false;
+ let created=false,handle=null,cleanupPending=false,modeUnconfirmed=false;
  try{
   try{
    handle=await call(sftp,'open',stage,'wx',{mode:0o600});
@@ -37,7 +39,10 @@ async function uploadNewFile({sftp,call,guard,remotePath,bytes,source=[bytes],li
     }
    }
    if(expected!=null&&size!==expected)err('Upload size mismatch');
-   await call(sftp,'close',handle);handle=null;
+   // Never widen staging permissions on a failed or colliding publication.
+   // Keep the original handle for chmod and flush nonempty custom uploads.
+   if(mode===undefined){await call(sftp,'close',handle);handle=null;}
+   else if(size)await call(sftp,'ext_openssh_fsync',handle);
   }catch(error){
    guard();
    if([400,413].includes(error.status))throw error;
@@ -56,10 +61,14 @@ async function uploadNewFile({sftp,call,guard,remotePath,bytes,source=[bytes],li
    if(exists)err('Destination already exists; choose another filename',409);
    err('Could not publish the upload without overwriting',502);
   }
+  if(mode!==undefined){
+   try{await setHandleMode(sftp,call,handle,mode);}
+   catch{modeUnconfirmed=true;}
+  }
  }finally{
   if(handle)try{await call(sftp,'close',handle);}catch{/* The operation closes the channel. */}
   if(created)try{await call(sftp,'unlink',stage);}catch{cleanupPending=true;}
  }
- return {cleanupPending,...(bytes?{}:{size})};
+ return {cleanupPending,...(modeUnconfirmed?{modeUnconfirmed}:{}),...(bytes?{}:{size})};
 }
 module.exports={uploadNewFile,unknownPublication};

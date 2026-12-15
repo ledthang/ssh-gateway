@@ -1,5 +1,5 @@
 import {$,node} from '../shared/dom.mjs';
-import {fileSize,visibleEntries} from './file-model.mjs';
+import {fileSize,visibleEntries,permissionText} from './file-model.mjs';
 
 // Rendering is side-effect free with respect to SSH. Every interaction is
 // delegated to the controller, which checks current session and context.
@@ -35,7 +35,7 @@ export function renderFileSelection(chosen){
  }
 }
 
-export function renderFileTable(entries,chosen,showHidden,sort,{select,toggle,open,changeSort}){
+export function renderFileTable(entries,chosen,showHidden,sort,{select,toggle,open,changeSort,permissions,writable}){
  const root=$('files'),focused=document.activeElement;
  const focusedSort=root.contains(focused)?focused.dataset.fileSort:null;
  root.replaceChildren();
@@ -53,6 +53,7 @@ export function renderFileTable(entries,chosen,showHidden,sort,{select,toggle,op
   if(focusedSort===column)restoreFocus=button;
   th.append(button);head.append(th);
  }
+ head.append(node('th','Permissions'));
  table.append(head);
  for(const file of visible){
   const row=node('tr'),name=node('td'),filename=node('button'),cell=node('td'),check=node('input');
@@ -74,7 +75,18 @@ export function renderFileTable(entries,chosen,showHidden,sort,{select,toggle,op
    if(!event.target.closest('button,input'))select(file);
   });
   name.append(filename);
-  row.append(cell,name,node('td',file.is_dir?'—':fileSize(file.size)));
+  const rights=node('td'),mode=file.mode;
+  const editable=writable&&[0o100000,0o040000].includes(mode&0o170000)&&!(mode&0o7000);
+  const value=node(editable?'button':'span',permissionText(mode));
+  value.className='file-mode';
+  if(mode)value.title=(mode&0o7777).toString(8).padStart(4,'0');
+  if(editable){
+   value.type='button';value.title+=' · Change permissions';
+   value.setAttribute('aria-label','Change permissions '+value.textContent);
+   value.onclick=()=>permissions(file);
+  }
+  rights.append(value);
+  row.append(cell,name,node('td',file.is_dir?'—':fileSize(file.size)),rights);
   table.append(row);
  }
  if(!visible.length)root.append(node('p',entries.length?'No matching entries.':'This directory is empty.'));

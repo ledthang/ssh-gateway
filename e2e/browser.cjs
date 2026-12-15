@@ -294,8 +294,8 @@ const {chromium}=require('playwright');
    await readerPage.getByRole('button',{name:'New SSH connection: example-host / testoperator',exact:true}).click();await readerPage.locator('#tabs').getByText(/Connected/).waitFor();
    await readerPage.locator('#toggleFiles').click();await readerPage.locator('#files table').waitFor();
    await readerPage.locator('#fileReadOnly').waitFor();
-   for(const id of ['upload','mkdir','fileRename','fileDelete'])assert.equal(await readerPage.locator('#'+id).isVisible(),true);
-   for(const id of ['upload','mkdir','fileRename','fileDelete'])assert.equal(await readerPage.locator('#'+id).isDisabled(),true,id+' must require write capability');
+   for(const id of ['upload','uploadMode','newFile','mkdir','fileRename','fileDelete'])assert.equal(await readerPage.locator('#'+id).isVisible(),true);
+   for(const id of ['upload','uploadMode','newFile','mkdir','fileRename','fileDelete'])assert.equal(await readerPage.locator('#'+id).isDisabled(),true,id+' must require write capability');
    await readerPage.screenshot({path:'browser-screenshots/workspace-shared-readonly.png'});
    const inboxAccount=Number(db.prepare("INSERT INTO identities(host_id,username,key_path,enabled) VALUES(?,'fixture-request','fixture',1)").run(ownDraft).lastInsertRowid);
    db.prepare('UPDATE hosts SET enabled=1 WHERE id=?').run(ownDraft);
@@ -500,6 +500,7 @@ const {chromium}=require('playwright');
   assert.equal(await page.locator('#files').getByRole('button',{name:'stale-picker-fixture.txt',exact:true}).count(),0);
   await page.locator('#mkdir').click();await page.getByRole('dialog').getByRole('textbox',{name:'Name'}).fill('browser-fixture-dir');await page.getByRole('button',{name:'Save',exact:true}).click();
   await page.locator('#files').getByRole('button',{name:/browser-fixture-dir/}).waitFor();
+  await require('./file-permissions.cjs')(page);
   const chooseUpload=async(name,bytes)=>{
    const picker=page.waitForEvent('filechooser');
    await page.locator('#upload').click();

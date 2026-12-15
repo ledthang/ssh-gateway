@@ -6,6 +6,7 @@ const {actorName}=require('../core/principal');
 const {uploadNewFile,unknownPublication}=require('./upload');
 const {downloadFile,transferLimit}=require('./transfer');
 const {openEditor,saveEditor,unknownSave}=require('./editor');
+const {validateMode,changeMode}=require('./permissions');
 const {previewText}=require('./preview');
 const MAX_FILE=8*1024*1024,MAX_ENTRIES=10000,MAX_LIST_BYTES=4*1024*1024;
 const fail=(message,status)=>Object.assign(Error(message),{status});
@@ -48,15 +49,17 @@ function createSftp({fileEditor,limits={bytes:transferLimit},DIR,knownHosts,getT
       }
       return {...activeTransfer(body,actor).progress};
     }
-    if(!['list','stat','download','preview','edit','save','upload','mkdir','rename','remove'].includes(action))throw fail('Unknown SFTP operation',404);
+    if(!['list','stat','download','preview','edit','save','upload','mkdir','chmod','rename','remove'].includes(action))throw fail('Unknown SFTP operation',404);
     const editing=action==='edit'||action==='save';
-    if((editing||action==='preview')&&actor.source!=='session')throw fail('Connected terminal session required',403);
+    const needsBoth=editing||action==='chmod';
+    if(['mkdir','upload','chmod'].includes(action)&&body.mode!==undefined)validateMode(body.mode);
+    if((needsBoth||action==='preview')&&actor.source!=='session')throw fail('Connected terminal session required',403);
     const permission=['list','stat','download','preview'].includes(action)?'sftp:read':'sftp:write';
     const identity=required(body.identity_id,actor,permission),remotePath=validateRemotePath(body.path);
     let session=null;
     const granted=scope=>webAuth.scope(actor,scope)&&webAuth.canIdentity(actor,identity,scope);
     const principalLive=()=>{
-      try{return webAuth.stillActive(actor)&&granted(permission)&&(!editing||granted('sftp:read'))&&!!getTarget(identity);}
+      try{return webAuth.stillActive(actor)&&granted(permission)&&(!needsBoth||granted('sftp:read'))&&!!getTarget(identity);}
       catch{return false;}
     };
     const live=()=>principalLive()&&(!session||sessions.get(body.session_id)===session&&session.actor.source==='session'&&session.actor.sessionHash===actor.sessionHash&&session.identity===identity&&session.channel&&session.ws.readyState===WebSocket.OPEN&&authorized(session));
@@ -75,7 +78,7 @@ function createSftp({fileEditor,limits={bytes:transferLimit},DIR,knownHosts,getT
       guard();
       if(session&&session.fileBusy)throw fail('File operation already running',429);
       if(!session&&independent.size>=4)throw fail('Too many simultaneous API file operations',429);
-      const controller=new AbortController(),slot={actor,identity,session,permission,editing,live,transferId:session&&isTransfer?body.transfer_id:null,abort:null,progress:{phase:'opening',bytes:0,total}};operations.add(slot);if(session)session.fileBusy=true;else independent.add(slot);
+      const controller=new AbortController(),slot={actor,identity,session,permission,needsBoth,live,transferId:session&&isTransfer?body.transfer_id:null,abort:null,progress:{phase:'opening',bytes:0,total}};operations.add(slot);if(session)session.fileBusy=true;else independent.add(slot);
       let conn=session?.conn,channel,timer,monitor,host;
       const disconnected=()=>slot.abort?.('File transfer cancelled',409);
       const close=()=>{try{channel?.end();}catch{}if(!session)try{conn?.end();}catch{}};
@@ -109,13 +112,13 @@ function createSftp({fileEditor,limits={bytes:transferLimit},DIR,knownHosts,getT
     };
     if(stream&&action==='upload'){
       const limit=limits.bytes();
-      const {size,cleanupPending}=await runSftp((sftp,meter)=>uploadNewFile({
-       sftp,call,guard,remotePath,source:stream.req.iterator({destroyOnReturn:false}),expected:body.size,limit,
+      const {size,cleanupPending,modeUnconfirmed}=await runSftp((sftp,meter)=>uploadNewFile({
+       sftp,call,guard,remotePath,mode:body.mode,source:stream.req.iterator({destroyOnReturn:false}),expected:body.size,limit,
        beforePublish:meter.publish,onStart:meter.start,onBytes:meter.bytes
       }),body.size);
       safeAudit(actorName(actor),'sftp.upload',identity);
       if(cleanupPending)safeAudit(actorName(actor),'sftp.upload.cleanup_pending',identity);
-      return {ok:true,bytes:size,...(cleanupPending?{cleanup_pending:true}:{})};
+      return {ok:true,bytes:size,...(modeUnconfirmed?{mode_unconfirmed:true}:{}),...(cleanupPending?{cleanup_pending:true}:{})};
     }
     if(stream&&action==='download'){
       const finish=result=>{session.lastDownload={id:body.transfer_id,until:Date.now()+120000,result};};
@@ -136,10 +139,10 @@ function createSftp({fileEditor,limits={bytes:transferLimit},DIR,knownHosts,getT
         throw Object.assign(new Error('Invalid upload data'), { status: 400 });
       const bytes = Buffer.from(body.data, 'base64');
       if (bytes.length > MAX_FILE) throw Object.assign(new Error('File size limit exceeded'), { status: 413 });
-      const {cleanupPending}=await runSftp((sftp,meter)=>uploadNewFile({sftp,call,guard,remotePath,bytes,beforePublish:meter.publish,onStart:meter.start,onBytes:meter.bytes}),bytes.length);
+      const {cleanupPending,modeUnconfirmed}=await runSftp((sftp,meter)=>uploadNewFile({sftp,call,guard,remotePath,mode:body.mode,bytes,beforePublish:meter.publish,onStart:meter.start,onBytes:meter.bytes}),bytes.length);
       safeAudit(actorName(actor), 'sftp.upload', identity);
       if(cleanupPending)safeAudit(actorName(actor),'sftp.upload.cleanup_pending',identity);
-      return {ok:true,bytes:bytes.length,...(cleanupPending?{cleanup_pending:true}:{})};
+      return {ok:true,bytes:bytes.length,...(modeUnconfirmed?{mode_unconfirmed:true}:{}),...(cleanupPending?{cleanup_pending:true}:{})};
     }
     if(editing){
       const target=getTarget(identity);
@@ -194,7 +197,10 @@ function createSftp({fileEditor,limits={bytes:transferLimit},DIR,knownHosts,getT
       const to = validateRemotePath(body.to);
       await runSftp(sftp => call(sftp, 'rename', remotePath, to));
     } else if (action === 'mkdir') {
-      await runSftp(sftp => call(sftp, 'mkdir', remotePath));
+      await runSftp(sftp => body.mode===undefined?call(sftp,'mkdir',remotePath):call(sftp,'mkdir',remotePath,{mode:body.mode}));
+    } else if (action === 'chmod') {
+      validateMode(body.mode);
+      await runSftp(sftp=>changeMode({sftp,call,guard,remotePath,expected:body.expected_mode,mode:body.mode}));
     } else if (action === 'remove') {
       const isDir = body.is_dir === true;
       await runSftp(sftp => call(sftp, isDir ? 'rmdir' : 'unlink', remotePath));
@@ -203,9 +209,9 @@ function createSftp({fileEditor,limits={bytes:transferLimit},DIR,knownHosts,getT
     return { ok: true };
   }
  handleSftp.revoke=matches=>{
-  const losesEdit=entry=>['sftp:read','sftp:write'].some(permission=>matches({...entry,permission}));
-  for(const session of sessions.values())if(session.fileEdit&&losesEdit({session,identity:session.identity,actor:session.actor}))session.fileEdit=null;
-  for(const slot of operations)if(matches(slot)||slot.editing&&losesEdit(slot))slot.abort?.();
+  const losesFileGrant=entry=>['sftp:read','sftp:write'].some(permission=>matches({...entry,permission}));
+  for(const session of sessions.values())if(session.fileEdit&&losesFileGrant({session,identity:session.identity,actor:session.actor}))session.fileEdit=null;
+  for(const slot of operations)if(matches(slot)||slot.needsBoth&&losesFileGrant(slot))slot.abort?.();
  };
  return handleSftp;
 }
