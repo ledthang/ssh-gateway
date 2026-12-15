@@ -96,3 +96,27 @@ test('operator owner mappings use live account eligibility, not administrator ro
   }
  }finally{discord.install=install;db.close();}
 });
+
+test('notification capacity preserves both command and lease fairness',()=>{
+ const install=discord.install;let options;
+ discord.install=value=>{options=value;return {};};
+ try{
+  const created=Date.now()-5000,expires=Date.now()+60000;
+  const commands=Array.from({length:3},(_,i)=>({id:'command-'+i,created}));
+  const leases=Array.from({length:3},(_,i)=>({id:'request-'+i,created}));
+  const job={status:'pending',created,expires,agent_id:7,identity_id:8,request_binding:'fixture-binding',minutes:10,purpose:'fixture'};
+  createDiscordBridge({
+   one:(sql,id)=>sql.includes('SELECT o.owner_id')?{owner_id:2}:sql.includes('FROM web_keys')?{requester:'fixture',key:'fixture'}:{...job,id},
+   many:sql=>sql.includes('FROM access_requests')?leases:commands,
+   webAuth:{user:()=>({kind:'human',enabled:1,must_change:0}),mfaRequired:()=>false},
+   allowed:()=>({mode:'temporary',username:'operator',address:'example.com',port:22}),
+   validJob:()=>true,reviewOwner:()=>true,accessRequests:{},destinationBinding:()=>'fixture-destination'
+  });
+  const c={enabled:true,revision:1,approvers:[{user_id:2}]};
+  assert.deepEqual(options.pendingJobs(c,6).map(x=>x.id),['command-0','command-1','command-2','lease:request-0','lease:request-1','lease:request-2']);
+  assert.equal(options.pendingJobs(c,0).length,0);
+  assert.deepEqual(options.pendingJobs(c,1).map(x=>x.id),['command-0']);
+  assert.deepEqual(options.pendingJobs(c,1).map(x=>x.id),['lease:request-0']);
+  assert.deepEqual(options.pendingJobs(c,2).map(x=>x.id),['command-0','lease:request-0']);
+ }finally{discord.install=install;}
+});

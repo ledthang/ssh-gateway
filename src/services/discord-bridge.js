@@ -54,11 +54,10 @@ function createDiscordBridge({db,DIR,transaction,audit,one,many,exec,webAuth,all
   }
   return audience.length===1?notice:null;
  }
- let scanKey=null,cursor=null,leaseCursor=null;
- function pendingCommands(c){
-  if(!c.enabled||!c.approvers.length||(!c.dm_approvals&&c.approvers.length!==1)){scanKey=null;cursor=null;leaseCursor=null;return [];}
-  const owners=JSON.stringify(c.approvers.map(a=>a.user_id)),key=JSON.stringify([c.revision,owners]);
-  if(scanKey!==key){scanKey=key;cursor=null;leaseCursor=null;}
+ let scanKey=null,cursor=null,leaseCursor=null,leaseFirst=false;
+ function pendingCommands(c,limit){
+  if(limit<=0)return [];
+  const owners=JSON.stringify(c.approvers.map(a=>a.user_id));
   const now=Date.now(),selected=[];
   // Bound authorization checks per tick, but advance past rejected rows.
   const rows=many("SELECT j.id,j.created FROM jobs j JOIN identities i ON i.id=j.identity_id JOIN host_ownership o ON o.host_id=i.host_id WHERE o.owner_id IN (SELECT value FROM json_each(?)) AND j.status='pending' AND j.created<=? AND j.expires>? AND NOT EXISTS(SELECT 1 FROM discord_deliveries d WHERE d.job_id=j.id)"+(cursor?" AND (j.created,j.id)>(?,?)":"")+" ORDER BY j.created,j.id LIMIT 100",owners,now-3000,now,...(cursor?[cursor.created,cursor.id]:[]));
@@ -66,7 +65,7 @@ function createDiscordBridge({db,DIR,transaction,audit,one,many,exec,webAuth,all
    const row=rows[index];
    cursor=row;
    if(inspect(row.id,c))selected.push({id:row.id});
-   if(selected.length===3){
+   if(selected.length===limit){
     if(index===rows.length-1&&rows.length<100)cursor=null;
     return selected;
    }
@@ -74,20 +73,38 @@ function createDiscordBridge({db,DIR,transaction,audit,one,many,exec,webAuth,all
   if(rows.length<100)cursor=null;
   return selected;
  }
- function pendingJobs(c){
-  const commands=pendingCommands(c);
-  if(!accessRequests)return commands;
-  if(!c.enabled||!c.approvers.length||(!c.dm_approvals&&c.approvers.length!==1)){leaseCursor=null;return commands;}
+ function pendingLeases(c,limit){
+  if(!accessRequests||limit<=0)return [];
   const owners=JSON.stringify(c.approvers.map(a=>a.user_id)),now=Date.now(),selected=[];
   const rows=many("SELECT r.id,r.created FROM access_requests r JOIN identities i ON i.id=r.identity_id JOIN host_ownership o ON o.host_id=i.host_id WHERE o.owner_id IN (SELECT value FROM json_each(?)) AND r.status='pending' AND r.created<=? AND r.expires>? AND NOT EXISTS(SELECT 1 FROM discord_deliveries d WHERE d.job_id='lease:'||r.id)"+(leaseCursor?" AND (r.created,r.id)>(?,?)":"")+" ORDER BY r.created,r.id LIMIT 100",owners,now-3000,now,...(leaseCursor?[leaseCursor.created,leaseCursor.id]:[]));
   for(let index=0;index<rows.length;index++){
    const row=rows[index];leaseCursor=row;
    const id='lease:'+row.id;
    if(inspect(id,c))selected.push({id});
-   if(selected.length===3){if(index===rows.length-1&&rows.length<100)leaseCursor=null;return [...commands,...selected];}
+   if(selected.length===limit){if(index===rows.length-1&&rows.length<100)leaseCursor=null;return selected;}
   }
   if(rows.length<100)leaseCursor=null;
-  return [...commands,...selected];
+  return selected;
+ }
+ function pendingJobs(c,capacity=6){
+  if(!c.enabled||!c.approvers.length||(!c.dm_approvals&&c.approvers.length!==1)){
+   scanKey=null;cursor=null;leaseCursor=null;leaseFirst=false;return [];
+  }
+  const key=JSON.stringify([c.revision,c.approvers.map(a=>a.user_id)]);
+  if(scanKey!==key){scanKey=key;cursor=null;leaseCursor=null;leaseFirst=false;}
+  const budget=Math.min(6,Math.max(0,capacity));
+  if(!budget)return [];
+  if(!accessRequests)return pendingCommands(c,Math.min(3,budget));
+  // Allocate capacity before scanning so neither cursor advances past a
+  // selected job that was discarded. Alternate the odd slot under pressure.
+  const firstLimit=Math.min(3,Math.ceil(budget/2)),first=leaseFirst;
+  if(budget%2)leaseFirst=!leaseFirst;
+  if(first){
+   const leases=pendingLeases(c,firstLimit);
+   return [...leases,...pendingCommands(c,Math.min(3,budget-leases.length))];
+  }
+  const commands=pendingCommands(c,firstLimit);
+  return [...commands,...pendingLeases(c,Math.min(3,budget-commands.length))];
  }
  function decide(record){
   if(typeof record?.approve!=='boolean'||!discord.authorizedDecision?.(record))err('Use the host owner inbox',403);

@@ -345,8 +345,8 @@ function install({db,dir,env=process.env,adminId,audit,linkedActor=()=>true,insp
    const capacity=DELIVERY_LIMIT-db.prepare('SELECT COUNT(*) n FROM discord_deliveries WHERE finished=0').get().n;
    if(capacity<=0){status='Notification backlog full; review cleanup in WebUI';return;}
    status='Connected';
-   const pending=pendingJobs?pendingJobs(c):db.prepare("SELECT id FROM jobs WHERE status='pending' AND created<=? AND expires>? AND NOT EXISTS(SELECT 1 FROM discord_deliveries d WHERE d.job_id=jobs.id) ORDER BY created LIMIT 3").all(Date.now()-3000,Date.now());
-   for(const {id} of pending.slice(0,Math.min(capacity,3))){
+   const pending=pendingJobs?pendingJobs(c,capacity):db.prepare("SELECT id FROM jobs WHERE status='pending' AND created<=? AND expires>? AND NOT EXISTS(SELECT 1 FROM discord_deliveries d WHERE d.job_id=jobs.id) ORDER BY created LIMIT 3").all(Date.now()-3000,Date.now());
+   for(const {id} of pending.slice(0,capacity)){
     if(!current(c))return;const j=inspect(id,c);if(!j||j.status!=='pending'||!j.binding||j.expires<=Date.now())continue;
     const n=notification(j,c);
     let destination=c.channel_id;
