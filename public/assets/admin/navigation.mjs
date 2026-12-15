@@ -9,7 +9,19 @@ import {renderAccess,refreshKeys} from './accounts.mjs';
 import {loadReviewer} from './reviewer.mjs';
 import {loadDiscord} from './discord.mjs';
 
+async function transferSettings(data){
+ const field=$('transferGiB'),button=$('transferSettings').querySelector('button');
+ field.disabled=button.disabled=true;
+ try{
+  const result=await api('/api/settings/transfers',data);
+  field.value=result.gib;
+  if(data)notify('Transfer limit saved.');
+ }catch(e){notify(e.message);}
+ finally{field.disabled=button.disabled=false;}
+}
+$('transferSettings').onsubmit=e=>{e.preventDefault();void transferSettings({gib:$('transferGiB').valueAsNumber});};
 const views={
+ transfers:{title:'File transfers',description:'Set the maximum size for each SFTP upload and download (1–1024 GiB).',actions:[]},
  hosts:{title:'Hosts',description:'SSH destinations. Add a host, then configure its accounts.',actions:[['hostForm','Add host']]},
  users:{title:'Users',description:'Manage users and service accounts.',actions:[['userForm','Create user']]},
  groups:{title:'Groups',description:'Organize users and manage membership.',actions:[['groupForm','Create group'],['membershipForm','Manage membership']]},
@@ -24,13 +36,14 @@ function agentLabel(a){return a?.key_id?(a.owner_name+' / '+a.key_name):(a?.name
 function makeTab(label,active,fn){const b=button(label,fn);b.className=active?'active':'';b.setAttribute('aria-pressed',String(active));return b;}
 function showAdmin(view){
  const [route,id,tab,key]=String(view||'hosts').split('/');
- adminState.adminView=route;if(!['hosts','users','groups','jobs','audit','console','reviewer'].includes(adminState.adminView))adminState.adminView='hosts';
+ adminState.adminView=route;if(!['hosts','users','groups','jobs','audit','console','reviewer','transfers'].includes(adminState.adminView))adminState.adminView='hosts';
  adminState.selectedHostId=adminState.adminView==='hosts'&&id?Number(id):null;adminState.selectedUserId=adminState.adminView==='users'&&id?Number(id):null;adminState.selectedGroupId=adminState.adminView==='groups'&&id?Number(id):null;adminState.selectedKeyId=adminState.selectedUserId&&key?Number(key):null;adminState.detailTab=tab||(adminState.selectedGroupId?'members':'overview');
  const nav=adminState.adminView==='groups'?'users':adminState.adminView;
  $('mobileNav').value=nav;
  for(const b of document.querySelectorAll('[data-admin-view]')){b.classList.toggle('active',b.dataset.adminView===nav);b.setAttribute('aria-current',b.dataset.adminView===nav?'page':'false');}
  $('resourceSearch').value='';notify('');updatePage();
  if(adminState.loaded){render(adminState.latestState);renderAccess();if(adminState.selectedUserId&&adminState.detailTab==='keys')void refreshKeys(adminState.selectedUserId);}
+ if(adminState.adminView==='transfers')void transferSettings();
  if(adminState.adminView==='reviewer'){void loadReviewer();void loadDiscord();}
 }
 function updatePage(){
@@ -71,7 +84,7 @@ function applyFilter(){
   const match=!q||row.dataset.search.includes(q);row.hidden=!match;total++;if(match)count++;
  }
  const detail=adminState.selectedHostId||adminState.selectedUserId||adminState.selectedGroupId;
- $('listToolbar').hidden=['console','reviewer'].includes(adminState.adminView)||!!(detail&&!q&&total<6);
+ $('listToolbar').hidden=['console','reviewer','transfers'].includes(adminState.adminView)||!!(detail&&!q&&total<6);
  $('resultCount').textContent=count===total?count+' '+(count===1?'entry':'entries'):count+' of '+total+' entries';
  $('resultCount').hidden=adminState.adminView==='console';
 }

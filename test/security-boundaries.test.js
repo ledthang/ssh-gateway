@@ -77,7 +77,7 @@ test('browser SFTP fails closed for missing, connecting, foreign, mismatched, cl
  const list=(a=actor,id=1)=>handle('/api/sftp/list',{identity_id:id,session_id:'fixture',path:'.'},a);
  await assert.rejects(list(),{status:403});sessions.set('fixture',session);await assert.rejects(list(),{status:403});
  session.channel={};await assert.rejects(list({...actor,sessionHash:'foreign'}),{status:403});await assert.rejects(list(actor,2),{status:403});
- assert.deepEqual(await list(),{path:'.',entries:[]});assert.equal(opens,1);
+ assert.deepEqual(await list(),{path:'.',entries:[],transfer_limit:10*2**30});assert.equal(opens,1);
  session.ws.readyState=3;await assert.rejects(list(),{status:403});session.ws.readyState=1;
  scope=false;await assert.rejects(list(),{status:403});scope=true;active=false;await assert.rejects(list(),{status:403});
  sessions.delete('fixture');active=true;await assert.rejects(list(),{status:403});assert.equal(opens,1);assert.equal(independent,0);

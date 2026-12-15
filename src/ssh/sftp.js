@@ -4,6 +4,7 @@ const {WebSocket}=require('ws');
 const {promiseSSH}=require('./connection');
 const {actorName}=require('../core/principal');
 const {uploadNewFile,unknownPublication}=require('./upload');
+const {downloadFile,transferLimit}=require('./transfer');
 const {previewText}=require('./preview');
 const MAX_FILE=8*1024*1024,MAX_ENTRIES=10000,MAX_LIST_BYTES=4*1024*1024;
 const fail=(message,status)=>Object.assign(Error(message),{status});
@@ -14,7 +15,7 @@ function validateRemotePath(value) {
   return value;
 }
 
-function createSftp({DIR,knownHosts,getTarget,exec,sessions,authorized,webAuth,required,safeAudit,connect=promiseSSH,timeoutMs=30000}){
+function createSftp({limits={bytes:transferLimit},DIR,knownHosts,getTarget,exec,sessions,authorized,webAuth,required,safeAudit,connect=promiseSSH,timeoutMs=30000,transferIdleMs=60000}){
  const independent=new Set(),operations=new Set();
  const rawCall=(sftp,method,...args)=>new Promise((resolve,reject)=>sftp[method](...args,(error,...values)=>error?reject(error):resolve(values.length<2?values[0]:values)));
  function activeTransfer(body,actor){
@@ -33,11 +34,19 @@ function createSftp({DIR,knownHosts,getTarget,exec,sessions,authorized,webAuth,r
   safeAudit(actorName(actor),'sftp.transfer.cancel',slot.identity);
   return {ok:true};
  }
- async function handleSftp(pathname,body,actor){
+ async function handleSftp(pathname,body,actor,stream){
     if(!pathname.startsWith('/api/sftp/'))return false;
     const action=pathname.slice('/api/sftp/'.length);
     if(action==='cancel')return cancelTransfer(body,actor);
-    if(action==='transfer-status')return {...activeTransfer(body,actor).progress};
+    if(action==='transfer-status'){
+      const session=sessions.get(body.session_id),last=session?.lastDownload;
+      if(last&&validTransferId(body.transfer_id)&&last.id===body.transfer_id&&last.until>Date.now()&&
+         actor.source==='session'&&actor.sessionHash===session.actor.sessionHash&&actor.id===session.actor.id&&
+         session.identity===body.identity_id&&webAuth.stillActive(actor)&&webAuth.scope(actor,'sftp:read')&&authorized(session)){
+        return last.result;
+      }
+      return {...activeTransfer(body,actor).progress};
+    }
     if(!['list','stat','download','preview','upload','mkdir','rename','remove'].includes(action))throw fail('Unknown SFTP operation',404);
     if(action==='preview'&&actor.source!=='session')throw fail('Connected terminal session required',403);
     const permission=['list','stat','download','preview'].includes(action)?'sftp:read':'sftp:write';
@@ -52,6 +61,7 @@ function createSftp({DIR,knownHosts,getTarget,exec,sessions,authorized,webAuth,r
     if(!live())throw fail('SSH access revoked',403);
     const isTransfer=action==='upload'||action==='download';
     if(session&&isTransfer&&body.transfer_id!==undefined&&!validTransferId(body.transfer_id))throw fail('Invalid transfer reference',400);
+    if(stream&&(!session||!validTransferId(body.transfer_id)))throw fail('Connected transfer session required',403);
     let ended=false;
     const guard=()=>{if(ended||!live())throw fail('SSH access revoked or disconnected',403);};
     const call=async(sftp,method,...args)=>{guard();const result=await rawCall(sftp,method,...args);guard();return result;};
@@ -61,6 +71,7 @@ function createSftp({DIR,knownHosts,getTarget,exec,sessions,authorized,webAuth,r
       if(!session&&independent.size>=4)throw fail('Too many simultaneous API file operations',429);
       const controller=new AbortController(),slot={actor,identity,session,permission,live,transferId:session&&isTransfer?body.transfer_id:null,abort:null,progress:{phase:'opening',bytes:0,total}};operations.add(slot);if(session)session.fileBusy=true;else independent.add(slot);
       let conn=session?.conn,channel,timer,monitor,host;
+      const disconnected=()=>slot.abort?.('File transfer cancelled',409);
       const close=()=>{try{channel?.end();}catch{}if(!session)try{conn?.end();}catch{}};
       try{
        return await Promise.race([
@@ -70,7 +81,7 @@ function createSftp({DIR,knownHosts,getTarget,exec,sessions,authorized,webAuth,r
          try{guard();}catch(e){channel.end();throw e;}
          const meter={
           start:()=>{slot.progress.phase=action==='upload'?'writing':'reading';},
-          bytes:count=>{slot.progress.bytes+=count;},
+          bytes:count=>{slot.progress.bytes+=count;if(count>0&&isTransfer)timer.refresh();},
           publish:()=>{slot.progress.phase='publishing';}
          };
          const result=await fn(channel,meter);guard();
@@ -80,12 +91,39 @@ function createSftp({DIR,knownHosts,getTarget,exec,sessions,authorized,webAuth,r
         new Promise((_,reject)=>{
          const abort=(message,status)=>{slot.abort=null;ended=true;controller.abort();close();reject(action==='upload'&&slot.progress.phase==='publishing'?unknownPublication(status):fail(message,status));};
          slot.abort=(message='SSH access revoked or disconnected',status=403)=>abort(message,status);
-         timer=setTimeout(()=>abort('File operation timed out',504),timeoutMs);
+         if(stream){
+          stream.res.once('close',disconnected);
+          if(stream.res.destroyed)return disconnected();
+         }
+         timer=setTimeout(()=>abort('File operation timed out',504),isTransfer?transferIdleMs:timeoutMs);
          monitor=setInterval(()=>{if(!live())abort('SSH access revoked or disconnected',403);},250);
         })
        ]);
-      }finally{ended=true;operations.delete(slot);clearTimeout(timer);clearInterval(monitor);close();if(session)session.fileBusy=false;else independent.delete(slot);}
+      }finally{stream?.res.off('close',disconnected);ended=true;operations.delete(slot);clearTimeout(timer);clearInterval(monitor);close();if(session)session.fileBusy=false;else independent.delete(slot);}
     };
+    if(stream&&action==='upload'){
+      const limit=limits.bytes();
+      const {size,cleanupPending}=await runSftp((sftp,meter)=>uploadNewFile({
+       sftp,call,guard,remotePath,source:stream.req.iterator({destroyOnReturn:false}),expected:body.size,limit,
+       beforePublish:meter.publish,onStart:meter.start,onBytes:meter.bytes
+      }),body.size);
+      safeAudit(actorName(actor),'sftp.upload',identity);
+      if(cleanupPending)safeAudit(actorName(actor),'sftp.upload.cleanup_pending',identity);
+      return {ok:true,bytes:size,...(cleanupPending?{cleanup_pending:true}:{})};
+    }
+    if(stream&&action==='download'){
+      const finish=result=>{session.lastDownload={id:body.transfer_id,until:Date.now()+120000,result};};
+      session.lastDownload=null;
+      try{
+       const bytes=await runSftp((sftp,meter)=>downloadFile({sftp,remotePath,call,guard,limit:limits.bytes(),meter,write:stream.write}));
+       safeAudit(actorName(actor),'sftp.download',identity);
+       finish({phase:'complete',bytes});
+       return {bytes};
+      }catch(e){
+       finish({phase:'failed',error:e.status?e.message:'Download interrupted'});
+       throw e;
+      }
+    }
     if (action === 'upload') {
       if (typeof body.data !== 'string' || body.data.length > Math.ceil(MAX_FILE * 4 / 3) + 16 ||
           !/^[A-Za-z0-9+/]*={0,2}$/.test(body.data))
@@ -107,23 +145,8 @@ function createSftp({DIR,knownHosts,getTarget,exec,sessions,authorized,webAuth,r
     }
     if (action === 'download') {
       const result = await runSftp(async (sftp,meter) => {
-        const attrs = await call(sftp, 'stat', remotePath);
-        if (attrs.size > MAX_FILE) throw Object.assign(new Error('File too large for browser transfer'), { status: 413 });
-        const handle=await call(sftp,'open',remotePath,'r'),chunks=[];let size=0;
-        meter.start();
-        // Use explicit handle reads and await CLOSE before ending the channel.
-        // ssh2 streams can still have a pending CLOSE callback at stream EOF.
-        try{
-         while(true){
-          const length=Math.min(65536,MAX_FILE+1-size),buffer=Buffer.alloc(length);
-          let result;try{result=await call(sftp,'read',handle,buffer,0,length,size);}catch(e){guard();if(e.code===1)break;throw e;}
-          const count=Array.isArray(result)?result[0]:result;
-          if(!Number.isInteger(count)||count<0||count>length)throw fail('Invalid SFTP read response',502);
-          if(count===0)break;
-          size+=count;if(size>MAX_FILE)throw fail('File size limit exceeded',413);
-          meter.bytes(count);chunks.push(buffer.subarray(0,count));
-         }
-        }finally{await rawCall(sftp,'close',handle).catch(()=>{});}
+        const chunks=[];
+        const size=await downloadFile({sftp,remotePath,call,guard,limit:MAX_FILE,meter,write:chunk=>chunks.push(chunk)});
         const data=Buffer.concat(chunks,size);
         return { filename: path.posix.basename(remotePath), data: data.toString('base64'), bytes: data.length };
       });
@@ -142,7 +165,7 @@ function createSftp({DIR,knownHosts,getTarget,exec,sessions,authorized,webAuth,r
         mtime: entry.attrs?.mtime || 0,
         is_dir: !!entry.attrs?.isDirectory?.()
       })).filter(e => e.name !== '.' && e.name !== '..') };
-    });safeAudit(actorName(actor),'sftp.list',identity);return listing;}
+    });safeAudit(actorName(actor),'sftp.list',identity);return {...listing,transfer_limit:limits.bytes()};}
     if (action === 'stat') {const stat=await runSftp(async sftp => {
       const result = await call(sftp, 'stat', remotePath);
       return { path: remotePath, size: result.size, mode: result.mode,

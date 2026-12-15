@@ -57,7 +57,7 @@ for(const id of Object.keys(forms)){
 }
 
 setupDialog.append($('sshSetup'));
-for(const pane of document.querySelectorAll('section[data-admin-pane]'))if(!['console','reviewer'].includes(pane.dataset.adminPane))pane.remove();
+for(const pane of document.querySelectorAll('section[data-admin-pane]'))if(!['console','reviewer','transfers'].includes(pane.dataset.adminPane))pane.remove();
 form('hostForm','/api/hosts',{numbers:['port']});
 form('grantForm','/api/grants',{numbers:['agent_id','identity_id']});
 form('leaseForm','/api/leases',{numbers:['agent_id','identity_id','minutes']});

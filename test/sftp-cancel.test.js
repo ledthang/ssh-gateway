@@ -5,7 +5,7 @@ const {isGrowth}=require('../src/http/control');
 const turn=()=>new Promise(resolve=>setImmediate(resolve));
 const id='a'.repeat(32),otherId='b'.repeat(32),path='/fixture/transfer.txt';
 
-function fixtures(){
+function fixtures(options={}){
  const actor={source:'session',id:1,sessionHash:'fixture-browser'},sessions=new Map(),pending=new Map(),events=[];
  const permissions=new Set(['sftp:read','sftp:write']);
  for(const [name,identity] of [['a',7],['b',8]]){
@@ -24,7 +24,7 @@ function fixtures(){
    end(){assert.fail('Cancellation must not stop the PTY transport');}
   }});
  }
- const handler=createSftp({DIR:'/fixture',knownHosts:'/fixture',getTarget:()=>({host_id:1}),exec:()=>{},sessions,authorized:()=>true,
+ const handler=createSftp({...options,DIR:'/fixture',knownHosts:'/fixture',getTarget:()=>({host_id:1}),exec:()=>{},sessions,authorized:()=>true,
   webAuth:{stillActive:()=>true,scope:(_actor,p)=>permissions.has(p),canIdentity:()=>true},required:value=>value,safeAudit:(_actor,action)=>events.push(action)});
  const transfer=(action,session='a',transferId=id)=>handler('/api/sftp/'+action,{session_id:session,identity_id:sessions.get(session).identity,transfer_id:transferId,path,data:Buffer.from('fixture').toString('base64')},actor);
  const control=(action,data={},principal=actor)=>handler('/api/sftp/'+action,{session_id:'a',identity_id:7,transfer_id:id,...data},principal);
@@ -105,4 +105,18 @@ test('transfer progress exposes only actual acknowledged bytes in the bound sess
  assert.deepEqual(await f.status({transfer_id:otherId}),{phase:'publishing',bytes:7,total:7});
  assert.equal(isGrowth('/api/sftp/transfer-status',{}),false);
  f.pending.get('a-publish')();await upload;
+});
+
+test('byte progress renews the transfer idle deadline, a stalled read expires',async()=>{
+ const f=fixtures({transferIdleMs:500});
+ const transfer=f.transfer('download');
+ await turn();
+ for(let n=0;n<6;n++){
+  await new Promise(resolve=>setTimeout(resolve,100));
+  f.pending.get('a-read')(null,1);
+  await turn();
+  assert.equal((await f.status()).bytes,n+1);
+ }
+ await assert.rejects(transfer,{status:504});
+ assert.equal(f.sessions.get('a').fileBusy,false);
 });

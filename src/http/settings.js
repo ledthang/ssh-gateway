@@ -1,7 +1,13 @@
 'use strict';
 const {send}=require('./response');
-function createSettingsHandler({webAuth,reviewer,getDiscord,transaction,audit}){
+function createSettingsHandler({limits,webAuth,reviewer,getDiscord,transaction,audit}){
  return async function handleSettings(req,res,pathname,data,actor){
+  if(pathname==='/api/settings/transfers'){
+   if(!webAuth.liveHuman(actor)||actor.role!=='admin'||!webAuth.scope(actor,'agents:manage'))return send(res,403,{error:'Human administrator session required'});
+   if(req.method==='POST')limits.update(data.gib,actor);
+   else if(req.method!=='GET')return send(res,405,{error:'GET required'});
+   return send(res,200,{gib:limits.bytes()/2**30});
+  }
   if(pathname==='/api/settings/discord/link'){
    if(!webAuth.liveHuman(actor))return send(res,403,{error:'Human browser session required'});
    const discord=getDiscord();

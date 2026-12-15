@@ -9,6 +9,7 @@ const { WebSocketServer, WebSocket } = require('ws');
 const telemetry=require('./telemetry');
 const {actorName}=require('../core/principal');
 const {sshFailureStage,terminalFailureFrame,promiseSSH,parseKnownHostKeys}=require('./connection');
+const {rawUpload,attachment}=require('../http/file-transfer');
 const {createSftp,validateRemotePath}=require('./sftp');
 
 const MAX_SESSIONS = 8;
@@ -178,7 +179,7 @@ function installWebFeatures(server, deps) {
     return n;
   };
 
-  const handleSftp=createSftp({DIR,knownHosts,getTarget,exec,sessions,authorized,webAuth,required,safeAudit});
+  const handleSftp=createSftp({limits:deps.limits,DIR,knownHosts,getTarget,exec,sessions,authorized,webAuth,required,safeAudit});
   async function handle(req, res, pathname, body, actor) {
     if (req.method !== 'POST') return false;
     if(shuttingDown)throw Object.assign(Error('Gateway shutting down'),{status:503});
@@ -206,6 +207,18 @@ function installWebFeatures(server, deps) {
       const favorite = body.favorite === true ? 1 : 0;
       transaction(()=>{exec('UPDATE hosts SET folder=?,favorite=? WHERE id=?', folder, favorite, id);safeAudit(actorName(actor), 'host.organize', id);});
       return { ok: true };
+    }
+    if(pathname==='/api/sftp/upload'&&rawUpload(req)){
+      return handleSftp(pathname,body,actor,{req,res});
+    }
+    if(pathname==='/api/sftp/download'&&req.headers['content-type']?.split(';')[0]==='application/x-www-form-urlencoded'){
+      const name=path.posix.basename(validateRemotePath(body.path));
+      const write=chunk=>new Promise((resolve,reject)=>{
+        attachment(res,name);
+        res.write(chunk,error=>error?reject(error):resolve());
+      });
+      await handleSftp(pathname,body,actor,{req,res,write});
+      attachment(res,name);res.end();return true;
     }
     return handleSftp(pathname,body,actor);
   }

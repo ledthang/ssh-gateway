@@ -523,10 +523,11 @@ const {chromium}=require('playwright');
    await route.fulfill({status:409,json:{error:'Destination exists'}});
   });
   await page.route('**/api/sftp/transfer-status',route=>route.fulfill({json:{phase:'writing',bytes:512,total:1024}}));
-  await chooseUpload('large.bin',8*1024*1024+1);
+  await page.locator('#upload').click();
+  await page.locator('#uploadFile').evaluate(input=>{const file=new File([], 'large.bin');Object.defineProperty(file,'size',{value:10*2**30+1});Object.defineProperty(input,'files',{value:[file],configurable:true});input.dispatchEvent(new Event('change'));delete input.files;});
   const result=page.locator('#uploadResult');
   await result.waitFor();
-  assert.match(await result.innerText(),/8 MiB.*large\.bin/);
+  assert.match(await result.innerText(),/10 GiB.*large\.bin/);
   assert.equal(uploads,0);
   await chooseUpload('sample.bin',1024);
   await page.locator('#fileProgress').waitFor();
@@ -585,24 +586,24 @@ const {chromium}=require('playwright');
   await page.waitForFunction(()=>!document.getElementById('textPreviewSource').value);
   // Hold the browser transport response so the real terminal stays open
   // while the UI dispatches cancellation for the exact pending transfer.
-  let startedTransfer,finishTransfer,announceTransfer;
+  let startedTransfer,finishTransfer,announceTransfer,cancelled=false;
   const transferStarted=new Promise(resolve=>{announceTransfer=resolve;});
   await page.route('**/api/sftp/download',async route=>{
-   startedTransfer=route.request().postDataJSON();
+   startedTransfer=JSON.parse(route.request().postDataJSON().metadata);
    await new Promise(resolve=>{finishTransfer=resolve;announceTransfer();});
    await route.fulfill({status:409,json:{error:'File transfer cancelled'}});
   });
   await page.route('**/api/sftp/transfer-status',async route=>{
    const request=route.request().postDataJSON();
    assert.deepEqual(request,{transfer_id:startedTransfer.transfer_id,identity_id:draft.id,session_id:terminalSession});
-   await route.fulfill({json:{phase:'reading',bytes:3,total:null}});
+   await route.fulfill({json:cancelled?{phase:'failed',error:'File transfer cancelled'}:{phase:'reading',bytes:3,total:null}});
   });
   await page.route('**/api/sftp/cancel',async route=>{
    const request=route.request().postDataJSON();
    assert.match(startedTransfer.transfer_id,/^[a-f0-9]{32}$/);
    assert.deepEqual(request,{transfer_id:startedTransfer.transfer_id,identity_id:draft.id,session_id:terminalSession});
    await route.fulfill({json:{ok:true}});
-   finishTransfer();
+   cancelled=true;finishTransfer();
   });
   assert.equal(await page.locator('#fileOpen').getAttribute('aria-label'),'Download');
   await page.locator('#fileOpen').click();

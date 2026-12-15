@@ -19,8 +19,35 @@ export const GatewayAuth=(()=>{
  }
  async function session(){const result=await json('/api/auth/session');csrf=result.csrf;current=result.user;return current;}
  async function request(url,payload,signal){
+  if(url==='/api/sftp/upload'&&payload?.file instanceof globalThis.File){
+   const {file,...metadata}=payload;
+   return json(url,{signal,method:'POST',headers:{'content-type':'application/octet-stream','x-csrf-token':csrf,
+    'x-file-metadata':encodeURIComponent(JSON.stringify({...metadata,size:file.size}))},body:file});
+  }
   try{return await json(url,{signal,method:payload===undefined?'GET':'POST',headers:payload===undefined?{}:{'content-type':'application/json','x-csrf-token':csrf},body:payload===undefined?undefined:JSON.stringify(payload)});}
   catch(e){if(e.status===401&&!loginPage)signIn();throw e;}
+ }
+ async function download(metadata,onProgress){
+  const frame=document.createElement('iframe'),form=document.createElement('form');
+  frame.hidden=true;frame.name='download-'+metadata.transfer_id;
+  form.method='post';form.action='/api/sftp/download';form.target=frame.name;
+  for(const [name,value] of Object.entries({csrf,metadata:JSON.stringify(metadata)})){
+   const field=document.createElement('input');
+   field.type='hidden';field.name=name;field.value=value;form.append(field);
+  }
+  document.body.append(frame,form);
+  try{
+   form.submit();form.remove();
+   let missed=0;
+   for(;;){
+    await new Promise(resolve=>setTimeout(resolve,800));
+    let result;
+    try{const {identity_id,session_id,transfer_id}=metadata;result=await request('/api/sftp/transfer-status',{identity_id,session_id,transfer_id});missed=0;onProgress(result);}
+    catch(e){if(e.status===404&&++missed<6)continue;throw Error('Check your browser downloads for the transfer outcome.');}
+    if(result.phase==='complete')return result;
+    if(result.phase==='failed')throw Error(result.error);
+   }
+  }finally{form.remove();frame.remove();}
  }
  async function logout(){
   try{await request('/api/auth/logout',{});csrf='';current=null;signIn();}
@@ -195,5 +222,5 @@ export const GatewayAuth=(()=>{
  }
  function init(){if(loginPage)void initLogin();else void initWorkspace();}
  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init,{once:true});else init();
- return {request,ready,logout,user:()=>current,show:signIn};
+ return {request,download,ready,logout,user:()=>current,show:signIn};
 })();

@@ -43,7 +43,7 @@ function fixture({existing,arrives,errorAt,cleanupError=false}={}){
  };
  const session={actor,identity:1,ws:{readyState:1},channel:{},conn:{sftp(done){done(null,connection);},end(){transportClosed++;}}};
  const handle=createSftp({DIR:'/fixture',knownHosts:'/fixture',getTarget:()=>({host_id:1}),exec:()=>{},sessions:new Map([['browser',session]]),authorized:()=>active,
-  webAuth:{stillActive:()=>active,scope:()=>true,canIdentity:()=>true},required:id=>id,safeAudit:(...args)=>audits.push(args),timeoutMs:['hang','publish-hang'].includes(errorAt)?25:30000});
+  webAuth:{stillActive:()=>active,scope:()=>true,canIdentity:()=>true},required:id=>id,safeAudit:(...args)=>audits.push(args),transferIdleMs:['hang','publish-hang'].includes(errorAt)?25:30000});
  const upload=(bytes=Buffer.from('new fixture file'),principal=actor)=>handle('/api/sftp/upload',{path:remote,identity_id:1,session_id:'browser',data:bytes.toString('base64')},principal);
  return {remote,files,actions,audits,upload,actor,session,handle,counts:()=>({channelClosed,transportClosed}),late:()=>lateWrite?.(),revoke:()=>{active=false;handle.revoke(slot=>slot.session===session);}};
 }

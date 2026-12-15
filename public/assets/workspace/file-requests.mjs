@@ -21,7 +21,7 @@ function validProgress(value){
   (value.phase!=='reading'||value.total===null);
 }
 
-export function createFileRequests({api,capture,isCurrent,onChange,isVisible=()=>true,pollInterval=800}){
+export function createFileRequests({api,download,capture,isCurrent,onChange,isVisible=()=>true,pollInterval=800}){
  const pending=new Map();
  function pendingFor(session){return pending.get(session);}
  function wire(operation){
@@ -60,17 +60,19 @@ export function createFileRequests({api,capture,isCurrent,onChange,isVisible=()=
    done:Promise.resolve().then(()=>{
     if(!isCurrent(context))throw Error('File context changed before dispatch');
     // Caller parameters cannot replace the bound session or SSH identity.
-    return api('/api/sftp/'+action,{
+    const payload={
      ...extra,
      path:extra.path??context.dir,
      identity_id:context.identity,
      session_id:context.session,
      ...(id?{transfer_id:id}:{})
-    });
+    };
+    if(action==='download'&&download)return download(payload,p=>{if(validProgress(p)&&isCurrent(context)){operation.progress=p;onChange();}});
+    return api('/api/sftp/'+action,payload);
    })
   };
   pending.set(context.session,operation);
-  if(id)poll(operation);
+  if(id&&!(action==='download'&&download))poll(operation);
   onChange();
   try{return await operation.done;}
   finally{clearTimeout(operation.timer);pending.delete(context.session);onChange();}
