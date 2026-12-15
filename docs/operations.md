@@ -56,11 +56,15 @@ Breaking development migrations already shipped: MCP listener separated from Web
 
 ## Administrator recovery
 
-Back up first. A trusted host operator may run:
+Stop the gateway and back up its data volume first. A trusted host operator may run:
 
 ```sh
-docker compose -f compose.example.yml exec ssh-gateway node bin/reset-admin.js
+docker compose -f compose.example.yml stop ssh-gateway
+docker compose -f compose.example.yml run --rm --no-deps ssh-gateway ssh-gateway reset-admin
+docker compose -f compose.example.yml up -d ssh-gateway
 ```
+
+For a native npm installation, stop the service and run `ssh-gateway reset-admin` as the service account with the same `DATA_DIR`. For a source checkout without the installed CLI, use `node bin/ssh-gateway.js reset-admin` with the explicit data directory.
 
 It generates a temporary administrator password, forces change and revokes that administrator's sessions and API keys, invalidating associated leases. Protect console output and sign in immediately. There is no HTTP password reset endpoint for lost administrator credentials. Exercise the MFA recovery procedure below before production deployment.
 
@@ -84,7 +88,19 @@ Rotation generates a new managed key, retains old active key and verified pin, a
 
 Do not attach real logs, credentials, keys, hostnames, addresses or runtime data to public issues.
 
-If an authenticator and all recovery codes are lost, a trusted local operator can run `node bin/reset-admin.js --reset-mfa` in the gateway container. This explicitly clears the built-in administrator's TOTP and recovery codes in addition to password/session/key reset. Without the flag, the authenticator remains enabled. Enroll again locally before restoring remote access. Keep a separate trusted operator recovery path. A normal WebUI password reset does not clear MFA.
+If an authenticator and all recovery codes are lost, stop all gateway instances using the volume, restrict ingress to a trusted recovery path, and take a consistent offline backup. Run the recovery CLI with the same data volume. For a named enabled human account, explicitly confirm the exact stored username (example):
+
+```sh
+docker compose -f compose.example.yml stop ssh-gateway
+docker compose -f compose.example.yml run --rm --no-deps ssh-gateway ssh-gateway reset-admin --reset-mfa --user operator --confirm operator
+docker compose -f compose.example.yml up -d ssh-gateway
+```
+
+The command preserves the account role, enabled state, group memberships, SSH permissions and host ownership. It clears the selected account's TOTP, recovery codes, sessions, API keys, associated agent access and Discord approval link. It rejects missing/mismatched confirmation, unknown names, service accounts and disabled named accounts. The temporary password is printed once; protect the output and deliver it through a trusted channel. Sign in locally, change the password, enroll a new authenticator, save the new recovery codes and sign in again using MFA before restoring normal access. Reissue only necessary credentials and re-pair Discord independently. The enrollment requirement persists across restarts and applies even when administrator MFA policy is disabled.
+
+Use `ssh-gateway reset-admin --help` (or `-h`) for usage without accessing the database.
+
+The legacy `ssh-gateway reset-admin --reset-mfa` command still targets the built-in administrator, without changing its role; it can restore an existing disabled administrator named admin. Without the flag, the authenticator remains enabled. A normal WebUI password reset does not clear MFA. Never run recovery against a live production database; the CLI cannot stop another gateway process or revoke already-running remote commands.
 
 For production, apply reverse proxy request/rate limits and resource quotas as well as the gateway's limits. Authentication uses account failure throttling, separate login, MFA enrollment and MFA confirmation rate windows (120 attempts per minute each), and asynchronous scrypt for online password work. Per gateway process, at most two login operations and one authenticated password operation run concurrently; excess work receives HTTP 429 without an additional waiting queue. MFA confirmation and non-password controls do not acquire those password slots. Recovery codes are verified in the login path with the same replay protection. These are configured limits, not deployment benchmarks; a hostile client may still cause denial of service. Restrict reachability and use a private administrative network. Local recovery clears account login throttling and records an audit event.
 
@@ -103,11 +119,11 @@ Audit data may contain sensitive operational details. Choose a retention period 
 Authenticated Web requests to selected workspace and management routes that return 403 or 404 after request validation produce best-effort `web.operation.denied` records. The actor is the human account or scoped key; the target contains a fixed operation name, method, status and a validated numeric/UUID resource identifier when available. It excludes commands, paths, request bodies, query strings, tokens and error messages. Identical records are deduplicated within each one-minute window, and at most 30 distinct denial records are attempted per process per window. Storage-pressure admission applies; if the budget or storage reserve is exhausted, additional denial events are omitted. Unauthenticated requests, invalid CSRF, unknown routes and MCP tool errors are outside this policy. Use independent proxy/security monitoring when comprehensive attempt accounting is required. Stop the gateway, take an offline backup, and run the local maintenance script with the same data volume and an operator-controlled private export directory. Example native commands (replace DATA_DIR with the actual volume path):
 
 ```sh
-DATA_DIR=/data node bin/audit-retention.js --days 90
-DATA_DIR=/data node bin/audit-retention.js --days 90 --apply --export /protected-archive/audit-archive.jsonl
+DATA_DIR=/data ssh-gateway audit-retention --days 90
+DATA_DIR=/data ssh-gateway audit-retention --days 90 --apply --export /protected-archive/audit-archive.jsonl
 ```
 
-For Compose, use a one-off container with the same volume, e.g. `docker compose -f compose.example.yml run --rm --no-deps ssh-gateway node bin/audit-retention.js --days 90` while the service is stopped. Apply requires a new absolute export path and refuses overwrite; it writes a mode-0600 JSONL archive and syncs it before deleting matching rows in one transaction. Minimum retention is 30 days to preserve recent rate-limit evidence. A failed export leaves all records unchanged; a durable export can remain if database commit fails. Move the archive to protected external storage and verify it. The operation logs only counts, not record contents. This is retention, not tamper-evident logging; job outputs and database pages are not pruned by this script. Monitor storage and plan separate job-history retention.
+For Compose, use a one-off container with the same volume, e.g. `docker compose -f compose.example.yml run --rm --no-deps ssh-gateway ssh-gateway audit-retention --days 90` while the service is stopped. Apply requires a new absolute export path and refuses overwrite; it writes a mode-0600 JSONL archive and syncs it before deleting matching rows in one transaction. Minimum retention is 30 days to preserve recent rate-limit evidence. A failed export leaves all records unchanged; a durable export can remain if database commit fails. Move the archive to protected external storage and verify it. The operation logs only counts, not record contents. This is retention, not tamper-evident logging; job outputs and database pages are not pruned by this script. Monitor storage and plan separate job-history retention.
 
 ## Command history and disk pressure
 
@@ -119,7 +135,7 @@ Storage pressure checks also apply to new Web operations and access requests; se
 
 Unexpected storage failures in asynchronous execution or console callbacks pause new execution, revoke local connections and terminate tracked SSH processes. Once maintenance succeeds, it records recovery; orphaned local job states are interrupted rather than replayed. Core management mutations and the identity API commit alongside their audit event. Revocation writes still require writable storage; a host operator must recover an exhausted or unavailable volume. An authorized MCP command cancellation requests termination of the tracked local SSH process even if the cancellation state or audit write fails. A recording failure returns an error rather than a cancellation receipt and pauses execution through the storage-fault gate. A cancellation state successfully written before an audit failure is retained. Check job state after storage recovery; an unsuccessful queued cancellation may still leave the job queued. Local termination does not undo remote effects or guarantee remote descendants have stopped. SQLite may automatically roll back a failed transaction; the gateway preserves the original error so storage faults remain detectable. Automated tests exercise SQLite page-limit exhaustion and automatic rollback on isolated fixture databases. This is not a physical-volume exhaustion or deployment recovery drill.
 
-If the audit threshold is reached before any record qualifies for normal 30-day retention, stop the gateway and use the explicit emergency export mode. For example, `node bin/audit-retention.js --emergency-hours 24` previews eligibility, and `node bin/audit-retention.js --emergency-hours 24 --apply --export /protected-archive/audit-emergency.jsonl` exports durably before pruning. Emergency mode preserves at least one hour of evidence and records a distinct audit event. Do not use it to replace routine archival; preserve the exported evidence outside the volume. Free space for export and SQLite writes is required.
+If the audit threshold is reached before any record qualifies for normal 30-day retention, stop the gateway and use the explicit emergency export mode. For example, `ssh-gateway audit-retention --emergency-hours 24` previews eligibility, and `ssh-gateway audit-retention --emergency-hours 24 --apply --export /protected-archive/audit-emergency.jsonl` exports durably before pruning. Emergency mode preserves at least one hour of evidence and records a distinct audit event. Do not use it to replace routine archival; preserve the exported evidence outside the volume. Free space for export and SQLite writes is required.
 
 ### Offline recovery from low filesystem space
 

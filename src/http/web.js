@@ -103,7 +103,7 @@ const server=configureListener(http.createServer({...listenerOptions,requestTime
    if(pathname.endsWith('/confirm'))getWebFeatures().revokeUserSessions(actor.id,actorName(actor));
    return send(res,200,result);
   }
-  if(webAuth.mfaRequired(actor.id))return send(res,403,{error:'Administrator authenticator enrollment required'});
+  if(webAuth.mfaRequired(actor.id))return send(res,403,{error:'Authenticator enrollment required'});
   if(pathname.startsWith('/api/serial/'))return send(res,200,serialWeb.api(req,pathname,data,actor));
   if(req.method==='POST'&&isGrowth(pathname,data))retention.admitWrite();
   if(pathname.startsWith('/api/settings/'))return await handleSettings(req,res,pathname,data,actor);

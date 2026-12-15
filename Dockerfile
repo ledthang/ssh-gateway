@@ -19,8 +19,10 @@ COPY --from=dependencies /app/node_modules ./node_modules
 COPY LICENSE THIRD_PARTY_NOTICES.md COMMAND_APPROVAL.md server.js ui.html app.html login.html favicon.svg ./
 COPY src/ ./src/
 COPY public/ ./public/
-COPY bin/reset-admin.js bin/audit-retention.js ./bin/
-RUN mkdir /data && chown gateway:gateway /data
+COPY bin/ssh-gateway.js bin/reset-admin.js bin/audit-retention.js ./bin/
+RUN chmod 0755 /app/bin/ssh-gateway.js \
+ && ln -s /app/bin/ssh-gateway.js /usr/local/bin/ssh-gateway \
+ && mkdir /data && chown gateway:gateway /data
 USER gateway
 ENV DATA_DIR=/data BIND=0.0.0.0 PORT=3000 MCP_BIND=0.0.0.0 MCP_PORT=3001 REQUIRE_ADMIN_MFA=true
 EXPOSE 3000 3001

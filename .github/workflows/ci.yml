@@ -75,6 +75,8 @@ jobs:
             -p 127.0.0.1:3012:3000 -p 127.0.0.1:3013:3001 ssh-gateway:ci
           trap 'docker stop ssh-gateway-ci >/dev/null 2>&1 || true' EXIT
           docker exec ssh-gateway-ci sh -ec 'for tool in npm npx yarn yarnpkg corepack; do ! command -v "$tool"; done'
+          docker exec ssh-gateway-ci ssh-gateway --help | grep -q 'Usage: ssh-gateway'
+          docker exec ssh-gateway-ci ssh-gateway reset-admin --help | grep -q -- '--confirm USER'
           for i in $(seq 1 25); do
             if curl -fsS http://127.0.0.1:3012/healthz | grep -q '"ok":true'; then
               curl -fsSL http://127.0.0.1:3012/ | grep -q 'Sign in'

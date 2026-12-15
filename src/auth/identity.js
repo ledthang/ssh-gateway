@@ -96,7 +96,8 @@ function install(db,log=console.log,revokeRunning=()=>{},onAccessRemoved=()=>{},
   run('INSERT INTO audit(ts,actor,action,target) VALUES(?,?,?,?)',N(),'user:'+id,'web.mfa.enrolled',String(id));
   revokeOwnerKeys(id);
  }),requiredMfa=process.env.REQUIRE_ADMIN_MFA==='true';
- const mfaRequired=id=>requiredMfa&&!!get("SELECT 1 FROM web_users WHERE id=? AND kind='human' AND role='admin'",id)&&!mfa.enabled(id);
+ const mfaRequired=id=>!!get('SELECT 1 FROM web_mfa_reenroll WHERE user_id=?',id)||
+  requiredMfa&&!!get("SELECT 1 FROM web_users WHERE id=? AND kind='human' AND role='admin'",id)&&!mfa.enabled(id);
  const requireId=id=>{if(!Number.isSafeInteger(id)||id<1)fail('Invalid ID');return id};
  const str=(v,name,max=64)=>{if(typeof v!=='string'||!v.trim()||v.length>max)fail('Invalid '+name);return v.trim()};
  const user=id=>{const row=get('SELECT id,username,kind,role,enabled,must_change FROM web_users WHERE id=?',id);return row?{...row,mfa_enabled:mfa.enabled(id),mfa_required:mfaRequired(id)}:null;};
@@ -331,7 +332,7 @@ function install(db,log=console.log,revokeRunning=()=>{},onAccessRemoved=()=>{},
    return {ok:true};
   }
   if(route==='/api/keys/create'){
-   if(mfaRequired(a.id))fail('Administrator authenticator enrollment required',403);
+   if(mfaRequired(a.id))fail('Authenticator enrollment required',403);
    if(a.source==='key'&&!scope(a,'users:manage'))fail('User session or explicit management key required',403);
    if(a.must_change)fail('Change bootstrap password first',403);
    const uid=b.user_id===undefined?a.id:requireId(b.user_id);
