@@ -28,13 +28,13 @@ function createWeb({limits,recovery,serialWeb,enrollment,one,many,webAuth,allowe
   return {enrollment:enrollment.pending(actor),hosts:inventory,identities,
    agents:[],grants:[],leases:[],jobs:[],audit:[],managed_ssh:[]};
  }
- const admit=gate(32,4,8),recordDenial=createDenialAudit({audit,retention});
+ const admit=gate(32,4,8,2),recordDenial=createDenialAudit({audit,retention});
 const server=configureListener(http.createServer({...listenerOptions,requestTimeout:0},async(req,res)=>{
  // Keep the original body deadline except for streaming uploads.
  const raw=req.url.split('?')[0]==='/api/sftp/upload'&&rawUpload(req);
  if(raw)req.setTimeout(65000);
  else if(!req.complete){
-  const timer=setTimeout(()=>req.destroy(),30000);
+  const timer=setTimeout(()=>req.destroy(),req.url.split('?')[0]==='/api/sftp/cancel'?5000:30000);
   const clear=()=>clearTimeout(timer);
   req.once('end',clear);req.once('close',clear);
  }
@@ -84,7 +84,7 @@ const server=configureListener(http.createServer({...listenerOptions,requestTime
   const native=pathname==='/api/sftp/download'&&req.method==='POST'&&req.headers['content-type']?.split(';')[0]==='application/x-www-form-urlencoded';
   const form=native?await downloadForm(req):null;
   if(req.method==='POST'&&pathname!=='/api/auth/login'&&!webAuth.csrf(actor,req))return send(res,403,{error:'Invalid CSRF token'});
-  const data=raw?uploadMetadata(req,limits.bytes()):form??(req.method==='POST'?await readWithLimit(req,pathname==='/api/sftp/upload'?12*1024*1024:pathname==='/api/sftp/save'?160*1024:pathname.startsWith('/api/serial/')?2048:65536):{});
+  const data=raw?uploadMetadata(req,limits.bytes()):form??(req.method==='POST'?await readWithLimit(req,pathname==='/api/sftp/upload'?12*1024*1024:pathname==='/api/sftp/save'?160*1024:(pathname.startsWith('/api/serial/')||pathname==='/api/sftp/cancel')?2048:65536):{});
   if(req.method==='POST'){
    const current=webAuth.authenticate(req);
    if(!current||!webAuth.stillActive(current))return send(res,401,{error:'Session or API key expired'});
@@ -214,7 +214,8 @@ const server=configureListener(http.createServer({...listenerOptions,requestTime
     pathname==='/api/state'?'web:read':
     pathname.startsWith('/api/agents')||pathname.startsWith('/api/leases')||pathname.startsWith('/api/grants')||pathname.startsWith('/api/approvals')||pathname.startsWith('/api/command-policy/')||pathname==='/api/jobs/cancel'?'agents:manage':
     'hosts:manage';
-  if(!webAuth.scope(actor,scope))return send(res,403,{error:'Permission denied'});
+  const canCancel=pathname==='/api/sftp/cancel'&&actor.source==='session'&&(webAuth.scope(actor,'sftp:read')||webAuth.scope(actor,'sftp:write'));
+  if(!(pathname==='/api/sftp/cancel'?canCancel:webAuth.scope(actor,scope)))return send(res,403,{error:'Permission denied'});
   if(req.method==='POST'&&(['/api/command-policy/deny','/api/command-policy/mode'].includes(pathname)||pathname==='/api/grants'&&data.mode==='standing')){
    // Approvals must come from a current human browser session, never an API key.
    const approver=actor.source==='session'?webAuth.authenticate(req):null;
