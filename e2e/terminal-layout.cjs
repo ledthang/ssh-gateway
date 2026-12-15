@@ -68,6 +68,10 @@ module.exports=async function checkLayout(context,base){
   const waitStatus=text=>findStatus.getByText(text,{exact:true}).count().then(async n=>{
    if(!n)await page.waitForFunction(text=>document.getElementById('terminalFindStatus').textContent===text,text);
   });
+  const waitSelection=expected=>page.waitForFunction(async value=>{
+   const {state}=await import('/assets/workspace/state.mjs');
+   return state.tabs.get(state.current)?.terminal.getSelection()===value;
+  },expected);
   const selection=()=>page.evaluate(async()=>{
    const {state}=await import('/assets/workspace/state.mjs');
    return state.tabs.get(state.current).terminal.getSelection();
@@ -80,10 +84,10 @@ module.exports=async function checkLayout(context,base){
   await active.locator('.xterm-helper-textarea').focus();
   await page.keyboard.press('Control+Shift+F');await find.waitFor();
   assert.ok(await find.evaluate(el=>el===document.activeElement));
-  await find.fill('alpha');await waitStatus('1 / 2');assert.equal(await selection(),'alpha');
+  await find.fill('alpha');await waitStatus('1 / 2');await waitSelection('alpha');assert.equal(await selection(),'alpha');
   await find.press('Enter');await waitStatus('2 / 2');
   await find.press('Shift+Enter');await waitStatus('1 / 2');
-  await find.fill('界🙂');await waitStatus('1 / 1');assert.equal(await selection(),'界🙂');
+  await find.fill('界🙂');await waitStatus('1 / 1');await waitSelection('界🙂');assert.equal(await selection(),'界🙂');
   await find.fill('missing');await waitStatus('No matches');assert.equal(await selection(),'');
   await find.fill('older line');await waitStatus('1 / 45');
   await page.screenshot({path:'browser-screenshots/terminal-find.png'});

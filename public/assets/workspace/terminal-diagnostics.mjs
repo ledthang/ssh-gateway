@@ -1,4 +1,6 @@
 const failures=new Map([
+ ['parser_limit',['Terminal output limit','Terminal output exceeded the browser parser queue limit. This SSH session was closed. Select Reconnect.']],
+ ['parser_timeout',['Terminal parser timeout','Previous terminal output has not finished parsing. Reconnect is blocked; retry or close this tab and open a new session.']],
  ['ready_timeout',['Connection timeout','The SSH shell was not ready within 30 seconds. Check the connection and select Reconnect.']],
  ['gateway',['Gateway','The gateway could not open this terminal connection.']],
  ['browser',['Browser to gateway','The browser could not open the terminal WebSocket.']],
