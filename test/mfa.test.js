@@ -52,6 +52,24 @@ test('exhausted enrollment requires a fresh challenge on the fifth failed verifi
  }finally{db.close();}
 });
 
+test('pending MFA enrollment is retired at expiry, revocation, logout and shutdown',()=>{
+ const {DatabaseSync}=require('node:sqlite');
+ const db=new DatabaseSync(':memory:');let now=1000;
+ const mfa=require('../src/auth/mfa').install(db,'',()=>{},{now:()=>now});
+ const first={id:1,sessionHash:'fixture-first'},second={id:2,sessionHash:'fixture-second'};
+ try{
+  mfa.start(first);now+=299999;assert.equal(mfa.sweep(),0);
+  now++;assert.equal(mfa.sweep(),1);assert.throws(()=>mfa.confirm(first,''),{status:409});
+  mfa.start(first);mfa.start(second);
+  assert.equal(mfa.sweep((id,session)=>id===2&&session===second.sessionHash),1);
+  assert.throws(()=>mfa.confirm(first,''),{status:409});
+  assert.throws(()=>mfa.confirm(second,''),{status:401});
+  mfa.discardSession(second.sessionHash);assert.throws(()=>mfa.confirm(second,''),{status:409});
+  mfa.start(first);mfa.shutdown();assert.equal(mfa.sweep(),0);
+  assert.throws(()=>mfa.confirm(first,''),{status:409});assert.throws(()=>mfa.start(first),{status:503});
+ }finally{mfa.shutdown();db.close();}
+});
+
 test('MFA confirmation rolls back enrollment and preserves retry on audit failure',async t=>{
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'mfa-audit-fixture-'));
  let app;

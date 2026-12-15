@@ -206,7 +206,7 @@ function install(db,log=console.log,revokeRunning=()=>{},onAccessRemoved=()=>{},
   cookie(res,id,false);
   return outcome;
  });
- const logout=(res,a)=>{if(a.source==='session')run('DELETE FROM web_sessions WHERE hash=?',a.sessionHash);cookie(res,'',true);return{ok:true}};
+ const logout=(res,a)=>{if(a.source==='session'){run('DELETE FROM web_sessions WHERE hash=?',a.sessionHash);mfa.discardSession(a.sessionHash);}cookie(res,'',true);return{ok:true}};
  const rotateCsrf=a=>{
   if(a.source!=='session')fail('Browser session required',403);
   const csrf=a.csrfToken;
@@ -426,6 +426,7 @@ function install(db,log=console.log,revokeRunning=()=>{},onAccessRemoved=()=>{},
   if(actor.source==='key')return !mfaRequired(actor.id)&&!!get('SELECT id FROM web_keys WHERE id=? AND user_id=? AND revoked=0 AND expires>?',actor.key_id,actor.id,N());
   return false;
  };
- return {authenticate:auth,touchKey,scope,canIdentity,visibleIdentity,identityCapabilities,hasIdentityPermission,liveHuman,liveMfaHuman,hasOwnedHost,ownsHost,ownsIdentity,hostSettings,csrf,sameOrigin,login,logout,api,apiHTTP,read,user,stillActive,rotateCsrf,mfaRequired};
+ const enrollmentLive=(id,session)=>!!get('SELECT 1 FROM web_sessions s JOIN web_users u ON u.id=s.user_id WHERE s.hash=? AND s.user_id=? AND s.expires>? AND u.enabled=1 AND u.must_change=0 AND u.kind=\'human\'',session,id,N());
+ return {authenticate:auth,touchKey,scope,canIdentity,visibleIdentity,identityCapabilities,hasIdentityPermission,liveHuman,liveMfaHuman,hasOwnedHost,ownsHost,ownsIdentity,hostSettings,csrf,sameOrigin,login,logout,api,apiHTTP,read,user,stillActive,rotateCsrf,mfaRequired,start:()=>mfa.startCleanup(enrollmentLive),shutdown:mfa.shutdown};
 }
 module.exports={install,hashPassword,verifyPassword};
