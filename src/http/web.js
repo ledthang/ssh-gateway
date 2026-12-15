@@ -155,6 +155,7 @@ const server=configureListener(http.createServer({...listenerOptions,requestTime
    const settings=webAuth.hostSettings(actor,Number(url.searchParams.get('host_id')));
    settings.recovery=recovery.manage(actor,settings.host.id);
    settings.enrollment=one('SELECT username,fingerprint FROM enrollment_policy WHERE host_id=?',settings.host.id);
+   settings.retirements=managed.retirementReceipts(actor,settings.host.id);
    return send(res,200,settings);
   }
   if(pathname==='/api/hosts/share'||pathname==='/api/users/grant'){

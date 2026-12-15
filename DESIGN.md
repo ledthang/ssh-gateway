@@ -36,7 +36,7 @@ The icon-only Files toggle has a tooltip and accessible name. Files has one comp
 
 The footer samples the active connected Linux host using a separate bounded SSH exec channel, not the interactive PTY. CPU and network rates require two samples; unavailable metrics are not zero. Poll visible active sessions only, without extending idle timeout. Stop on disconnect or revocation.
 
-Host Settings exposes managed SSH keys only to the owner. Key setup requires independent host fingerprint verification and a connection test before activation. Show retired public keys for remote removal. Keep the selected SSH account and recipient after sharing changes while both remain available.
+Host Settings exposes managed SSH keys only to the owner. Key setup requires independent host fingerprint verification and a connection test before activation. Show retired public keys for remote removal. Host Settings lists pending retirement receipts with the recorded account, destination, fingerprint and separate local cleanup and remote removal states. Copy the public key, retry local cleanup, or explicitly confirm remote removal using existing dialogs; completed items disappear. Keep the selected SSH account and recipient after sharing changes while both remain available.
 
 Recovery belongs to an individual host. Place a compact action next to Settings and offer the configured card in failed connection details. List only approved console actions and plain-text notes. An explicitly mapped Serial action requires the separate live MFA serial grant and opens the named tab without connecting. Distinguish no configuration from unavailable access without claiming connectivity. Collapsing SSH accounts leaves Settings and Recovery available in the host heading.
 

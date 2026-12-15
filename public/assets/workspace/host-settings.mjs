@@ -20,8 +20,8 @@ credentials.style.overflowWrap='anywhere';
 function credentialPanel(current,key=null){
  const data=current.data;
  credentials.replaceChildren(node('h3','SSH credentials'));
- function action(label,run){
-  const button=node('button',label);button.type='button';button.disabled=current.busy;credentials.append(button,document.createTextNode(' '));
+ function action(label,run,parent=credentials){
+  const button=node('button',label);button.type='button';button.disabled=current.busy;parent.append(button,document.createTextNode(' '));
   button.onclick=async()=>{
    if(context!==current||current.busy)return;
    busy(true);error('');
@@ -46,6 +46,29 @@ function credentialPanel(current,key=null){
   await current.refresh();
  }
  if(!key){
+  if(data.retirements?.length){
+   credentials.append(node('h4','Pending key cleanup'));
+   credentials.append(node('p','Remove retired keys on the remote account. The gateway cannot verify remote removal.'));
+   for(const receipt of data.retirements){
+    const row=node('div');row.className='host-share-row';
+    const info=node('div');info.className='grow';
+    info.append(node('strong',receipt.username+' @ '+receipt.address+':'+receipt.port),
+     node('span',receipt.fingerprint+' · '+receipt.reason),
+     node('span',(receipt.local_removed_at?'Local private key removed':'Local cleanup pending')+' · '+(receipt.remote_confirmed_at?'Remote removal confirmed':'Remote removal pending')));
+    const actions=node('div');row.append(info,actions);credentials.append(row);
+    action('Public key',()=>UI.publicText(receipt.public_key,'Retired public key','Remove this exact key from the recorded remote account.'),actions);
+    if(!receipt.local_removed_at)action('Retry local cleanup',async()=>{
+     const result=await api('/api/managed-ssh/retry-retirement',{host_id:current.host,id:receipt.id});
+     if(await fetchSettings(current))error(result.ok?'Local cleanup completed.':'Local cleanup still pending. Check storage and retry.');
+    },actions);
+    if(!receipt.remote_confirmed_at)action('Confirm remote removal',async()=>{
+     if(!await UI.confirm('Confirm remote key removal?',`Confirm only after removing this exact public key from ${receipt.username} @ ${receipt.address}:${receipt.port}.`))return;
+     if(context!==current||!dialog.open)return;
+     await api('/api/managed-ssh/ack-retirement',{host_id:current.host,id:receipt.id,confirm:true});
+     if(await fetchSettings(current))error('Remote removal acknowledged.');
+    },actions);
+   }
+  }
   if(data.enrollment)credentials.append(node('p','Approved SSH account: '+data.enrollment.username));
   if(!data.enrollment||!data.identities.length)action('Generate SSH key',async()=>{
    const username=data.enrollment?.username||await UI.input('Add SSH account','Enter the remote SSH username for '+data.host.name+'.');
