@@ -99,3 +99,14 @@ test('offline named recovery isolates human accounts and forces password and MFA
   fs.rmSync(dir,{recursive:true,force:true});
  }
 });
+
+test('offline recovery help is non-mutating and works without a database',()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'gateway-recovery-help-'));
+ try{
+  for(const flag of ['--help','-h']){
+   const output=execFileSync(process.execPath,[path.resolve(__dirname,'../bin/reset-admin.js'),flag],{env:{...process.env,DATA_DIR:dir},encoding:'utf8',stdio:'pipe'});
+   assert.match(output,/Usage:/);assert.match(output,/--confirm USER/);assert.match(output,/DATA_DIR/);
+   assert.deepEqual(fs.readdirSync(dir),[]);
+  }
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});

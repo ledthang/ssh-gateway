@@ -7,10 +7,33 @@ const crypto=require('node:crypto');
 const {DatabaseSync}=require('node:sqlite');
 const {hashPassword}=require('../src/auth/identity');
 const {invalidateDiscordRecovery}=require('../src/approval/recovery');
+const args=process.argv.slice(2);
+if(args.length===1&&['--help','-h'].includes(args[0])){
+ console.log([
+  'Offline account recovery — trusted host operator only',
+  '',
+  'Usage:',
+  '  node bin/reset-admin.js                         Reset built-in admin password',
+  '  node bin/reset-admin.js --reset-mfa             Reset admin password and MFA',
+  '  node bin/reset-admin.js --reset-mfa --user USER --confirm USER',
+  '                                                  Recover a named human account',
+  '  node bin/reset-admin.js --help | -h             Show this help',
+  '',
+  'Options:',
+  '  --reset-mfa    Clear authenticator and recovery codes; require new enrollment.',
+  '  --user USER    Exact username of an enabled human account.',
+  '  --confirm USER Repeat the exact username to confirm named recovery.',
+  '',
+  'Environment: DATA_DIR (default: ./data). Must contain an existing gateway.sqlite.',
+  'Stop every gateway instance using the volume and take an offline backup first.',
+  'Recovery revokes sessions, API keys and external approval links.',
+  'Protect the one-time temporary password printed to the console.'
+ ].join('\n'));
+ process.exit(0);
+}
 const dataDir=process.env.DATA_DIR||path.resolve('./data');
 const dbPath=path.join(dataDir,'gateway.sqlite');
 if(!fs.existsSync(dbPath))throw Error('Database not found; refusing to initialize or overwrite it');
-const args=process.argv.slice(2);
 const legacy=args.length===0||args.length===1&&args[0]==='--reset-mfa';
 const named=!legacy&&args.length===5&&args[0]==='--reset-mfa'&&args[1]==='--user'&&args[3]==='--confirm'&&
  /^[a-z][a-z0-9_.-]{2,63}$/.test(args[2])&&args[2]===args[4];
