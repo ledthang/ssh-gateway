@@ -1,5 +1,6 @@
 'use strict';
 const {rollbackAndThrow}=require('../core/storage');
+const {invalidateDiscordRecovery}=require('../approval/recovery');
 const crypto=require('node:crypto');
 const {actorName}=require('../core/principal');
 const N=Date.now,random=()=>crypto.randomBytes(32).toString('base64url'),digest=s=>crypto.createHash('sha256').update(s).digest('hex');
@@ -206,7 +207,7 @@ function install(db,log=console.log,revokeRunning=()=>{},onAccessRemoved=()=>{},
   cookie(res,id,false);
   return outcome;
  });
- const logout=(res,a)=>{if(a.source==='session')run('DELETE FROM web_sessions WHERE hash=?',a.sessionHash);cookie(res,'',true);return{ok:true}};
+ const logout=(res,a)=>{if(a.source==='session'){run('DELETE FROM web_sessions WHERE hash=?',a.sessionHash);mfa.discardSession(a.sessionHash);}cookie(res,'',true);return{ok:true}};
  const rotateCsrf=a=>{
   if(a.source!=='session')fail('Browser session required',403);
   const csrf=a.csrfToken;
@@ -218,7 +219,9 @@ function install(db,log=console.log,revokeRunning=()=>{},onAccessRemoved=()=>{},
  const humanAdmin=a=>{if(a.source!=='session'||a.kind!=='human'||a.role!=='admin'||!scope(a,'users:manage'))fail('Human administrator session required',403);};
  const changePassword=(a,b,prepared)=>{
   if(a.source!=='session'||a.kind!=='human')fail('Human session required',403);
-  if(prepared?prepared.previous!==get('SELECT password FROM web_users WHERE id=?',a.id)?.password:!verifyPassword(b.current_password,get('SELECT password FROM web_users WHERE id=?',a.id).password))fail('Current password incorrect',403);
+  const current=get('SELECT password,must_change FROM web_users WHERE id=?',a.id);
+  if(!current||(prepared?prepared.previous!==current.password:!verifyPassword(b.current_password,current.password)))fail('Current password incorrect',403);
+  if(current.must_change&&typeof b.new_password==='string'&&Buffer.from(b.current_password).equals(Buffer.from(b.new_password)))fail('Choose a different password to complete account setup');
   run('UPDATE web_users SET password=?,must_change=0 WHERE id=?',prepared?prepared.hash:hashPassword(b.new_password),a.id);
   run('DELETE FROM web_sessions WHERE user_id=? AND hash<>?',a.id,a.sessionHash);return{ok:true};
  };
@@ -284,6 +287,7 @@ function install(db,log=console.log,revokeRunning=()=>{},onAccessRemoved=()=>{},
    if(prepared&&prepared.previous!==get('SELECT password FROM web_users WHERE id=?',id)?.password)fail('Account changed; retry',409);
    const password=prepared?prepared.password:random().slice(0,32);
    run('UPDATE web_users SET password=?,must_change=1 WHERE id=?',prepared?prepared.hash:hashPassword(password),id);
+   invalidateDiscordRecovery(db,id);
    run('DELETE FROM web_sessions WHERE user_id=?',id);
    run('UPDATE web_keys SET revoked=1 WHERE user_id=?',id);
    for(const entry of all('SELECT agent_id FROM web_keys WHERE user_id=? AND agent_id IS NOT NULL',id)){
@@ -426,6 +430,7 @@ function install(db,log=console.log,revokeRunning=()=>{},onAccessRemoved=()=>{},
   if(actor.source==='key')return !mfaRequired(actor.id)&&!!get('SELECT id FROM web_keys WHERE id=? AND user_id=? AND revoked=0 AND expires>?',actor.key_id,actor.id,N());
   return false;
  };
- return {authenticate:auth,touchKey,scope,canIdentity,visibleIdentity,identityCapabilities,hasIdentityPermission,liveHuman,liveMfaHuman,hasOwnedHost,ownsHost,ownsIdentity,hostSettings,csrf,sameOrigin,login,logout,api,apiHTTP,read,user,stillActive,rotateCsrf,mfaRequired};
+ const enrollmentLive=(id,session)=>!!get('SELECT 1 FROM web_sessions s JOIN web_users u ON u.id=s.user_id WHERE s.hash=? AND s.user_id=? AND s.expires>? AND u.enabled=1 AND u.must_change=0 AND u.kind=\'human\'',session,id,N());
+ return {authenticate:auth,touchKey,scope,canIdentity,visibleIdentity,identityCapabilities,hasIdentityPermission,liveHuman,liveMfaHuman,hasOwnedHost,ownsHost,ownsIdentity,hostSettings,csrf,sameOrigin,login,logout,api,apiHTTP,read,user,stillActive,rotateCsrf,mfaRequired,start:()=>mfa.startCleanup(enrollmentLive),shutdown:mfa.shutdown};
 }
 module.exports={install,hashPassword,verifyPassword};

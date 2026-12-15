@@ -91,7 +91,12 @@ function installWebFeatures(server, deps) {
       const token = bearer.slice(4);
       const entry = tickets.get(keyHash(token));
       tickets.delete(keyHash(token)); // single-use, consumed even when the attempt fails
-      if (!entry || entry.expires < Date.now() || !getTarget(entry.identity) || !authorized(entry) ||
+      const redeemer=webAuth.authenticate(req,false);
+      const issuer=entry?.actor;
+      const sameCredential=!!issuer&&!!redeemer&&issuer.id===redeemer.id&&issuer.source===redeemer.source&&
+        (issuer.source==='session'? !req.headers.authorization&&issuer.sessionHash===redeemer.sessionHash:
+          issuer.source==='key'&&issuer.key_id===redeemer.key_id);
+      if (!entry || !sameCredential || entry.expires <= Date.now() || !getTarget(entry.identity) || !authorized(entry) ||
           sessions.size >= MAX_SESSIONS) return socket.destroy();
       wss.handleUpgrade(req, socket, head, ws => {
         const sessionId = crypto.randomUUID();

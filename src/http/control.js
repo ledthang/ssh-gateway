@@ -6,6 +6,10 @@ const statusRoutes=new Map([
 const ownerReads=new Set(['/api/workspace/state','/api/state','/api/hosts/settings','/api/owner/inbox','/api/access-requests']);
 const ownerWrites=new Set(['/api/hosts/share','/api/users/grant','/api/managed-ssh/revoke','/api/managed-ssh/cancel-rotation','/api/toggle','/api/approvals','/api/access-requests','/api/hosts/archive','/api/identities/archive','/api/settings/discord/link']);
 function reservedControl(pathname,req,auth){
+ if(pathname==='/api/sftp/cancel'&&req.method==='POST'){
+  const actor=auth.authenticate(req,false);
+  return auth.liveHuman(actor)&&auth.sameOrigin(req)&&auth.csrf(actor,req)&&(auth.scope(actor,'sftp:read')||auth.scope(actor,'sftp:write'))?'cancel':false;
+ }
  if(pathname==='/api/serial/grants'&&req.method==='POST'){
   const actor=auth.authenticate(req,false);
   return actor?.role==='admin'&&auth.liveMfaHuman(actor)&&auth.csrf(actor,req);

@@ -266,7 +266,7 @@ test('delegated enrollment and managed rotation invalidate live SSH sessions',{s
  await post('/api/hosts/share',{identity_id:id,subject_type:'user',subject_id:2,enabled:true,capabilities:['ssh:connect','sftp:read']});
  const ticket=()=>post('/api/terminal/ticket',{identity_id:id});
  const connect=token=>{
-  const socket=new WebSocket(base.replace('http','ws')+'/ws/terminal',['ssh-gateway','sgt.'+token],{origin:base,handshakeTimeout:5000});
+  const socket=new WebSocket(base.replace('http','ws')+'/ws/terminal',['ssh-gateway','sgt.'+token],{origin:base,headers:{Cookie:owner.Cookie},handshakeTimeout:5000});
   sockets.add(socket);return socket;
  };
  async function openTerminal(){

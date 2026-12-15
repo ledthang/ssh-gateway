@@ -30,7 +30,9 @@ test('administrator MFA gate, enrollment, replay and one-time recovery',async()=
   // Trusted local recovery must preserve MFA unless explicitly requested.
   const {execFileSync}=require('node:child_process');
   const recovery=(...args)=>execFileSync(process.execPath,[path.resolve(__dirname,'../bin/reset-admin.js'),...args],{env:{...process.env,DATA_DIR:dir},stdio:'pipe'});
+  db.prepare('INSERT INTO discord_owner_links(user_id,discord_id,bot_id) VALUES(?,?,?)').run(1,'111111111111111111','222222222222222222');
   recovery();assert.equal(db.prepare('SELECT COUNT(*) n FROM web_mfa').get().n,1);
+  assert.equal(db.prepare('SELECT 1 FROM discord_owner_links WHERE user_id=1').get(),undefined);
   assert.equal(auth.stillActive(second.actor),false);
   recovery('--reset-mfa');assert.equal(db.prepare('SELECT COUNT(*) n FROM web_mfa').get().n,0);
   assert.equal(db.prepare('SELECT COUNT(*) n FROM web_mfa_recovery').get().n,0);
@@ -50,6 +52,24 @@ test('exhausted enrollment requires a fresh challenge on the fifth failed verifi
   assert.throws(()=>mfa.confirm(actor,''),{status:409,message:/expired/});
   assert.equal(mfa.enabled(1),false);
  }finally{db.close();}
+});
+
+test('pending MFA enrollment is retired at expiry, revocation, logout and shutdown',()=>{
+ const {DatabaseSync}=require('node:sqlite');
+ const db=new DatabaseSync(':memory:');let now=1000;
+ const mfa=require('../src/auth/mfa').install(db,'',()=>{},{now:()=>now});
+ const first={id:1,sessionHash:'fixture-first'},second={id:2,sessionHash:'fixture-second'};
+ try{
+  mfa.start(first);now+=299999;assert.equal(mfa.sweep(),0);
+  now++;assert.equal(mfa.sweep(),1);assert.throws(()=>mfa.confirm(first,''),{status:409});
+  mfa.start(first);mfa.start(second);
+  assert.equal(mfa.sweep((id,session)=>id===2&&session===second.sessionHash),1);
+  assert.throws(()=>mfa.confirm(first,''),{status:409});
+  assert.throws(()=>mfa.confirm(second,''),{status:401});
+  mfa.discardSession(second.sessionHash);assert.throws(()=>mfa.confirm(second,''),{status:409});
+  mfa.start(first);mfa.shutdown();assert.equal(mfa.sweep(),0);
+  assert.throws(()=>mfa.confirm(first,''),{status:409});assert.throws(()=>mfa.start(first),{status:503});
+ }finally{mfa.shutdown();db.close();}
 });
 
 test('MFA confirmation rolls back enrollment and preserves retry on audit failure',async t=>{
