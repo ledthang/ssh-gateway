@@ -2,7 +2,7 @@
 const {createApplication}=require('./src/application');
 const application=createApplication();
 const {server,mcpServer,config}=application;
-if(require.main===module){
+function start(){
  let shuttingDown=false;
  const shutdown=async(exitCode=0)=>{
   if(shuttingDown)return;
@@ -19,4 +19,6 @@ if(require.main===module){
  server.listen(config.PORT,config.BIND,()=>console.log('Web UI listening on '+config.BIND+':'+config.PORT));
  mcpServer.listen(config.MCP_PORT,config.MCP_BIND,()=>console.log('MCP listening on '+config.MCP_BIND+':'+config.MCP_PORT));
 }
+if(require.main===module)start();
 module.exports=application;
+module.exports.start=start;
