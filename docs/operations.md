@@ -84,7 +84,17 @@ Rotation generates a new managed key, retains old active key and verified pin, a
 
 Do not attach real logs, credentials, keys, hostnames, addresses or runtime data to public issues.
 
-If an authenticator and all recovery codes are lost, a trusted local operator can run `node bin/reset-admin.js --reset-mfa` in the gateway container. This explicitly clears the built-in administrator's TOTP and recovery codes in addition to password/session/key reset. Without the flag, the authenticator remains enabled. Enroll again locally before restoring remote access. Keep a separate trusted operator recovery path. A normal WebUI password reset does not clear MFA.
+If an authenticator and all recovery codes are lost, stop all gateway instances using the volume, restrict ingress to a trusted recovery path, and take a consistent offline backup. Run the recovery CLI with the same data volume. For a named enabled human account, explicitly confirm the exact stored username (example):
+
+```sh
+docker compose -f compose.example.yml stop ssh-gateway
+docker compose -f compose.example.yml run --rm --no-deps ssh-gateway node bin/reset-admin.js --reset-mfa --user operator --confirm operator
+docker compose -f compose.example.yml up -d ssh-gateway
+```
+
+The command preserves the account role, enabled state, group memberships, SSH permissions and host ownership. It clears the selected account's TOTP, recovery codes, sessions, API keys, associated agent access and Discord approval link. It rejects missing/mismatched confirmation, unknown names, service accounts and disabled named accounts. The temporary password is printed once; protect the output and deliver it through a trusted channel. Sign in locally, change the password, enroll a new authenticator, save the new recovery codes and sign in again using MFA before restoring normal access. Reissue only necessary credentials and re-pair Discord independently. The enrollment requirement persists across restarts and applies even when administrator MFA policy is disabled.
+
+The legacy `node bin/reset-admin.js --reset-mfa` command still targets the built-in administrator, without changing its role; it can restore an existing disabled administrator named admin. Without the flag, the authenticator remains enabled. A normal WebUI password reset does not clear MFA. Never run recovery against a live production database; the CLI cannot stop another gateway process or revoke already-running remote commands.
 
 For production, apply reverse proxy request/rate limits and resource quotas as well as the gateway's limits. Authentication uses account failure throttling, separate login, MFA enrollment and MFA confirmation rate windows (120 attempts per minute each), and asynchronous scrypt for online password work. Per gateway process, at most two login operations and one authenticated password operation run concurrently; excess work receives HTTP 429 without an additional waiting queue. MFA confirmation and non-password controls do not acquire those password slots. Recovery codes are verified in the login path with the same replay protection. These are configured limits, not deployment benchmarks; a hostile client may still cause denial of service. Restrict reachability and use a private administrative network. Local recovery clears account login throttling and records an audit event.
 
