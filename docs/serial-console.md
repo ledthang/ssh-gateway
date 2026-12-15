@@ -28,9 +28,9 @@ Before connecting a physical session, inspect the running containers independent
 
 The worker uses only the Python standard library and ships without package installers or third-party Python libraries. It has no network, published ports, privilege, or capability additions. Only it receives the one device with read/write permission. The gateway mounts only the private socket directory, read-only. A human administrator who signed in with MFA must explicitly grant the port in Administration → Users. The recipient signs in with MFA and selects Serial console → Connect serial. The footer shows the line settings reported by the worker after connection, not a guarantee that the target uses those settings. If a profile is not reported, the footer shows Line settings unknown. When updating to the enrollment-bound worker protocol, stop the worker and update both gateway and worker before enabling serial again. Mismatched local versions or enrollment settings cannot connect. For a software-only worker update, verify the existing physical mapping before recreating it. If the mapping changed, create a fresh enrollment. Neither administrator nor SSH permissions imply a serial grant.
 
-## Optional host Recovery action
+## Optional host Console & recovery action
 
-To add **Open Serial** to one host, add `serial_enrollment` to its entry in `RECOVERY_CONSOLES_JSON`. Use its exact host ID, SSH address/port, and the same UUIDv4 as the port in `SERIAL_PORT_JSON`. A serial-only recovery entry does not need a KVM or hypervisor URL. For example:
+To add **Open serial console** to one host, add `serial_enrollment` to its entry in `RECOVERY_CONSOLES_JSON`. Use its exact host ID, SSH address/port, and the same UUIDv4 as the port in `SERIAL_PORT_JSON`. A serial-only recovery entry does not need a KVM or hypervisor URL. For example:
 
 ```json
 [{"host_id":1,"address":"example-host.example.com","port":22,"serial_enrollment":"d2753586-a40a-4995-9cb9-b11297759c64"}]
