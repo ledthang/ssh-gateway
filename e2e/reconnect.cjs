@@ -118,6 +118,24 @@ const {chromium}=require('playwright');
   await page.locator('#toggleExplorer').click();
   await page.setViewportSize({width:390,height:844});
   await page.locator('.app.explorer-hidden').waitFor();
+  // Delay an inert fixture frame before disconnecting. The next ticket must
+  // not be requested while the old xterm write callback is outstanding.
+  await page.evaluate(async()=>{
+   const {state}=await import('/assets/workspace/state.mjs'),tab=state.tabs.get(state.current);
+   const write=tab.terminal.write.bind(tab.terminal);
+   const pending=[];
+   tab.terminal.write=(data,done)=>{
+    if(pending.length||data==='delayed fixture output\r\n'){
+     pending.push([data,done]);
+     window.releaseFixtureWrite=()=>{
+      tab.terminal.write=write;
+      for(const args of pending)write(...args);
+     };
+    }else write(data,done);
+   };
+  });
+  sessions[0].send(JSON.stringify({type:'data',data:'delayed fixture output\r\n'}));
+  await page.waitForFunction(()=>typeof window.releaseFixtureWrite==='function');
   sessions[0].close();
   await reconnect.waitFor();
   assert.equal(await files.isDisabled(),true);
@@ -131,6 +149,9 @@ const {chromium}=require('playwright');
   await page.screenshot({path:'browser-screenshots/reconnect-disconnected.png'});
   const newSocket=new Promise(resolve=>{upcoming=resolve;});
   await reconnect.press('Enter');
+  await page.locator('#tabs').getByText('Connecting',{exact:true}).waitFor();
+  assert.equal(tickets.length,1,'reconnect must wait for the previous parser');
+  await page.evaluate(()=>{window.releaseFixtureWrite();delete window.releaseFixtureWrite;});
   await newSocket;
   await page.keyboard.type('not sent before ready');
   assert.deepEqual(input,[]);
@@ -139,6 +160,7 @@ const {chromium}=require('playwright');
   await page.locator('#tabs').getByText('Connected',{exact:true}).waitFor();
   await hasOutput('Connected to a new SSH shell.');
   await hasOutput('previous shell output');
+  await hasOutput('delayed fixture output');
   const lines=await page.evaluate(async()=>{
    const {state}=await import('/assets/workspace/state.mjs'),buffer=state.tabs.get(state.current).terminal.buffer.active;
    return Array.from({length:buffer.length},(_,index)=>buffer.getLine(index)?.translateToString(true)||'').join('\n');
@@ -194,7 +216,11 @@ const {chromium}=require('playwright');
   await page.clock.fastForward(31000);
   assert.ok(await files.isEnabled());
   assert.equal(input.map(([,data])=>data).join(''),'new-input');
-  sessions[3].close();await reconnect.waitFor();
+  // An oversized inert frame closes this session rather than extending the queue.
+  sessions[3].send(JSON.stringify({type:'data',data:'x'.repeat(1024*1024+1)}));
+  await page.locator('#tabs').getByText('Failed',{exact:true}).waitFor();
+  await reconnect.waitFor();
+  assert.ok(await files.isDisabled());
   identities=[];
   await reconnect.click();
   await page.locator('#emptyTerminal').waitFor();
