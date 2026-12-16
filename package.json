@@ -20,7 +20,9 @@
     "test": "node --test",
     "check": "node scripts/check-syntax.js",
     "reset-admin": "node bin/reset-admin.js",
-    "lint": "eslint \"*.js\" \"src/**/*.js\" \"public/**/*.mjs\" \"scripts/*.js\" \"bin/*.js\" \"test/*.js\" \"e2e/*.cjs\" --max-warnings 0"
+    "lint": "eslint \"*.js\" \"src/**/*.js\" \"public/**/*.mjs\" \"scripts/*.js\" \"bin/*.js\" \"test/*.js\" \"e2e/*.cjs\" --max-warnings 0",
+    "format": "prettier --write \"*.{js,mjs}\" \"{src,bin,scripts,test}/**/*.js\" \"e2e/*.cjs\" \"public/**/*.{mjs,css}\"",
+    "format:check": "prettier --check \"*.{js,mjs}\" \"{src,bin,scripts,test}/**/*.js\" \"e2e/*.cjs\" \"public/**/*.{mjs,css}\""
   },
   "dependencies": {
     "@xterm/addon-fit": "0.11.0",
@@ -30,6 +32,7 @@
     "ws": "8.23.2"
   },
   "devDependencies": {
-    "eslint": "10.17.0"
+    "eslint": "10.17.0",
+    "prettier": "3.10.3"
   }
 }

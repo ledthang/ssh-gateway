@@ -37,6 +37,8 @@ jobs:
         if: matrix.node == '26'
       - run: npm run lint
         if: matrix.node == '26'
+      - run: npm run format:check
+        if: matrix.node == '26'
       - name: Audit production dependencies
         if: matrix.node == '26'
         run: npm audit --omit=dev --audit-level=high
