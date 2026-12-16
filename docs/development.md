@@ -80,3 +80,21 @@ The embedded application accepts a trusted transport adapter through `createAppl
 - `replaceStaged({sftp, call, guard, path, originalPath, version, stage, sha256})` must use one server operation that validates the original path mapping, regular target, exact version and staged bytes, preserves ownership and permissions and consumes the staging name on success. Return `saved` only on acknowledgement, or `conflict` for a confirmed rejection without publication. Other results are uncertain. Never emulate this with separate stat and rename commands.
 
 The synthetic strict adapter in the editor tests models that contract. It provides no deployment capability. The built-in optimistic adapter checks SHA-256, resolved path and available POSIX metadata, including numeric ownership and ordinary mode bits, before same-directory POSIX rename. It cannot atomically compare versions, pin inode identity, detect hardlinks, or preserve ACLs and extended attributes. Its final check-to-rename race is intentional and disclosed to the operator. An explicitly supplied strict adapter must not silently degrade to optimistic publication.
+
+### Streaming SFTP benchmark
+
+Use a disposable loopback OpenSSH server with the SFTP subsystem, the current test user, and a private temporary directory shared with the client. Set `D` to its absolute path and `PORT` to the listener port. Provide the fixture client key as `client`, the pinned Ed25519 server public key as `host.pub` and the verified host entry as `known_hosts` in that directory. Never use live credentials or commit the directory.
+
+```sh
+dd if=/dev/urandom of="$D/input" bs=1M count=4
+for width in 1 8 16 32 64; do
+  node scripts/bench-sftp.js "$D" "$PORT" 4 "$width"
+done
+printf 'put %s/input %s/native\nget %s/native %s/output\n' "$D" "$D" "$D" "$D" |
+  time sftp -F /dev/null -b - -P "$PORT" -i "$D/client" -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$D/known_hosts" 127.0.0.1
+cmp "$D/input" "$D/output"
+```
+
+Each row reports width, upload and download MB/s, client CPU ms and peak RSS MiB. Width 1 models sequential 32 KiB writes and 64 KiB reads with default TCP behavior. Parallel runs enable TCP_NODELAY. The client checks SHA-256 and includes staging and publication. Native batch timing also includes connection setup. Repeat through a loopback delay relay with 3.5 ms per direction, keeping the same pinned key and updating the test port. Repeat at 128 MiB by changing both the input count and size argument. Measure disk and link ceilings separately before interpreting a LAN result. This microbenchmark excludes HTTP, proxy, browser and live authorization overhead.
+
+The streaming window holds up to 32 requests of 32 KiB per session, including reordered reads. Eight simultaneous sessions allow up to 8 MiB of scheduled payload plus source chunks, HTTP, SSH and runtime buffers. The legacy buffered API retains separate limits. TCP_NODELAY stays enabled on the shared SSH connection after the first stream.

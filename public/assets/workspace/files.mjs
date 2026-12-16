@@ -45,9 +45,15 @@ function updateFileControls(){
  if(progress?.total>0){bar.max=progress.total;bar.value=progress.bytes;}
  else{bar.removeAttribute('value');bar.removeAttribute('max');}
  const percent=progress?.total>0?Math.floor(100*progress.bytes/progress.total)+'% · ':'';
- const label=busy?.cancelling?'Cancelling…':progress?.phase==='publishing'?'Publishing file… Cancellation is no longer available.':
-  progress?.phase==='writing'?'SFTP written: '+percent+fileSize(progress.bytes)+' / '+fileSize(progress.total):
-  progress?.phase==='reading'?'SFTP read: '+fileSize(progress.bytes):busy?.label||'';
+ const rate=busy?.rate;
+ const eta=rate&&progress?.total>progress.bytes?' · ETA '+Math.ceil((progress.total-progress.bytes)/rate)+'s':'';
+ const speed=rate?' · '+fileSize(rate).replace(' ','\u00a0')+'/s'+eta:'';
+ const label=busy?.cancelling?'Cancelling…':busy?.misses>=3?'Gateway status unavailable. Waiting for a response…':
+  progress?.phase==='publishing'?'Publishing file… Cancellation is no longer available.':
+  progress?.phase==='opening'?'Opening remote file…':
+  progress?(progress.phase==='writing'?'SFTP written: ':'SFTP read: ')+percent+fileSize(progress.bytes)+
+   (progress.total===null?'':' / '+fileSize(progress.total))+speed:busy?.label||'';
+ $('fileCancel').textContent=busy?.controller&&!progress?'Stop browser upload':'Cancel transfer';
  if($('fileActivity').textContent!==label)$('fileActivity').textContent=label;
  const canCancel=!!busy?.transferId&&currentContext(busy.context);
  $('fileCancel').hidden=!canCancel;$('fileCancel').disabled=!canCancel||busy.cancelling||progress?.phase==='publishing';
@@ -326,8 +332,9 @@ async function sendFile(file,context,mode,creating=false){
  }catch(e){
   if(currentContext(context)){
    const cancelled=e.message==='File transfer cancelled';
+   if(e.localAbort){uploadResult(e.message,false,true);notice(e.message,true);return;}
    const uncertain=dispatched&&(!e.status||e.message.startsWith('Upload outcome unknown.')||/^HTTP (?:5\d\d)$/.test(e.message)||e.message==='Internal server error');
-   const message=uncertain?'Upload outcome unknown. Refresh and inspect the destination before retrying. File: '+file.name:cancelled?e.message:'Upload failed: '+e.message;
+   const message=e.status===413?'HTTP 413. Upload too large. Check the gateway and reverse proxy body limits.':uncertain?'Upload outcome unknown. Refresh and inspect the destination before retrying. File: '+file.name:cancelled?e.message:'Upload failed: '+e.message;
    uploadResult(message,!cancelled&&!uncertain,uncertain);notice(message,!cancelled);
   }
  }finally{

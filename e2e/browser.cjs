@@ -539,6 +539,7 @@ const {chromium}=require('playwright');
   await page.locator('#files table').waitFor();
   assert.equal(await page.locator('#upload').getAttribute('title'),'Upload to .');
   assert.ok(await page.locator('#mkdir').isEnabled());
+  await require('./file-transfer.cjs')(page,chooseUpload);
   let uploads=0,releaseUpload;
   const holdUpload=new Promise(resolve=>{releaseUpload=resolve;});
   await page.route('**/api/sftp/upload',async route=>{

@@ -1,4 +1,5 @@
 'use strict';
+const {STREAM_WINDOW}=require('./request-window');
 const path=require('node:path');
 const {WebSocket}=require('ws');
 const {promiseSSH}=require('./connection');
@@ -86,11 +87,13 @@ function createSftp({fileEditor,limits={bytes:transferLimit},DIR,knownHosts,getT
        return await Promise.race([
         (async()=>{
          if(!session){const result=await connect(identity,getTarget,knownHosts,DIR,controller.signal);conn=result.conn;host=result.t;try{guard();}catch(e){conn.end();throw e;}}
+         // Avoid delayed acknowledgements stalling small SFTP packets on the shared TCP connection.
+         if(stream)conn.setNoDelay?.(true);
          guard();channel=await new Promise((resolve,reject)=>conn.sftp((e,s)=>e?reject(e):resolve(s)));
          try{guard();}catch(e){channel.end();throw e;}
          const meter={
-          start:()=>{slot.progress.phase=action==='upload'?'writing':'reading';},
-          bytes:count=>{slot.progress.bytes+=count;if(count>0&&isTransfer)timer.refresh();},
+          start:size=>{if(stream&&action==='download')slot.progress.total=size??null;slot.progress.phase=action==='upload'?'writing':'reading';},
+          bytes:count=>{slot.progress.bytes+=count;if(slot.progress.total!==null&&slot.progress.bytes>slot.progress.total)slot.progress.total=null;if(count>0&&isTransfer)timer.refresh();},
           publish:()=>{slot.progress.phase='publishing';}
          };
          const result=await fn(channel,meter,controller.signal);guard();
@@ -113,7 +116,7 @@ function createSftp({fileEditor,limits={bytes:transferLimit},DIR,knownHosts,getT
     if(stream&&action==='upload'){
       const limit=limits.bytes();
       const {size,cleanupPending,modeUnconfirmed}=await runSftp((sftp,meter)=>uploadNewFile({
-       sftp,call,guard,remotePath,mode:body.mode,source:stream.req.iterator({destroyOnReturn:false}),expected:body.size,limit,
+       sftp,call,guard,remotePath,mode:body.mode,windowSize:STREAM_WINDOW,source:stream.req.iterator({destroyOnReturn:false}),expected:body.size,limit,
        beforePublish:meter.publish,onStart:meter.start,onBytes:meter.bytes
       }),body.size);
       safeAudit(actorName(actor),'sftp.upload',identity);
@@ -124,7 +127,7 @@ function createSftp({fileEditor,limits={bytes:transferLimit},DIR,knownHosts,getT
       const finish=result=>{session.lastDownload={id:body.transfer_id,until:Date.now()+120000,result};};
       session.lastDownload=null;
       try{
-       const bytes=await runSftp((sftp,meter)=>downloadFile({sftp,remotePath,call,guard,limit:limits.bytes(),meter,write:stream.write}));
+       const bytes=await runSftp((sftp,meter)=>downloadFile({sftp,remotePath,call,guard,limit:limits.bytes(),meter,windowSize:STREAM_WINDOW,write:stream.write}));
        safeAudit(actorName(actor),'sftp.download',identity);
        finish({phase:'complete',bytes});
        return {bytes};

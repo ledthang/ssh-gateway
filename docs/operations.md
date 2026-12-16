@@ -178,7 +178,22 @@ Set **Admin → Settings → File transfers** to an integer from 1 to 1024 GiB p
 
 Files sends raw upload bytes and uses the browser download manager for downloads. Check browser download status for final local completion. The gateway stops a transfer after 60 seconds without byte progress. Keep the terminal and login session active. Session expiry, permission changes, remote disk capacity or a proxy deadline can still interrupt a transfer. Set the reverse proxy body limit at least as high as the configured maximum, disable request and response buffering, allow idle timeouts longer than 60 seconds and avoid a shorter total upstream deadline.
 
-Files rejects oversized uploads before reading the file. The bar below the path shows activity during preparation and transfer to the gateway. Percentages measure bytes written over SFTP. Wait for the upload confirmation after publication.
+For example, inside the existing authenticated Nginx proxy location for the transfer endpoints, retain the upstream and forwarded headers and add these directives for the default limit. Adjust every intermediary, including any CDN with a smaller hard cap. HTTP 413 can come from either the gateway or a proxy.
+
+```nginx
+client_max_body_size 10g;
+proxy_http_version 1.1;
+proxy_request_buffering off;
+proxy_buffering off;
+client_body_timeout 120s;
+proxy_send_timeout 120s;
+proxy_read_timeout 120s;
+send_timeout 120s;
+```
+
+Before registration, **Stop browser upload** aborts only the local request. A buffering proxy might already have sent the body. If status stays unavailable, check proxy routing and buffering. Inspect the destination before retrying an uncertain upload.
+
+Files measures acknowledged writes or bytes handed to the download sink. Speed and ETA use successive status samples. Download totals come from the initial file size and disappear if the file grows past it. Even at 100%, wait for publication and the final upload confirmation.
 
 Only a successfully listed directory enables Upload and New folder. During publication, Cancel is disabled. A staging cleanup warning confirms that the destination was published. Do not upload the file again.
 
