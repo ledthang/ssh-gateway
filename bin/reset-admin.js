@@ -9,7 +9,7 @@ const { hashPassword } = require('../src/auth/identity');
 const { revokeUserKeyRecords } = require('../src/access/revocation');
 const { invalidateDiscordRecovery } = require('../src/approval/recovery');
 const { migrate } = require('../src/core/schema');
-const { transaction } = require('../src/core/sql');
+const { guard, transaction } = require('../src/core/sql');
 const args = process.argv.slice(2);
 if (args.length === 1 && ['--help', '-h'].includes(args[0])) {
   console.log(
@@ -52,7 +52,7 @@ if (!legacy && !named)
   throw Error('Use --reset-mfa --user USERNAME --confirm USERNAME with an exact matching account name');
 const username = named ? args[2] : 'admin',
   resetMfa = args.includes('--reset-mfa');
-const db = new DatabaseSync(dbPath);
+const db = guard(new DatabaseSync(dbPath));
 try {
   migrate(db);
   const password = crypto.randomBytes(32).toString('base64url').slice(0, 32);

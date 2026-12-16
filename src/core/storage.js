@@ -3,14 +3,14 @@ const fs = require('node:fs'),
   path = require('node:path'),
   crypto = require('node:crypto');
 const { DatabaseSync } = require('node:sqlite');
-const { transaction, statement } = require('./sql');
+const { guard, transaction, statement } = require('./sql');
 const { migrate } = require('./schema');
 function openStorage(DIR) {
   process.umask(0o077);
   fs.mkdirSync(DIR, { recursive: true, mode: 0o700 });
   if (fs.lstatSync(DIR).isSymbolicLink()) throw Error('DATA_DIR must not be a symbolic link');
   fs.chmodSync(DIR, 0o700);
-  const db = new DatabaseSync(path.join(DIR, 'gateway.sqlite'));
+  const db = guard(new DatabaseSync(path.join(DIR, 'gateway.sqlite')));
   fs.chmodSync(path.join(DIR, 'gateway.sqlite'), 0o600);
   db.exec('PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;');
   migrate(db);

@@ -3,9 +3,10 @@ const test = require('node:test'),
   assert = require('node:assert/strict');
 const { DatabaseSync } = require('node:sqlite');
 const { transaction } = require('../src/core/storage');
+const { guard } = require('../src/core/sql');
 
 function fixture() {
-  const db = new DatabaseSync(':memory:');
+  const db = guard(new DatabaseSync(':memory:'));
   db.exec('CREATE TABLE items(name TEXT NOT NULL)');
   const add = name => db.prepare('INSERT INTO items(name) VALUES(?)').run(name);
   const names = () =>
@@ -166,4 +167,74 @@ test('async work is refused before it runs', async () => {
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(started, false);
   assert.deepEqual(names(), []);
+});
+
+test('a caught automatic rollback from a raw statement in outer work fails closed', () => {
+  const { db, add, names } = fixture();
+  db.exec(
+    "CREATE TEMP TRIGGER fixture_auto_rollback BEFORE INSERT ON items WHEN NEW.name='abort' BEGIN SELECT RAISE(ROLLBACK,'fixture automatic rollback'); END"
+  );
+  let refused;
+  assert.throws(
+    () =>
+      transaction(db, () => {
+        add('before');
+        try {
+          db.prepare('INSERT INTO items(name) VALUES(?)').run('abort');
+        } catch {
+          // Swallowed on purpose: the helper must still refuse to continue.
+        }
+        try {
+          db.exec("INSERT INTO items(name) VALUES('after')");
+        } catch (error) {
+          refused = error;
+        }
+      }),
+    /fixture automatic rollback/
+  );
+  assert.match(refused.message, /fixture automatic rollback/);
+  assert.deepEqual(names(), []);
+});
+
+test('no second automatic rollback can run after a nested abort', () => {
+  const { db, add, names } = fixture();
+  db.exec(
+    "CREATE TEMP TRIGGER fixture_auto_rollback BEFORE INSERT ON items WHEN NEW.name LIKE 'abort%' BEGIN SELECT RAISE(ROLLBACK,'fixture automatic rollback'); END"
+  );
+  assert.throws(
+    () =>
+      transaction(db, () => {
+        try {
+          transaction(db, () => add('abort-1'));
+        } catch {
+          // First loss detected through the nested savepoint.
+        }
+        for (const name of ['abort-2', 'after'])
+          try {
+            add(name);
+          } catch {
+            // Every later statement is refused, so nothing reaches autocommit.
+          }
+      }),
+    /fixture automatic rollback/
+  );
+  assert.deepEqual(names(), []);
+});
+
+test('a synchronous callback returning a promise cannot write after rollback', async () => {
+  const { db, add, names } = fixture();
+  let continuation;
+  assert.throws(
+    () =>
+      transaction(db, () => {
+        add('inside');
+        return (continuation = Promise.resolve().then(() => add('after rollback')));
+      }),
+    /must be synchronous/
+  );
+  await assert.rejects(continuation, /blocked until abandoned asynchronous/);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(names(), []);
+  transaction(db, () => add('recovered'));
+  assert.deepEqual(names(), ['recovered']);
 });

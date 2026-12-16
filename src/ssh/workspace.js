@@ -4,6 +4,7 @@
 // remain separate: browser sessions require an independently authenticated admin.
 const path = require('node:path');
 const crypto = require('node:crypto');
+const { performance } = require('node:perf_hooks');
 const { StringDecoder } = require('node:string_decoder');
 const { WebSocketServer, WebSocket } = require('ws');
 const telemetry = require('./telemetry');
@@ -78,7 +79,7 @@ function installWebFeatures(server, deps) {
   // Explicit revocation stops sessions immediately; this only bounds how long
   // output may reuse a verdict before other state changes are noticed.
   function outputAuthorized(session) {
-    const now = Date.now();
+    const now = performance.now();
     if (session.authorizedUntil > now) return true;
     if (!authorized(session)) return false;
     session.authorizedUntil = now + OUTPUT_RECHECK_MS;
