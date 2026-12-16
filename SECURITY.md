@@ -55,9 +55,15 @@ The inbox projection is read-only. GET and POST `/api/access-requests` list and 
 
 A valid agent credential and enabled identity assignment are prerequisites. Temporary access also requires a live lease; explicitly granted standing access is non-root and one-shot human-approved. Command approval never creates access. A hard denial takes precedence over the
 built-in exact read-only rules, the optional reviewer and human approvals.
-Commands containing ASCII control characters are rejected. Complex commands never
-qualify for automatic approval by the built-in classifier or reviewer; they need
-explicit human approval. An eligible human host owner may opt to reuse eligible temporary approval for the exact command on that lease, up to its expiry.
+Commands containing ASCII control characters are rejected. Compound commands require human approval by default. The only built-in exception
+is the explicit COMPOUND_POSIX_DIAGNOSTICS target in [command approval](docs/approval.md).
+It permits two to eight exact diagnostic operations joined by spaced `&&` for
+temporary non-root, non-manual access. This affects every eligible agent on that
+identity independently of AI review mode. Shadow observations cannot authorize jobs.
+The operator must trust the remote POSIX shell, startup files, aliases, functions,
+PATH and executables. Matching syntax does not verify their effects. Recheck these
+assumptions after host changes and remove the setting before reusing a destination.
+A failing operation may stop later operations without undoing earlier ones. An eligible human host owner may opt to reuse eligible temporary approval for the exact command on that lease, up to its expiry.
 
 A human administrator with a browser session and CSRF token can set or remove an
 exact deny with `POST /api/command-policy/deny` and the JSON fields `agent_id`,
