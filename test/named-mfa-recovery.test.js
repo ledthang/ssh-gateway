@@ -181,3 +181,38 @@ test('offline recovery help is non-mutating and works without a database', () =>
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('an invalid offline recovery does not commit a legacy schema upgrade', () => {
+  const { DatabaseSync } = require('node:sqlite');
+  const { openStorage } = require('../src/core/storage');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gateway-recovery-migration-'));
+  let db;
+  try {
+    db = openStorage(dir).db;
+    db.exec("PRAGMA user_version=0; INSERT INTO agents(name,hash,enabled) VALUES('fixture-orphan','fixture-hash',1)");
+    db.close();
+    db = null;
+    assert.throws(
+      () =>
+        execFileSync(
+          process.execPath,
+          [
+            path.resolve(__dirname, '../bin/reset-admin.js'),
+            '--reset-mfa',
+            '--user',
+            'missing-user',
+            '--confirm',
+            'missing-user'
+          ],
+          { env: { ...process.env, DATA_DIR: dir }, encoding: 'utf8', stdio: 'pipe' }
+        ),
+      /Eligible human account not found/
+    );
+    db = new DatabaseSync(path.join(dir, 'gateway.sqlite'));
+    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 0);
+    assert.equal(db.prepare("SELECT enabled FROM agents WHERE name='fixture-orphan'").get().enabled, 1);
+  } finally {
+    db?.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
