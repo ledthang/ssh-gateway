@@ -1,5 +1,5 @@
 'use strict';
-const { rollbackAndThrow } = require('../core/storage');
+const { transaction: sharedTransaction } = require('../core/storage');
 const fs = require('node:fs'),
   path = require('node:path'),
   crypto = require('node:crypto');
@@ -306,15 +306,8 @@ function install({
       trust?.cleanup();
     }
   }
-  function transaction(fn) {
-    db.exec('BEGIN IMMEDIATE');
-    try {
-      const v = fn();
-      db.exec('COMMIT');
-      return v;
-    } catch (e) {
-      rollbackAndThrow(db, e);
-    }
+  function transaction(work) {
+    return sharedTransaction(db, work);
   }
   function assertEnable(id) {
     const r = one('SELECT status FROM managed_ssh WHERE identity_id=?', id);

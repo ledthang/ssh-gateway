@@ -1,5 +1,5 @@
 'use strict';
-const { rollbackAndThrow } = require('../core/storage');
+const { transaction } = require('../core/storage');
 const { invalidateDiscordRecovery } = require('../approval/recovery');
 const crypto = require('node:crypto');
 const { actorName } = require('../core/principal');
@@ -105,17 +105,13 @@ function install(
   ) {
     // All old assignments lose authority. Invalidate execution evidence in the
     // same transaction so later regrant cannot resurrect a lease or approval.
-    db.exec('BEGIN IMMEDIATE');
-    try {
+    transaction(db, () => {
       db.exec(
         "ALTER TABLE web_permissions ADD COLUMN capabilities INTEGER NOT NULL DEFAULT 0 CHECK(capabilities BETWEEN 0 AND 15); UPDATE leases SET revoked=1; DELETE FROM command_grants; UPDATE grants SET enabled=0,mode='denied' WHERE mode='standing'; UPDATE jobs SET result_revoked=1,status=CASE WHEN status IN ('pending','queued') THEN 'denied' ELSE status END;"
       );
       if (get("SELECT 1 FROM sqlite_master WHERE type='table' AND name='access_requests'"))
         db.exec("UPDATE access_requests SET status='revoked' WHERE status='pending'");
-      db.exec('COMMIT');
-    } catch (error) {
-      rollbackAndThrow(db, error);
-    }
+    });
   }
   if (
     !db
@@ -377,77 +373,72 @@ function install(
       let outcome,
         newDevice = null,
         invalidCredentials = false;
-      db.exec('BEGIN IMMEDIATE');
       try {
-        if (lockedOut(failures())) fail('Too many login attempts', 429);
-        const current = get("SELECT * FROM web_users WHERE username=? AND kind='human' AND enabled=1", name);
-        if (
-          !verified ||
-          !row ||
-          !current ||
-          current.id !== row.id ||
-          current.password !== row.password ||
-          current.role !== row.role ||
-          current.must_change !== row.must_change
-        ) {
-          invalidCredentials = true;
-          fail('Invalid username, password or authenticator code', 401);
-        }
-        const hasFactor = mfa.enabled(current.id);
-        // This prompt carries no authority. The next request repeats every login check.
-        if (hasFactor && b.prompt_mfa === true && b.otp === undefined) {
-          db.exec('COMMIT');
-          return { factor_required: true };
-        }
-        if (!mfa.verify(current.id, b.otp)) {
-          invalidCredentials = true;
-          fail('Invalid username, password or authenticator code', 401);
-        }
-        const device = knownDevice(req, name);
-        if (device) run('UPDATE web_devices SET count=0 WHERE hash=?', device.hash);
-        else {
-          run('DELETE FROM web_attempts WHERE username=?', name);
-          newDevice = issueDevice(name);
-        }
-        run('DELETE FROM web_sessions WHERE expires<=?', N());
-        if (
-          get('SELECT COUNT(*) n FROM web_sessions WHERE user_id=?', current.id).n >= 32 ||
-          get('SELECT COUNT(*) n FROM web_sessions').n >= 2048
-        )
-          fail('Session capacity reached; sign out an existing session', 429);
-        run(
-          'INSERT INTO web_sessions(hash,user_id,csrf,expires) VALUES(?,?,?,?)',
-          sessionHash,
-          current.id,
-          digest(c),
-          expires
-        );
-        if (hasFactor) run('INSERT INTO web_mfa_sessions(session_hash) VALUES(?)', sessionHash);
-        outcome = { user: user(current.id), csrf: c, expires };
-        onSuccess(outcome);
-        db.exec('COMMIT');
+        outcome = transaction(db, () => {
+          if (lockedOut(failures())) fail('Too many login attempts', 429);
+          const current = get("SELECT * FROM web_users WHERE username=? AND kind='human' AND enabled=1", name);
+          if (
+            !verified ||
+            !row ||
+            !current ||
+            current.id !== row.id ||
+            current.password !== row.password ||
+            current.role !== row.role ||
+            current.must_change !== row.must_change
+          ) {
+            invalidCredentials = true;
+            fail('Invalid username, password or authenticator code', 401);
+          }
+          const hasFactor = mfa.enabled(current.id);
+          // This prompt carries no authority. The next request repeats every login check.
+          if (hasFactor && b.prompt_mfa === true && b.otp === undefined) return { factor_required: true };
+          if (!mfa.verify(current.id, b.otp)) {
+            invalidCredentials = true;
+            fail('Invalid username, password or authenticator code', 401);
+          }
+          const device = knownDevice(req, name);
+          if (device) run('UPDATE web_devices SET count=0 WHERE hash=?', device.hash);
+          else {
+            run('DELETE FROM web_attempts WHERE username=?', name);
+            newDevice = issueDevice(name);
+          }
+          run('DELETE FROM web_sessions WHERE expires<=?', N());
+          if (
+            get('SELECT COUNT(*) n FROM web_sessions WHERE user_id=?', current.id).n >= 32 ||
+            get('SELECT COUNT(*) n FROM web_sessions').n >= 2048
+          )
+            fail('Session capacity reached; sign out an existing session', 429);
+          run(
+            'INSERT INTO web_sessions(hash,user_id,csrf,expires) VALUES(?,?,?,?)',
+            sessionHash,
+            current.id,
+            digest(c),
+            expires
+          );
+          if (hasFactor) run('INSERT INTO web_mfa_sessions(session_hash) VALUES(?)', sessionHash);
+          const session = { user: user(current.id), csrf: c, expires };
+          onSuccess(session);
+          return session;
+        });
       } catch (error) {
-        try {
-          rollbackAndThrow(db, error);
-        } catch (rolledBack) {
-          const device = invalidCredentials && row && knownDevice(req, name);
-          if (device)
-            run(
-              'UPDATE web_devices SET count=CASE WHEN since<? THEN 1 ELSE count+1 END,since=? WHERE hash=?',
-              N() - 900000,
-              N(),
-              device.hash
-            );
-          else if (invalidCredentials && row)
-            run(
-              'INSERT INTO web_attempts(username,count,since) VALUES(?,1,?) ON CONFLICT(username) DO UPDATE SET count=CASE WHEN since<? THEN 1 ELSE count+1 END,since=excluded.since',
-              name,
-              N(),
-              N() - 900000
-            );
-          throw rolledBack;
-        }
+        const device = invalidCredentials && row && knownDevice(req, name);
+        if (device)
+          run(
+            'UPDATE web_devices SET count=CASE WHEN since<? THEN 1 ELSE count+1 END,since=? WHERE hash=?',
+            N() - 900000,
+            N(),
+            device.hash
+          );
+        else if (invalidCredentials && row)
+          run(
+            'INSERT INTO web_attempts(username,count,since) VALUES(?,1,?) ON CONFLICT(username) DO UPDATE SET count=CASE WHEN since<? THEN 1 ELSE count+1 END,since=excluded.since',
+            name,
+            N(),
+            N() - 900000
+          );
+        throw error;
       }
+      if (outcome.factor_required) return outcome;
       res.setHeader('Set-Cookie', newDevice ? [sessionCookie(id), deviceCookie(newDevice)] : sessionCookie(id));
       return outcome;
     });
@@ -731,15 +722,11 @@ function install(
   };
   const api = (a, route, b, onMutation = () => {}, prepared) => {
     if (route.startsWith('/api/auth/mfa/')) return mutate(a, route, b, prepared);
-    db.exec('BEGIN IMMEDIATE');
-    try {
+    return transaction(db, () => {
       const result = mutate(a, route, b, prepared);
       onMutation();
-      db.exec('COMMIT');
       return result;
-    } catch (e) {
-      rollbackAndThrow(db, e);
-    }
+    });
   };
   // HTTP must use this entry point; synchronous provisioning is for trusted
   // in-process fixtures, never remote requests.

@@ -1,5 +1,5 @@
 'use strict';
-const { rollbackAndThrow } = require('../core/storage');
+const { transaction: sharedTransaction } = require('../core/storage');
 const { createLease } = require('./leases');
 
 const { randomUUID } = require('node:crypto');
@@ -41,15 +41,8 @@ function install({ db, one, webAuth, exec, audit, allowed, admit = () => {} }) {
       "CREATE INDEX IF NOT EXISTS access_requests_agent_created ON access_requests(agent_id,created); CREATE UNIQUE INDEX IF NOT EXISTS access_requests_pending_pair ON access_requests(agent_id,identity_id) WHERE status='pending';"
     );
   });
-  function transaction(fn) {
-    db.exec('BEGIN IMMEDIATE');
-    try {
-      const value = fn();
-      db.exec('COMMIT');
-      return value;
-    } catch (e) {
-      rollbackAndThrow(db, e);
-    }
+  function transaction(work) {
+    return sharedTransaction(db, work);
   }
   function expire(now) {
     exec("UPDATE access_requests SET status='expired' WHERE status='pending' AND expires<=?", now);

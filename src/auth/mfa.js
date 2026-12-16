@@ -1,5 +1,5 @@
 'use strict';
-const { rollbackAndThrow } = require('../core/storage');
+const { transaction } = require('../core/storage');
 const crypto = require('node:crypto');
 const vault = require('../ssh/key-vault');
 const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
@@ -110,18 +110,14 @@ function install(db, dir, onEnroll = () => {}, { now = Date.now } = {}) {
     }
     const codes = Array.from({ length: 8 }, () => crypto.randomBytes(16).toString('hex'));
     const encrypted = vault.protect(dir, 'mfa:' + actor.id, p.secret);
-    db.exec('BEGIN IMMEDIATE');
-    try {
+    transaction(db, () => {
       db.prepare('INSERT INTO web_mfa(user_id,secret,last_step) VALUES(?,?,?)').run(actor.id, encrypted, step);
       for (const code of codes)
         db.prepare('INSERT INTO web_mfa_recovery(user_id,digest) VALUES(?,?)').run(actor.id, digest(code));
       db.prepare('DELETE FROM web_sessions WHERE user_id=?').run(actor.id);
       onEnroll(actor.id);
       db.prepare('DELETE FROM web_mfa_reenroll WHERE user_id=?').run(actor.id);
-      db.exec('COMMIT');
-    } catch (e) {
-      rollbackAndThrow(db, e);
-    }
+    });
     // Only consume the enrollment challenge after a successful commit.
     // A rolled-back audit/storage write leaves the original session and its
     // bounded challenge available for retry until the existing expiry.

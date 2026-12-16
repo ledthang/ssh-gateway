@@ -55,7 +55,7 @@ HTML pages contain markup; native modules import shared DOM/auth/dialog primitiv
 
 ## Extending safely
 
-Add service logic to the owning domain, transport mapping to HTTP, and a unit/behavior test at the same boundary. Keep SQL mutations transactional when they affect permissions or audit. Never introduce a second independent authorization path. Add new browser assets explicitly to the manifest and syntax/lint checks. Maintain the canonical documentation and [security gate](release-readiness.md).
+Add service logic to the owning domain, transport mapping to HTTP, and a unit/behavior test at the same boundary. Keep SQL mutations transactional when they affect permissions or audit. Use the shared `transaction(db, work)` helper from `src/core/storage.js` (or `storage.transaction`); it nests through savepoints, so services can call each other inside one transaction. Work must be synchronous; keep network and password hashing outside it. Never introduce a second independent authorization path. Add new browser assets explicitly to the manifest and syntax/lint checks. Maintain the canonical documentation and [security gate](release-readiness.md).
 
 ## Local serial transport foundation
 

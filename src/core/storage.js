@@ -15,6 +15,31 @@ function rollbackAndThrow(db, error) {
   }
   throw error;
 }
+const depths = new WeakMap();
+// Nested calls join the outer transaction through a savepoint, so a caught
+// inner failure undoes only its own writes. Work must stay synchronous.
+function transaction(db, work) {
+  const depth = depths.get(db) ?? 0,
+    savepoint = 'nested_' + depth;
+  db.exec(depth ? 'SAVEPOINT ' + savepoint : 'BEGIN IMMEDIATE');
+  depths.set(db, depth + 1);
+  try {
+    const value = work();
+    if (typeof value?.then === 'function') throw Error('Transaction work must be synchronous');
+    db.exec(depth ? 'RELEASE ' + savepoint : 'COMMIT');
+    return value;
+  } catch (error) {
+    if (!depth) rollbackAndThrow(db, error);
+    try {
+      db.exec('ROLLBACK TO ' + savepoint + '; RELEASE ' + savepoint);
+    } catch (rollbackError) {
+      if (!/no such savepoint|no transaction is active/i.test(rollbackError.message)) throw rollbackError;
+    }
+    throw error;
+  } finally {
+    depths.set(db, depth);
+  }
+}
 function openStorage(DIR) {
   process.umask(0o077);
   fs.mkdirSync(DIR, { recursive: true, mode: 0o700 });
@@ -114,8 +139,7 @@ function openStorage(DIR) {
     'CREATE UNIQUE INDEX IF NOT EXISTS jobs_client_request ON jobs(agent_id,client_request_key,client_request_id) WHERE client_request_id IS NOT NULL'
   );
   // One transaction prevents a partial migration from turning legacy grants off.
-  db.exec('BEGIN IMMEDIATE');
-  try {
+  transaction(db, () => {
     if (
       !db
         .prepare('PRAGMA table_info(grants)')
@@ -145,10 +169,7 @@ function openStorage(DIR) {
         .some(c => c.name === 'result_revoked')
     )
       db.exec('ALTER TABLE jobs ADD COLUMN result_revoked INTEGER NOT NULL DEFAULT 0');
-    db.exec('COMMIT');
-  } catch (e) {
-    rollbackAndThrow(db, e);
-  }
+  });
   db.exec(
     'CREATE INDEX IF NOT EXISTS jobs_lease_id ON jobs(lease_id); CREATE INDEX IF NOT EXISTS jobs_status_agent ON jobs(status,agent_id); CREATE INDEX IF NOT EXISTS audit_action_ts ON audit(action,ts); CREATE INDEX IF NOT EXISTS audit_ts ON audit(ts);'
   );
@@ -190,18 +211,8 @@ function openStorage(DIR) {
     hash = s => crypto.createHash('sha256').update(s).digest('hex');
   const audit = (actor, action, target) =>
     exec('INSERT INTO audit(ts,actor,action,target) VALUES(?,?,?,?)', Date.now(), actor, action, String(target));
-  function transaction(work) {
-    db.exec('BEGIN IMMEDIATE');
-    try {
-      const value = work();
-      db.exec('COMMIT');
-      return value;
-    } catch (e) {
-      rollbackAndThrow(db, e);
-    }
-  }
 
-  return { db, one, many, exec, uuid, hash, audit, transaction };
+  return { db, one, many, exec, uuid, hash, audit, transaction: work => transaction(db, work) };
 }
 function migrateAccountAccess({ db, one, transaction }) {
   db.exec('CREATE INDEX IF NOT EXISTS web_keys_agent_id ON web_keys(agent_id)');
@@ -270,4 +281,4 @@ function migrateAccountAccess({ db, one, transaction }) {
     }
   });
 }
-module.exports = { openStorage, migrateAccountAccess, rollbackAndThrow };
+module.exports = { openStorage, migrateAccountAccess, transaction };
