@@ -136,20 +136,24 @@ async function refreshRequests(payload,cursor=pageCursor){
    section.append(node('h3',row.account+'@'+row.host),
     node('p',row.requester+' via '+row.key+' requests '+row.minutes+' min for '+row.purpose+'. Expires '+new Date(row.expires).toLocaleString()+'.'));
    section.append(node('p',row.address+' port '+row.port));
-   const actions=node('div'),duration=node('label','Lease duration (minutes) '),minutes=node('input');
-   actions.className='line';minutes.type='number';minutes.min='1';minutes.max=String(row.minutes);
-   minutes.step='1';minutes.value=String(row.minutes);minutes.required=true;minutes.style.width='7rem';
-   duration.append(minutes);
+   const actions=node('div');
+   actions.className='line';
    const grant=node('button','Grant access'),deny=node('button','Deny access');
    grant.type=deny.type='button';grant.className='primary';deny.className='deny-command';
    grant.onclick=async()=>{
-    if(current!==generation||!requests.open||!minutes.reportValidity())return;
+    if(current!==generation||!requests.open)return;
+    const duration=node('label','Lease duration (minutes)'),minutes=node('input');
+    duration.className='field';minutes.type='number';minutes.min='1';minutes.max=String(row.minutes);
+    minutes.step='1';minutes.value=String(row.minutes);minutes.required=true;minutes.autofocus=true;
+    duration.append(minutes);
+    const body=node('div'),hint=node('p','Requested: '+row.minutes+' minutes. You may grant a shorter duration.');
+    body.append(duration,hint);
+    if(!await UI.open('Grant temporary access?',row.requester+' via '+row.key+' → '+row.account+'@'+row.host+' ('+row.address+':'+row.port+'). Commands remain subject to approval policy.',body,'Grant access'))return;
     const selected=Number(minutes.value);
-    if(!await UI.confirm('Grant temporary access?',row.requester+' via '+row.key+' → '+row.account+'@'+row.host+' ('+row.address+':'+row.port+') for '+selected+' minutes. Commands remain subject to approval policy.'))return;
-    if(current===generation&&requests.open)void refreshRequests({request_id:row.id,decision:'approved',minutes:selected});
+    if(current===generation&&requests.open&&Number.isInteger(selected)&&selected>=1&&selected<=row.minutes)void refreshRequests({request_id:row.id,decision:'approved',minutes:selected});
    };
    deny.onclick=()=>{if(current===generation&&requests.open)void refreshRequests({request_id:row.id,decision:'denied'});};
-   actions.append(grant,deny);section.append(duration,actions);
+   actions.append(grant,deny);section.append(actions);
    list.append(section);
   }
  }catch(e){if(current===generation)statusText.textContent=e.message;}
