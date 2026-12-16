@@ -82,51 +82,6 @@ function install(
   const get = (s, ...v) => statement(db, s).get(...v),
     all = (s, ...v) => statement(db, s).all(...v),
     run = (s, ...v) => statement(db, s).run(...v);
-  db.exec(
-    [
-      "CREATE TABLE IF NOT EXISTS web_users(id INTEGER PRIMARY KEY,username TEXT NOT NULL UNIQUE,password TEXT,kind TEXT NOT NULL CHECK(kind IN ('human','service')),role TEXT NOT NULL CHECK(role IN ('admin','operator')),enabled INTEGER NOT NULL DEFAULT 1,must_change INTEGER NOT NULL DEFAULT 0)",
-      "CREATE TABLE IF NOT EXISTS web_groups(id INTEGER PRIMARY KEY,name TEXT NOT NULL UNIQUE,description TEXT DEFAULT '')",
-      'CREATE TABLE IF NOT EXISTS web_members(user_id INTEGER NOT NULL REFERENCES web_users(id) ON DELETE CASCADE,group_id INTEGER NOT NULL REFERENCES web_groups(id) ON DELETE CASCADE,PRIMARY KEY(user_id,group_id))',
-      'CREATE TABLE IF NOT EXISTS web_permissions(identity_id INTEGER NOT NULL REFERENCES identities(id) ON DELETE CASCADE,subject_type TEXT NOT NULL,subject_id INTEGER NOT NULL,capabilities INTEGER NOT NULL DEFAULT 15 CHECK(capabilities BETWEEN 0 AND 15),PRIMARY KEY(identity_id,subject_type,subject_id))',
-      'CREATE TABLE IF NOT EXISTS web_sessions(hash TEXT PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES web_users(id) ON DELETE CASCADE,csrf TEXT NOT NULL,expires INTEGER NOT NULL)',
-      'CREATE TABLE IF NOT EXISTS web_mfa_sessions(session_hash TEXT PRIMARY KEY REFERENCES web_sessions(hash) ON DELETE CASCADE)',
-      'CREATE TABLE IF NOT EXISTS web_keys(id INTEGER PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES web_users(id) ON DELETE CASCADE,name TEXT NOT NULL,hash TEXT NOT NULL UNIQUE,scopes TEXT NOT NULL,expires INTEGER NOT NULL,revoked INTEGER DEFAULT 0,last_used INTEGER)',
-      'CREATE TABLE IF NOT EXISTS web_attempts(username TEXT PRIMARY KEY,count INTEGER NOT NULL,since INTEGER NOT NULL)',
-      'CREATE TABLE IF NOT EXISTS web_devices(hash TEXT PRIMARY KEY,username TEXT NOT NULL,count INTEGER NOT NULL DEFAULT 0,since INTEGER NOT NULL DEFAULT 0,expires INTEGER NOT NULL)',
-      'CREATE INDEX IF NOT EXISTS web_devices_username ON web_devices(username,expires)'
-    ].join(';') + ';'
-  );
-  // Older development data receives no new capability automatically.
-  if (
-    !db
-      .prepare('PRAGMA table_info(web_permissions)')
-      .all()
-      .some(c => c.name === 'capabilities')
-  ) {
-    // All old assignments lose authority. Invalidate execution evidence in the
-    // same transaction so later regrant cannot resurrect a lease or approval.
-    transaction(db, () => {
-      db.exec(
-        "ALTER TABLE web_permissions ADD COLUMN capabilities INTEGER NOT NULL DEFAULT 0 CHECK(capabilities BETWEEN 0 AND 15); UPDATE leases SET revoked=1; DELETE FROM command_grants; UPDATE grants SET enabled=0,mode='denied' WHERE mode='standing'; UPDATE jobs SET result_revoked=1,status=CASE WHEN status IN ('pending','queued') THEN 'denied' ELSE status END;"
-      );
-      if (get("SELECT 1 FROM sqlite_master WHERE type='table' AND name='access_requests'"))
-        db.exec("UPDATE access_requests SET status='revoked' WHERE status='pending'");
-    });
-  }
-  if (
-    !db
-      .prepare('PRAGMA table_info(web_keys)')
-      .all()
-      .some(c => c.name === 'agent_id')
-  )
-    db.exec('ALTER TABLE web_keys ADD COLUMN agent_id INTEGER');
-  // Unknown issuers deliberately have no row. Never infer them from the recipient.
-  db.exec(`CREATE TABLE IF NOT EXISTS review_key_issuers(
-  key_id INTEGER PRIMARY KEY REFERENCES web_keys(id) ON DELETE CASCADE,
-  agent_id INTEGER NOT NULL UNIQUE REFERENCES agents(id) ON DELETE CASCADE,
-  recipient_id INTEGER NOT NULL REFERENCES web_users(id) ON DELETE CASCADE,
-  issuer_id INTEGER NOT NULL REFERENCES web_users(id) ON DELETE CASCADE
- )`);
   // Old read-only accounts are disabled; an administrator may explicitly
   // assign the User/Service account type and enable them. Never promote on boot.
   db.exec(

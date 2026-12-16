@@ -1,4 +1,5 @@
 'use strict';
+const { migrate } = require('../src/core/schema');
 const test = require('node:test'),
   assert = require('node:assert/strict'),
   crypto = require('node:crypto');
@@ -115,6 +116,7 @@ test('exhausted enrollment requires a fresh challenge on the fifth failed verifi
   const { DatabaseSync } = require('node:sqlite');
   const db = new DatabaseSync(':memory:');
   try {
+    migrate(db);
     const mfa = require('../src/auth/mfa').install(db, '');
     const actor = { id: 1, sessionHash: 'fixture' };
     mfa.start(actor);
@@ -130,6 +132,7 @@ test('exhausted enrollment requires a fresh challenge on the fifth failed verifi
 test('pending MFA enrollment is retired at expiry, revocation, logout and shutdown', () => {
   const { DatabaseSync } = require('node:sqlite');
   const db = new DatabaseSync(':memory:');
+  migrate(db);
   let now = 1000;
   const mfa = require('../src/auth/mfa').install(db, '', () => {}, { now: () => now });
   const first = { id: 1, sessionHash: 'fixture-first' },

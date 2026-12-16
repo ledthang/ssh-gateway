@@ -48,7 +48,7 @@ Open **Console & recovery** by the host name or from the failed terminal's **Con
 
 ## Upgrade and rollback
 
-Pin a tested image digest/tag. Back up first, stop service, deploy candidate, then check both health endpoints, first login/session, representative host connect/SFTP, user/group permissions, MCP and optional approval paths. SQLite migrations run at startup. Do not downgrade against a migrated database; restore the matching pre-upgrade volume and image together. Treat existing queued/running/cancelling jobs as interrupted after restart; never blindly retry mutating commands.
+Pin a tested image digest/tag. Back up first, stop service, deploy candidate, then check both health endpoints, first login/session, representative host connect/SFTP, user/group permissions, MCP and optional approval paths. SQLite migrations run at startup, each step in one transaction that also advances `PRAGMA user_version`; a failed step leaves the previous version intact. A release refuses to start, and `reset-admin` and `audit-retention` refuse to run, against a database whose `user_version` is newer than the release supports. Do not downgrade against a migrated database; restore the matching pre-upgrade volume and image together. `sqlite3 gateway.sqlite 'PRAGMA user_version;'` on an offline copy shows the schema version; 0 means the volume predates schema versioning and will run the legacy baseline once. Treat existing queued/running/cancelling jobs as interrupted after restart; never blindly retry mutating commands.
 
 Reload the workspace after upgrading. The terminal runtime, stylesheet and fit addon share a content-derived URL revision so a cached previous build cannot be mixed with the new terminal bundle. Vendor asset responses are not stored.
 

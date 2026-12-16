@@ -18,7 +18,6 @@ function removePrivate(file) {
   }
 }
 function installRetirements({
-  db,
   one,
   many,
   exec,
@@ -28,15 +27,6 @@ function installRetirements({
   transaction,
   removeRetiredPrivate = removePrivate
 }) {
-  db.exec(`CREATE TABLE IF NOT EXISTS managed_key_retirements(
-  key_id TEXT PRIMARY KEY, host_id INTEGER NOT NULL REFERENCES hosts(id),
-  identity_id INTEGER NOT NULL REFERENCES identities(id), username TEXT NOT NULL,
-  address TEXT NOT NULL, port INTEGER NOT NULL, public_key TEXT NOT NULL,
-  fingerprint TEXT NOT NULL, reason TEXT NOT NULL CHECK(reason IN ('rotated','revoked','cancelled')),
-  retired_at INTEGER NOT NULL, retired_by INTEGER NOT NULL,
-  local_removed_at INTEGER, remote_confirmed_at INTEGER
- );
- CREATE INDEX IF NOT EXISTS managed_key_retirements_host ON managed_key_retirements(host_id,retired_at);`);
   function record(target, key, pub, reason, actor) {
     const [type, blob] = pub.split(/\s+/);
     if (type !== 'ssh-ed25519' || !/^[A-Za-z0-9+/]+={0,2}$/.test(blob || '') || pub.length > 512 || /[\r\n]/.test(pub))

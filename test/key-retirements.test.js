@@ -1,4 +1,5 @@
 'use strict';
+const { migrate } = require('../src/core/schema');
 const test = require('node:test'),
   assert = require('node:assert/strict');
 const fs = require('node:fs'),
@@ -36,10 +37,10 @@ test('retirement receipt survives rollback, cleanup failure, restart and owner t
         throw e;
       }
     };
+    migrate(db);
     db.exec(
-      'CREATE TABLE IF NOT EXISTS hosts(id INTEGER PRIMARY KEY); CREATE TABLE IF NOT EXISTS identities(id INTEGER PRIMARY KEY); CREATE TABLE IF NOT EXISTS managed_ssh(active_key TEXT,pending_key TEXT,status TEXT); CREATE TABLE IF NOT EXISTS audit(actor TEXT,action TEXT,target TEXT)'
+      "INSERT OR IGNORE INTO hosts(id,name,address,port) VALUES(1,'example-host','example.com',22),(2,'example-host-2','example.com',2222); INSERT OR IGNORE INTO identities(id,host_id,username,key_path) VALUES(1,1,'operator','managed:fixture')"
     );
-    db.exec('INSERT OR IGNORE INTO hosts VALUES(1),(2); INSERT OR IGNORE INTO identities VALUES(1)');
     return {
       transaction,
       service: installRetirements({
@@ -48,7 +49,7 @@ test('retirement receipt survives rollback, cleanup failure, restart and owner t
         many,
         exec,
         transaction,
-        audit: (...args) => exec('INSERT INTO audit VALUES(?,?,?)', ...args),
+        audit: (...args) => exec('INSERT INTO audit(actor,action,target) VALUES(?,?,?)', ...args),
         webAuth: { ownsHost: (a, h) => a.id === owner && (h === 1 || h === 2) },
         privatePath: () => file,
         removeRetiredPrivate: p => {
@@ -73,7 +74,9 @@ test('retirement receipt survives rollback, cleanup failure, restart and owner t
     assert.ok(fs.existsSync(file));
     transaction(() => {
       service.record(target, key, pub, 'revoked', actor);
-      db.prepare("INSERT INTO managed_ssh VALUES(?,NULL,'revoked')").run(key);
+      db.prepare("INSERT INTO managed_ssh(identity_id,active_key,pending_key,status) VALUES(1,?,NULL,'revoked')").run(
+        key
+      );
     });
     assert.equal(service.cleanup(key), false);
     assert.ok(fs.existsSync(file));

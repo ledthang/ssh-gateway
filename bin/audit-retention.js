@@ -4,6 +4,7 @@ const fs = require('node:fs'),
   path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
 const { parseArgs } = require('node:util');
+const { assertSupported } = require('../src/core/schema');
 function run(argv = process.argv.slice(2)) {
   const { values } = parseArgs({
     args: argv,
@@ -31,6 +32,7 @@ function run(argv = process.argv.slice(2)) {
   const db = new DatabaseSync(file, { readOnly: !values.apply }),
     cutoff = Date.now() - (emergency ? hours * 3600000 : days * 86400000);
   try {
+    assertSupported(db);
     if (!values.apply) {
       const { n } = db.prepare('SELECT COUNT(*) n FROM audit WHERE ts<?').get(cutoff);
       console.log(JSON.stringify({ dry_run: true, eligible: n, cutoff }));

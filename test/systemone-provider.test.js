@@ -1,4 +1,5 @@
 'use strict';
+const { migrate } = require('../src/core/schema');
 const test = require('node:test'),
   assert = require('node:assert/strict');
 const { DatabaseSync } = require('node:sqlite');
@@ -27,6 +28,7 @@ function response(allow = true) {
 function fixture(t, fetcher) {
   const db = new DatabaseSync(':memory:');
   t.after(() => db.close());
+  migrate(db);
   const reviewer = install(db, {}, fetcher);
   return { reviewer, db, save: data => reviewer.save({ revision: reviewer.summary().revision, ...data }) };
 }

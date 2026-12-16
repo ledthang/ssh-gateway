@@ -1,4 +1,5 @@
 'use strict';
+const { migrate } = require('../src/core/schema');
 const assert = require('node:assert/strict'),
   test = require('node:test');
 const { DatabaseSync } = require('node:sqlite');
@@ -19,6 +20,7 @@ function fixture(t, env = {}, fetcher) {
     db.close();
     fs.rmSync(dir, { recursive: true, force: true });
   });
+  migrate(db);
   const settings = install(db, env, fetcher, dir);
   return { db, dir, settings, save: data => settings.save({ revision: settings.summary().revision, ...data }) };
 }
@@ -136,6 +138,7 @@ test('old saved configuration is disabled on migration and requires explicit rev
     'CREATE TABLE ai_review_settings(id INTEGER PRIMARY KEY,revision INTEGER NOT NULL,mode TEXT NOT NULL,endpoint TEXT,model TEXT,timeout_ms INTEGER,secret_box TEXT)'
   );
   db.prepare('INSERT INTO ai_review_settings VALUES(1,4,?,?,?,?,NULL)').run('custom', provider, 'old-model', 1000);
+  migrate(db);
   const s = install(db, {});
   assert.equal(s.summary().mode, 'disabled');
   assert.equal(s.summary().revision, 5);

@@ -4,7 +4,7 @@ const test = require('node:test'),
 const fs = require('node:fs'),
   path = require('node:path'),
   os = require('node:os');
-const { openStorage, migrateAccountAccess } = require('../src/core/storage');
+const { openStorage } = require('../src/core/storage');
 const { createAuthorization } = require('../src/core/authorization');
 const { ownerInbox } = require('../src/approval/owner-inbox');
 
@@ -17,7 +17,6 @@ test('owner inbox filters by live ownership, key provenance, effective access an
     fs.rmSync(dir, { recursive: true, force: true });
   });
   const webAuth = require('../src/auth/identity').install(db, () => {}, undefined, undefined, dir);
-  migrateAccountAccess(storage);
   const auth = createAuthorization({ ...storage, webAuth });
   require('../src/access/requests').install({ ...storage, webAuth, allowed: auth.allowed });
   const now = Date.now(),

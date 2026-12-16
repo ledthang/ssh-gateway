@@ -53,13 +53,6 @@ function createSerialAccess({
   serialPort,
   now = Date.now
 }) {
-  db.exec(`CREATE TABLE IF NOT EXISTS serial_grants(
-  port_id TEXT NOT NULL,
-  user_id INTEGER NOT NULL REFERENCES web_users(id) ON DELETE CASCADE,
-  enrollment TEXT NOT NULL,
-  revision TEXT NOT NULL,
-  PRIMARY KEY(port_id,user_id)
- )`);
   // An absent or changed deployment enrollment must not resurrect grants
   // when a prior configuration is restored after a restart.
   if (serialPort)

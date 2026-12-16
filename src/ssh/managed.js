@@ -45,10 +45,6 @@ function install({
   if (fs.lstatSync(root).isSymbolicLink()) throw Error('Managed key directory cannot be a symlink');
   fs.chmodSync(root, 0o700);
   vault.initialize(DIR);
-  db.exec(
-    "CREATE TABLE IF NOT EXISTS managed_ssh(identity_id INTEGER PRIMARY KEY REFERENCES identities(id),active_key TEXT NOT NULL,pending_key TEXT,status TEXT NOT NULL DEFAULT 'draft',verified INTEGER NOT NULL DEFAULT 0)"
-  );
-  require('../services/enrollment').ensureEnrollmentSchema(db);
   const locks = new Map();
   const MAX_KEY_GENERATIONS = 2;
   let generating = 0;

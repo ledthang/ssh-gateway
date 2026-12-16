@@ -5,7 +5,7 @@ const crypto = require('node:crypto'),
   fs = require('node:fs'),
   os = require('node:os'),
   path = require('node:path');
-const { openStorage, migrateAccountAccess } = require('../src/core/storage');
+const { openStorage } = require('../src/core/storage');
 const { createEnrollment } = require('../src/services/enrollment');
 const validation = require('../src/core/validation');
 function fixtureKey() {
@@ -24,7 +24,6 @@ test('one-use grants bind a live owner to an exact destination, username and pin
     fs.rmSync(DIR, { recursive: true, force: true });
   });
   const webAuth = require('../src/auth/identity').install(db, () => {}, undefined, undefined, DIR);
-  migrateAccountAccess(storage);
   db.exec(`UPDATE web_users SET must_change=0 WHERE id=1;
  INSERT INTO web_users(id,username,kind,role) VALUES(2,'owner','human','operator'),(3,'other','human','operator'),(4,'worker','service','operator')`);
   function session(id) {

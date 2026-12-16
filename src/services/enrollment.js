@@ -1,15 +1,6 @@
 'use strict';
 const { isIPv4 } = require('node:net');
 const { randomUUID } = require('node:crypto');
-function ensureEnrollmentSchema(db) {
-  db.exec(`CREATE TABLE IF NOT EXISTS enrollment_policy(
-  id TEXT PRIMARY KEY,recipient INTEGER NOT NULL REFERENCES web_users(id),
-  address TEXT NOT NULL,port INTEGER NOT NULL,username TEXT NOT NULL,
-  fingerprint TEXT NOT NULL UNIQUE,host_id INTEGER UNIQUE REFERENCES hosts(id),
-  UNIQUE(address,port)
- );
- CREATE UNIQUE INDEX IF NOT EXISTS pending_enrollment ON enrollment_policy(recipient) WHERE host_id IS NULL;`);
-}
 function createEnrollment({ one, exec, audit, transaction, webAuth, err, str, managed }) {
   function pending(actor) {
     if (!webAuth.liveHuman(actor) || actor.role !== 'operator') return null;
@@ -111,4 +102,4 @@ function createEnrollment({ one, exec, audit, transaction, webAuth, err, str, ma
   }
   return { pending, configure, claim };
 }
-module.exports = { createEnrollment, ensureEnrollmentSchema };
+module.exports = { createEnrollment };

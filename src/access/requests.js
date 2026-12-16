@@ -15,32 +15,6 @@ function validate(input, keys) {
     fail('Invalid access request fields');
 }
 function install({ db, one, webAuth, exec, audit, allowed, admit = () => {} }) {
-  const schema = `CREATE TABLE IF NOT EXISTS access_requests(
-  id TEXT PRIMARY KEY,agent_id INTEGER NOT NULL,identity_id INTEGER NOT NULL,
-  minutes INTEGER NOT NULL,purpose TEXT NOT NULL,created INTEGER NOT NULL,expires INTEGER NOT NULL,
-  status TEXT NOT NULL CHECK(status IN ('pending','approved','denied','reviewed','dismissed','expired','revoked')),
-  lease_id TEXT, CHECK(status<>'approved' OR lease_id IS NOT NULL)
- );`;
-  // Preserve historical acknowledgments without inventing a lease or approval.
-  transaction(() => {
-    db.exec(schema);
-    if (
-      !db
-        .prepare('PRAGMA table_info(access_requests)')
-        .all()
-        .some(c => c.name === 'lease_id')
-    ) {
-      db.exec('ALTER TABLE access_requests RENAME TO access_requests_legacy');
-      db.exec(schema);
-      db.exec(
-        'INSERT INTO access_requests(id,agent_id,identity_id,minutes,purpose,created,expires,status) SELECT id,agent_id,identity_id,minutes,purpose,created,expires,status FROM access_requests_legacy'
-      );
-      db.exec('DROP TABLE access_requests_legacy');
-    }
-    db.exec(
-      "CREATE INDEX IF NOT EXISTS access_requests_agent_created ON access_requests(agent_id,created); CREATE UNIQUE INDEX IF NOT EXISTS access_requests_pending_pair ON access_requests(agent_id,identity_id) WHERE status='pending';"
-    );
-  });
   function transaction(work) {
     return sharedTransaction(db, work);
   }

@@ -8,6 +8,7 @@ const { DatabaseSync } = require('node:sqlite');
 const { hashPassword } = require('../src/auth/identity');
 const { revokeUserKeyRecords } = require('../src/access/revocation');
 const { invalidateDiscordRecovery } = require('../src/approval/recovery');
+const { migrate } = require('../src/core/schema');
 const args = process.argv.slice(2);
 if (args.length === 1 && ['--help', '-h'].includes(args[0])) {
   console.log(
@@ -52,6 +53,7 @@ const username = named ? args[2] : 'admin',
   resetMfa = args.includes('--reset-mfa');
 const db = new DatabaseSync(dbPath);
 try {
+  migrate(db);
   const password = crypto.randomBytes(32).toString('base64url').slice(0, 32);
   const hashed = hashPassword(password);
   db.exec('BEGIN IMMEDIATE');
@@ -74,16 +76,12 @@ try {
     if (resetMfa) {
       db.prepare('DELETE FROM web_mfa_recovery WHERE user_id=?').run(admin.id);
       db.prepare('DELETE FROM web_mfa WHERE user_id=?').run(admin.id);
-      db.exec(
-        'CREATE TABLE IF NOT EXISTS web_mfa_reenroll(user_id INTEGER PRIMARY KEY REFERENCES web_users(id) ON DELETE CASCADE)'
-      );
       db.prepare('INSERT OR IGNORE INTO web_mfa_reenroll(user_id) VALUES(?)').run(admin.id);
     }
     invalidateDiscordRecovery(db, admin.id);
     db.prepare('DELETE FROM web_sessions WHERE user_id=?').run(admin.id);
     db.prepare('DELETE FROM web_attempts WHERE username=?').run(username);
-    if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='web_devices'").get())
-      db.prepare('UPDATE web_devices SET count=0 WHERE username=?').run(username);
+    db.prepare('UPDATE web_devices SET count=0 WHERE username=?').run(username);
     revokeUserKeyRecords(db, admin.id);
     db.prepare('INSERT INTO audit(ts,actor,action,target) VALUES(?,?,?,?)').run(
       Date.now(),

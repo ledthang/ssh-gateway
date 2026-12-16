@@ -16,13 +16,12 @@ test('retention preserves active jobs and audit, removes terminal dependencies a
     const { db } = s,
       now = Date.now(),
       old = now - 40 * 86400000;
-    db.exec('CREATE TABLE discord_deliveries(job_id TEXT PRIMARY KEY,finished INTEGER)');
     const job = db.prepare('INSERT INTO jobs(id,command,stdout,status,created) VALUES(?,?,?,?,?)');
     job.run('old', 'fixture', 'old', 'completed', old);
     job.run('live', 'fixture', 'keep', 'running', old);
     job.run('recent', 'fixture', 'keep', 'completed', now);
     db.exec(
-      "INSERT INTO command_reviews VALUES('old','v1',1,'binding','safe',0,'read_only',1); INSERT INTO discord_decisions VALUES('old',1,1,'fixture','fixture','binding'); INSERT INTO discord_deliveries VALUES('old',0)"
+      "INSERT INTO command_reviews VALUES('old','v1',1,'binding','safe',0,'read_only',1); INSERT INTO discord_decisions VALUES('old',1,1,'fixture','fixture','binding'); INSERT INTO discord_deliveries(job_id,revision,binding,exact,channel_id,finished) VALUES('old',1,'binding',0,'fixture',0)"
     );
     s.audit('fixture', 'security.event', 'old');
     let free = 0;
@@ -82,7 +81,6 @@ test('failed admission sweep rolls back history, pauses work and requires audite
   try {
     const { db } = s,
       now = Date.now();
-    db.exec('CREATE TABLE discord_deliveries(job_id TEXT PRIMARY KEY,finished INTEGER)');
     db.prepare("INSERT INTO jobs(id,command,stdout,status,created) VALUES(?,?,?,'completed',?)").run(
       'fixture-job',
       'uptime',

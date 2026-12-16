@@ -224,24 +224,9 @@ function install({
   autoStart = true,
   clock = Date.now
 }) {
-  db.exec(
-    'CREATE TABLE IF NOT EXISTS discord_settings(id INTEGER PRIMARY KEY CHECK(id=1),revision INTEGER NOT NULL,enabled INTEGER NOT NULL,config TEXT NOT NULL,secret_box TEXT); CREATE TABLE IF NOT EXISTS discord_deliveries(job_id TEXT PRIMARY KEY,revision INTEGER NOT NULL,binding TEXT NOT NULL,exact INTEGER NOT NULL,channel_id TEXT NOT NULL,message_id TEXT,finished INTEGER NOT NULL DEFAULT 0)'
-  );
-  // Existing reservations have no timestamp. Start their bounded aging window
-  // at migration; never resend them just because the process restarted.
-  const columns = new Set(
-    db
-      .prepare('PRAGMA table_info(discord_deliveries)')
-      .all()
-      .map(row => row.name)
-  );
-  if (!columns.has('reserved_at'))
-    db.exec('ALTER TABLE discord_deliveries ADD COLUMN reserved_at INTEGER NOT NULL DEFAULT 0');
-  if (!columns.has('outcome')) db.exec('ALTER TABLE discord_deliveries ADD COLUMN outcome TEXT');
+  // Reservations migrated without a timestamp start their bounded aging window
+  // now; never resend them just because the process restarted.
   db.prepare('UPDATE discord_deliveries SET reserved_at=? WHERE reserved_at=0').run(clock());
-  db.exec(
-    'CREATE TABLE IF NOT EXISTS discord_owner_links(user_id INTEGER PRIMARY KEY,discord_id TEXT NOT NULL,bot_id TEXT NOT NULL)'
-  );
   const get = db.prepare('SELECT * FROM discord_settings WHERE id=1');
   const links = db.prepare('SELECT * FROM discord_owner_links WHERE user_id=?');
   const pairings = new Map();

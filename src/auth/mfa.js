@@ -35,12 +35,6 @@ function match(secret, code, last = -1, now = Date.now()) {
   return null;
 }
 function install(db, dir, onEnroll = () => {}, { now = Date.now } = {}) {
-  db.exec(
-    'CREATE TABLE IF NOT EXISTS web_mfa(user_id INTEGER PRIMARY KEY REFERENCES web_users(id) ON DELETE CASCADE, secret BLOB NOT NULL,last_step INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS web_mfa_recovery(user_id INTEGER NOT NULL REFERENCES web_users(id) ON DELETE CASCADE, digest TEXT NOT NULL,PRIMARY KEY(user_id,digest));'
-  );
-  db.exec(
-    'CREATE TABLE IF NOT EXISTS web_mfa_reenroll(user_id INTEGER PRIMARY KEY REFERENCES web_users(id) ON DELETE CASCADE)'
-  );
   const enabled = id => !!db.prepare('SELECT 1 FROM web_mfa WHERE user_id=?').get(id);
   const pending = new Map();
   let timer,

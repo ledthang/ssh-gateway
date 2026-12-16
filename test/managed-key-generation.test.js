@@ -5,7 +5,7 @@ const fs = require('node:fs'),
   os = require('node:os'),
   path = require('node:path');
 const runFile = require('node:util').promisify(require('node:child_process').execFile);
-const { openStorage, migrateAccountAccess } = require('../src/core/storage');
+const { openStorage } = require('../src/core/storage');
 const { install } = require('../src/ssh/managed');
 
 test('key generation has a separate bounded budget and rechecks state after awaiting', async t => {
@@ -17,7 +17,6 @@ test('key generation has a separate bounded budget and rechecks state after awai
     fs.rmSync(DIR, { recursive: true, force: true });
   });
   const webAuth = require('../src/auth/identity').install(db, () => {}, undefined, undefined, DIR);
-  migrateAccountAccess(storage);
   db.exec(
     "UPDATE web_users SET must_change=0 WHERE id=1; INSERT INTO web_users(id,username,kind,role) VALUES(2,'owner','human','operator'),(3,'successor','human','operator')"
   );

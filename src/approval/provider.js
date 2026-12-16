@@ -1,5 +1,4 @@
 'use strict';
-const { transaction } = require('../core/storage');
 const { createCipheriv, createDecipheriv, randomBytes } = require('node:crypto');
 const { readReviewDecision } = require('./response');
 const approval = require('./policy');
@@ -183,34 +182,10 @@ function storageKey(env, dir) {
   }
 }
 function install(db, env = process.env, fetcher = providerRequest, dir = env.DATA_DIR) {
-  db.exec(
-    'CREATE TABLE IF NOT EXISTS ai_review_settings(id INTEGER PRIMARY KEY CHECK(id=1),revision INTEGER NOT NULL,mode TEXT NOT NULL,endpoint TEXT,model TEXT,timeout_ms INTEGER,secret_box TEXT)'
-  );
   const row = db.prepare('SELECT * FROM ai_review_settings WHERE id=1');
   const legacyEnv = !!(env.AI_REVIEW_URL || env.AI_REVIEW_MODEL || env.AI_REVIEW_KEY || env.AI_REVIEW_ALLOWED_URLS);
-  transaction(db, () => {
-    if (
-      !db
-        .prepare('PRAGMA table_info(ai_review_settings)')
-        .all()
-        .some(c => c.name === 'destination_ip')
-    ) {
-      db.exec(
-        'ALTER TABLE ai_review_settings ADD COLUMN destination_ip TEXT; ALTER TABLE ai_review_settings ADD COLUMN migration_pending INTEGER NOT NULL DEFAULT 0;'
-      );
-      db.exec("UPDATE ai_review_settings SET mode='disabled',revision=revision+1,migration_pending=1");
-    }
-    const columns = db
-      .prepare('PRAGMA table_info(ai_review_settings)')
-      .all()
-      .map(c => c.name);
-    if (!columns.includes('protocol'))
-      db.exec("ALTER TABLE ai_review_settings ADD COLUMN protocol TEXT NOT NULL DEFAULT 'chat-completions'");
-    if (!columns.includes('review_mode'))
-      db.exec("ALTER TABLE ai_review_settings ADD COLUMN review_mode TEXT NOT NULL DEFAULT 'enforce'");
-    if (!row.get() && legacyEnv)
-      db.exec("INSERT INTO ai_review_settings(id,revision,mode,migration_pending) VALUES(1,1,'disabled',1)");
-  });
+  if (!row.get() && legacyEnv)
+    db.exec("INSERT INTO ai_review_settings(id,revision,mode,migration_pending) VALUES(1,1,'disabled',1)");
   const write =
     db.prepare(`INSERT INTO ai_review_settings(id,revision,mode,endpoint,model,timeout_ms,secret_box,destination_ip,migration_pending,protocol,review_mode)
  VALUES(1,1,?,?,?,?,?,?,0,?,?) ON CONFLICT(id) DO UPDATE SET revision=revision+1,mode=excluded.mode,

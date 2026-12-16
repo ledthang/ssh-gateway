@@ -19,16 +19,6 @@ const IDLE_TIMEOUT_MS = 15 * 60 * 1000;
 const TICKET_TTL_MS = 30 * 1000;
 const OUTPUT_RECHECK_MS = 250;
 
-function ensureSchema(db) {
-  const columns = db
-    .prepare('PRAGMA table_info(hosts)')
-    .all()
-    .map(c => c.name);
-  if (!columns.includes('folder')) db.exec("ALTER TABLE hosts ADD COLUMN folder TEXT NOT NULL DEFAULT ''");
-  if (!columns.includes('favorite')) db.exec('ALTER TABLE hosts ADD COLUMN favorite INTEGER NOT NULL DEFAULT 0');
-  if (!columns.includes('last_connected')) db.exec('ALTER TABLE hosts ADD COLUMN last_connected INTEGER');
-}
-
 function validateIdentity(value) {
   if (!Number.isSafeInteger(value) || value < 1 || value > 2147483647)
     throw Object.assign(new Error('Invalid SSH identity'), { status: 400 });
@@ -37,7 +27,6 @@ function validateIdentity(value) {
 
 function installWebFeatures(server, deps) {
   const { db, DIR, one, many, exec, audit, webAuth, retention, transaction } = deps;
-  ensureSchema(db);
   const knownHosts = process.env.SSH_KNOWN_HOSTS || path.resolve(DIR, 'known_hosts');
   const getTarget = id =>
     retention?.failed() || (deps.managed && !deps.managed.canConnect(id))

@@ -3,9 +3,6 @@ const { err } = require('../core/validation');
 const { transferLimit, checkSize } = require('../ssh/transfer');
 
 function installLimits({ db, transaction, audit }) {
-  db.exec(
-    'CREATE TABLE IF NOT EXISTS sftp_limit(id INTEGER PRIMARY KEY CHECK(id=1),gib INTEGER NOT NULL CHECK(gib BETWEEN 1 AND 1024))'
-  );
   const read = db.prepare('SELECT gib FROM sftp_limit WHERE id=1');
   const save = db.prepare('INSERT OR REPLACE INTO sftp_limit VALUES(1,?)');
   return {

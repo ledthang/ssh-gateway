@@ -1,4 +1,5 @@
 'use strict';
+const { migrate } = require('../src/core/schema');
 const test = require('node:test'),
   assert = require('node:assert/strict');
 const { DatabaseSync } = require('node:sqlite');
@@ -14,6 +15,7 @@ const guard = () => {},
 test('transfer limits persist, require admin and reject invalid sizes before consumption', async () => {
   const db = new DatabaseSync(':memory:'),
     events = [];
+  migrate(db);
   const deps = { db, transaction: fn => fn(), audit: (...args) => events.push(args) };
   const limits = installLimits(deps);
   assert.equal(limits.bytes(), 10 * 2 ** 30);

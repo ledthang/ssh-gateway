@@ -1,4 +1,5 @@
 'use strict';
+const { migrate } = require('../src/core/schema');
 const test = require('node:test'),
   assert = require('node:assert/strict');
 const { DatabaseSync } = require('node:sqlite');
@@ -10,6 +11,7 @@ test('calibration measures exact production shapes, valid verdicts, coverage and
   const db = new DatabaseSync(':memory:'),
     requests = [];
   try {
+    migrate(db);
     const responses = [
       '{"classification":"safe","risk_score":0,"reason":"read_only"}',
       '{"classification":"unknown","risk_score":100,"reason":"uncertain"}',

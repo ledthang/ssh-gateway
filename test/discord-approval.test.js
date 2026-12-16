@@ -1,4 +1,5 @@
 'use strict';
+const { migrate } = require('../src/core/schema');
 const { DatabaseSync } = require('node:sqlite'),
   { EventEmitter } = require('node:events');
 const test = require('node:test'),
@@ -48,7 +49,7 @@ function fixture(t, ownerScoped = false, pendingJobs) {
   const dm = '100000000000000099';
   const db = new DatabaseSync(':memory:'),
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'discord-approval-test-'));
-  db.exec('CREATE TABLE jobs(id TEXT PRIMARY KEY,status TEXT,created INTEGER,expires INTEGER)');
+  migrate(db);
   const job = {
     id: jobId,
     status: 'pending',
@@ -61,7 +62,12 @@ function fixture(t, ownerScoped = false, pendingJobs) {
     reason: 'human review',
     ...(ownerScoped ? { dm_recipient: person, approver_id: 1, web_only: false } : {})
   };
-  db.prepare('INSERT INTO jobs VALUES(?,?,?,?)').run(job.id, job.status, Date.now() - 5000, job.expires);
+  db.prepare('INSERT INTO jobs(id,status,created,expires) VALUES(?,?,?,?)').run(
+    job.id,
+    job.status,
+    Date.now() - 5000,
+    job.expires
+  );
   let socket,
     active = true,
     privacy = true,
@@ -163,7 +169,12 @@ function fixture(t, ownerScoped = false, pendingJobs) {
   function addJob(id) {
     const next = { ...job, id, binding: 'fixture-' + id, status: 'pending', expires: Date.now() + 60000 };
     extraJobs.set(id, next);
-    db.prepare('INSERT INTO jobs VALUES(?,?,?,?)').run(id, next.status, Date.now() - 4000, next.expires);
+    db.prepare('INSERT INTO jobs(id,status,created,expires) VALUES(?,?,?,?)').run(
+      id,
+      next.status,
+      Date.now() - 4000,
+      next.expires
+    );
   }
   return {
     db,

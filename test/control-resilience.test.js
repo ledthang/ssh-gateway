@@ -454,7 +454,8 @@ test('pre-capability database cannot resurrect old leases, approvals or results 
       "INSERT INTO jobs(id,agent_id,identity_id,command,status,created,expires,lease_id) VALUES(?,?,?,?,'pending',?,?,?)"
     ).run('fixture-old-pending', key.agent_id, i, 'uptime', Date.now(), lease.expires, lease.id);
     assert.ok(db.prepare("SELECT 1 FROM gateway_meta WHERE name='account-access-v1'").get());
-    db.exec('ALTER TABLE web_permissions DROP COLUMN capabilities');
+    // A pre-capability database also predates schema versioning.
+    db.exec('ALTER TABLE web_permissions DROP COLUMN capabilities; PRAGMA user_version=0');
     await app.close();
     app = null;
     app = createApplication(loadConfig({ DATA_DIR: dir }));

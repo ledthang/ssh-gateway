@@ -1,6 +1,6 @@
 'use strict';
 const { loadConfig } = require('./config');
-const { openStorage, migrateAccountAccess } = require('./core/storage');
+const { openStorage } = require('./core/storage');
 const validation = require('./core/validation');
 const { createRetention } = require('./core/retention');
 const { createAuthorization } = require('./core/authorization');
@@ -35,7 +35,6 @@ function createApplication(config = loadConfig(), { fileEditor } = {}) {
     DIR
   );
   const reviewer = require('./approval/provider').install(db, process.env, undefined, DIR);
-  migrateAccountAccess(storage);
   const authorization = createAuthorization({
     ...storage,
     ...validation,

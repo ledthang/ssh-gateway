@@ -1,4 +1,5 @@
 'use strict';
+const { migrate } = require('../src/core/schema');
 const test = require('node:test'),
   assert = require('node:assert/strict');
 const { createDiscordBridge } = require('../src/services/discord-bridge');
@@ -83,6 +84,7 @@ test('owner-notice mode disables old settings and refuses external decisions aft
   };
   let service;
   try {
+    migrate(db);
     service = discord.install(base);
     const config = {
       enabled: true,
