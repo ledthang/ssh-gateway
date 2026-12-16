@@ -4,6 +4,7 @@ const assert = require('node:assert/strict'),
   os = require('node:os'),
   path = require('node:path');
 const { chromium } = require('playwright');
+const { asUser } = require('../test/principal-fixture');
 (async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ssh-gateway-browser-'));
   process.env.DATA_DIR = dir;
@@ -626,7 +627,7 @@ const { chromium } = require('playwright');
       'POST',
       '/api/hosts',
       { name: 'fixture-reader-draft', address: 'draft.example.com' },
-      'user:' + readerId
+      asUser(readerId)
     ).id;
     const grantPage = await context.newPage();
     await grantPage.goto(base + '/admin#users');
