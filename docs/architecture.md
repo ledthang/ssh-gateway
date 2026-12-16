@@ -12,13 +12,14 @@ src/
   core/                      SQLite schema/migrations, validation, authorization
   auth/identity.js           Users, groups, keys, sessions and CSRF
   access/requests.js         Temporary-access request inbox
+  access/policy.js           Agent grants, leases and per-account command policy
   access/revocation.js       Shared API-key revocation records (runtime and offline)
   ssh/                       Managed credentials, verified transport, workspace,
                              SFTP and telemetry
   approval/                  Versioned policy, provider transport, verdict parser,
-                             Discord integration
+                             owner decisions, Discord integration
   services/                  Command execution, console, host lifecycle,
-                             Discord decision bridge
+                             administration read model, Discord decision bridge
   http/                      Web/MCP listeners, admin/settings handlers,
                              response helpers, exact API route table and
                              exact asset manifest
@@ -39,7 +40,7 @@ docs/                        Operator and developer documentation
 
 The composition root constructs SQLite storage, account auth, authorization, managed SSH, request inbox, execution services, HTTP and Discord integration. Dependencies are passed explicitly; the transport does not own policy. No general-purpose DI framework.
 
-- Web listener authenticates sessions or scoped keys, checks same-origin/CSRF on mutations, then dispatches by route and scope. Admin actions remain server-authorized, never authorized by the UI.
+- Web listener authenticates sessions or scoped keys, checks same-origin/CSRF on mutations, then dispatches by route and scope. Admin actions remain server-authorized, never authorized by the UI. `src/http/admin.js` only maps administrative routes to their owning domain module; it holds no SQL. It receives a frozen principal (`principalOf` in `src/core/principal.js`) whose `userId` and `session` fields carry authority; its `name` is the audit attribution only and is never parsed back into an identity.
 - MCP listener accepts only scoped account-owned bearer credentials, validates before and after body read, and exposes only MCP/health routes. It cannot serve Web assets or terminal upgrades.
 - Core authorization resolves live principal, account/group assignment, identity and host enabled state, key execution mode, lease and distinct human approver for command approval. Revocation invalidates dependent state.
 - Execution validates exact command bytes, checks policy and lease, reserves a job, then uses the bounded local worker queue. AI/Discord decisions bind to the immutable request and are revalidated before dispatch. Local SSH processes run with pinned host keys.

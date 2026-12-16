@@ -4,6 +4,7 @@ const assert = require('node:assert/strict'),
   fs = require('node:fs'),
   os = require('node:os'),
   path = require('node:path');
+const { asUser } = require('./principal-fixture');
 const { EventEmitter } = require('node:events');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'discord-api-test-'));
 process.env.DATA_DIR = dir;
@@ -167,7 +168,7 @@ test('Discord decision settings isolate legacy notices and bind one-shot DMs to 
     };
     assert.equal(bridge.inspect(job), null);
     assert.throws(() => bridge.decide(decision), /host owner inbox/);
-    assert.throws(() => adminAPI('POST', '/api/approvals', decision, 'user:1', decision), /Owner decision required/);
+    assert.throws(() => adminAPI('POST', '/api/approvals', decision, asUser(1), decision), /Owner decision required/);
     assert.equal(db.prepare('SELECT status FROM jobs WHERE id=?').get(job).status, 'pending');
     assert.equal(db.prepare("SELECT COUNT(*) n FROM audit WHERE action='approval.discord'").get().n, 0);
     db.prepare("UPDATE jobs SET status='denied' WHERE id=?").run(job);

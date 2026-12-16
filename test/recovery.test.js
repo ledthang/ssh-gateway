@@ -2,6 +2,7 @@
 
 const assert = require('node:assert/strict'),
   test = require('node:test');
+const { asUser } = require('./principal-fixture');
 const fs = require('node:fs'),
   os = require('node:os'),
   path = require('node:path'),
@@ -97,8 +98,8 @@ test('recovery API isolates hosts and owners, requires explicit sharing, and cle
     scopes: ['web:read']
   });
   const key = { authorization: 'Bearer ' + agent.token, 'content-type': 'application/json' };
-  const first = adminAPI('POST', '/api/hosts', { name: 'example-host', address: destination.address }, 'user:2').id;
-  const second = adminAPI('POST', '/api/hosts', { name: 'other', address: 'other.example.com' }, 'user:4').id;
+  const first = adminAPI('POST', '/api/hosts', { name: 'example-host', address: destination.address }, asUser(2)).id;
+  const second = adminAPI('POST', '/api/hosts', { name: 'other', address: 'other.example.com' }, asUser(4)).id;
   assert.equal(first, 1);
   assert.equal(second, 2);
   run('UPDATE hosts SET enabled=1 WHERE id IN (?,?)', first, second);

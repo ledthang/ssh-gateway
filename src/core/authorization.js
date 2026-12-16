@@ -63,14 +63,13 @@ function createAuthorization({ one, webAuth, num, canConnect, retention }) {
       ? t
       : null;
   }
-  function humanAdmin(actor) {
-    const match = typeof actor === 'string' && /^user:([1-9][0-9]*)$/.exec(actor);
+  function humanAdmin(principal) {
     return (
-      match &&
-      !webAuth.mfaRequired(Number(match[1])) &&
+      principal?.session === true &&
+      !webAuth.mfaRequired(principal.userId) &&
       one(
         "SELECT id FROM web_users WHERE id=? AND kind='human' AND role='admin' AND enabled=1 AND must_change=0",
-        num(Number(match[1]))
+        num(principal.userId)
       )?.id
     );
   }

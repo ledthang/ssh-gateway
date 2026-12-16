@@ -1,6 +1,7 @@
 'use strict';
 const test = require('node:test'),
   assert = require('node:assert/strict');
+const { asUser } = require('./principal-fixture');
 const { createDenialAudit } = require('../src/http/denial-audit');
 test('denial audit sanitizes targets, deduplicates and respects the global write budget', () => {
   let now = 0,
@@ -98,7 +99,7 @@ test('authenticated HTTP denials preserve actor identity and omit request secret
       operator = session(2),
       actor = server.auth.authenticate({ headers: admin });
     const key = server.auth.api(actor, '/api/keys/create', { name: 'fixture-key', scopes: ['web:read'] });
-    const host = adminAPI('POST', '/api/hosts', { name: 'fixture-host', address: 'example.com' }, 'user:1').id;
+    const host = adminAPI('POST', '/api/hosts', { name: 'fixture-host', address: 'example.com' }, asUser(1)).id;
     const identity = adminAPI('POST', '/api/identities', {
       host_id: host,
       username: 'operator',

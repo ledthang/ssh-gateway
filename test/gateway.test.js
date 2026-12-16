@@ -1,6 +1,7 @@
 'use strict';
 const test = require('node:test'),
   assert = require('node:assert/strict');
+const { asUser } = require('./principal-fixture');
 const fs = require('node:fs'),
   os = require('node:os'),
   path = require('node:path');
@@ -180,7 +181,7 @@ test('AI review candidates are strictly bounded and exclude root', () => {
   assert.equal(aiCandidate('systemctl status --help --no-pager', 'operator'), false);
 });
 test('default deny, per-agent grants, expiring leases, approvals and revocation', () => {
-  const host = adminAPI('POST', '/api/hosts', { name: 'example-host', address: '192.0.2.10', port: 22 }, 'user:1').id;
+  const host = adminAPI('POST', '/api/hosts', { name: 'example-host', address: '192.0.2.10', port: 22 }, asUser(1)).id;
   const identity = adminAPI('POST', '/api/identities', {
     host_id: host,
     username: 'operator',
@@ -208,7 +209,7 @@ test('default deny, per-agent grants, expiring leases, approvals and revocation'
   assert.equal(j.approval, undefined);
   assert.throws(() => detail(review, a2), /not found/);
   assert.throws(() => tool({ id: a2.id }, 'get_job', { job_id: review.job_id }), /not found/);
-  const approved = adminAPI('POST', '/api/approvals', { job_id: review.job_id, approve: true, minutes: 15 }, 'user:1');
+  const approved = adminAPI('POST', '/api/approvals', { job_id: review.job_id, approve: true, minutes: 15 }, asUser(1));
   assert.equal(approved.status, 'queued');
   const repeated = request(a1.id, identity, 'systemctl restart sshd');
   assert.equal(repeated.status, 'queued');
@@ -226,14 +227,14 @@ test('default deny, per-agent grants, expiring leases, approvals and revocation'
   assert.equal(leased(a1.id, identity), false);
   assert.throws(() => request(a1.id, identity, 'uptime'), /Permission/);
   assert.throws(
-    () => adminAPI('POST', '/api/approvals', { job_id: review.job_id, approve: true }, 'user:1'),
+    () => adminAPI('POST', '/api/approvals', { job_id: review.job_id, approve: true }, asUser(1)),
     /Pending/
   );
   assert.ok(lease.id);
 });
 test('explicit reuse is bounded by confirmed expiry and original agent, identity and lease', () => {
-  const host = adminAPI('POST', '/api/hosts', { name: 'duration-host', address: '192.0.2.30' }, 'user:1').id;
-  const other = adminAPI('POST', '/api/hosts', { name: 'duration-other-host', address: '192.0.2.31' }, 'user:1').id;
+  const host = adminAPI('POST', '/api/hosts', { name: 'duration-host', address: '192.0.2.30' }, asUser(1)).id;
+  const other = adminAPI('POST', '/api/hosts', { name: 'duration-other-host', address: '192.0.2.31' }, asUser(1)).id;
   const targets = [host, host, other].map(
     (host_id, index) =>
       adminAPI('POST', '/api/identities', { host_id, username: 'fixture' + index, key_path: '/nonexistent/key' }).id
@@ -253,7 +254,7 @@ test('explicit reuse is bounded by confirmed expiry and original agent, identity
   lease(b.id, i, 30);
   const ask = (agent, target, command) => request(agent.id, target, command);
   const decide = (job, reuse, reuse_expires) =>
-    adminAPI('POST', '/api/approvals', { job_id: job.job_id, approve: true, reuse, reuse_expires }, 'user:1');
+    adminAPI('POST', '/api/approvals', { job_id: job.job_id, approve: true, reuse, reuse_expires }, asUser(1));
   const saved = (agent, target) =>
     db.prepare('SELECT expires,lease_id FROM command_grants WHERE agent_id=? AND identity_id=?').get(agent.id, target);
   const cmd = 'fixture status for approval';
@@ -417,7 +418,7 @@ test('AI auto-approval is scoped to exact bounded read-only commands', async () 
   await new Promise(resolve => ai.listen(0, '127.0.0.1', resolve));
   configureReviewer('http://127.0.0.1:' + ai.address().port, 'ci-reviewer');
   try {
-    const h = adminAPI('POST', '/api/hosts', { name: 'ai-example-host', address: '192.0.2.25' }, 'user:1').id;
+    const h = adminAPI('POST', '/api/hosts', { name: 'ai-example-host', address: '192.0.2.25' }, asUser(1)).id;
     const i = adminAPI('POST', '/api/identities', {
       host_id: h,
       username: 'operator',
@@ -499,7 +500,7 @@ test('AI auto-approval is scoped to exact bounded read-only commands', async () 
     assert.equal(tool({ id: a.id }, 'get_job', { job_id: sensitive.job_id }).status, 'pending');
     assert.equal(providerCalls, priorCalls, 'sensitive and mutating commands never reach provider');
     const callsBeforeStanding = providerCalls;
-    fixtureGrant({ agent_id: a.id, identity_id: i, mode: 'standing' }, 'user:' + adminAccount.id);
+    fixtureGrant({ agent_id: a.id, identity_id: i, mode: 'standing' }, asUser(adminAccount.id));
     decision = 'allow';
     const standing = request(a.id, i, 'systemctl is-enabled sshd.service');
     assert.equal(standing.status, 'pending_approval');
@@ -513,7 +514,7 @@ test('AI auto-approval is scoped to exact bounded read-only commands', async () 
 });
 
 test('lease revocation isolates agent × identity and kills only matching grants', () => {
-  const h = adminAPI('POST', '/api/hosts', { name: 'scope-example', address: '192.0.2.50' }, 'user:1').id;
+  const h = adminAPI('POST', '/api/hosts', { name: 'scope-example', address: '192.0.2.50' }, asUser(1)).id;
   const ia = adminAPI('POST', '/api/identities', { host_id: h, username: 'operator', key_path: '/nonexistent/key' }).id;
   const ib = adminAPI('POST', '/api/identities', { host_id: h, username: 'deploy', key_path: '/nonexistent/key' }).id;
   const a = fixtureKey('scope-agent-one').id;
@@ -533,7 +534,7 @@ test('lease revocation isolates agent × identity and kills only matching grants
     [b, ia]
   ].map(([agent, identity]) => adminAPI('POST', '/api/leases', { agent_id: agent, identity_id: identity, minutes: 5 }));
   const cmd = request(a, ia, 'systemctl restart sshd');
-  adminAPI('POST', '/api/approvals', { job_id: cmd.job_id, approve: true, minutes: 4 }, 'user:1');
+  adminAPI('POST', '/api/approvals', { job_id: cmd.job_id, approve: true, minutes: 4 }, asUser(1));
   assert.equal(request(a, ia, 'systemctl restart sshd').status, 'queued');
   // Revoking a single lease MUST NOT remove other agent/user combinations.
   adminAPI('POST', '/api/leases/revoke', { id: leases[0].id });
@@ -557,7 +558,7 @@ test('lease revocation isolates agent × identity and kills only matching grants
 });
 
 test('expired lease cannot authorize old jobs or transfer command grants to renewed lease', () => {
-  const h = adminAPI('POST', '/api/hosts', { name: 'expiry-example', address: '192.0.2.51' }, 'user:1').id;
+  const h = adminAPI('POST', '/api/hosts', { name: 'expiry-example', address: '192.0.2.51' }, asUser(1)).id;
   const i = adminAPI('POST', '/api/identities', { host_id: h, username: 'operator', key_path: '/nonexistent/key' }).id;
   const a = fixtureKey('expiry-agent').id;
   adminAPI('POST', '/api/toggle', { type: 'host', id: h, enabled: true });
@@ -565,7 +566,7 @@ test('expired lease cannot authorize old jobs or transfer command grants to rene
   fixtureGrant({ agent_id: a, identity_id: i, enabled: true });
   const first = adminAPI('POST', '/api/leases', { agent_id: a, identity_id: i, minutes: 5 });
   const job = request(a, i, 'systemctl restart sshd');
-  adminAPI('POST', '/api/approvals', { job_id: job.job_id, approve: true, minutes: 5 }, 'user:1');
+  adminAPI('POST', '/api/approvals', { job_id: job.job_id, approve: true, minutes: 5 }, asUser(1));
   // Expire original lease, without running the periodic maintenance task.
   db.prepare('UPDATE leases SET expires=? WHERE id=?').run(Date.now() - 1, first.id);
   assert.equal(leased(a, i), false);
@@ -608,7 +609,7 @@ test('System One shadow records hypothetical decisions without execution; enforc
   };
   try {
     fixtureReviewer.save({ ...settings, revision: fixtureReviewer.summary().revision, review_mode: 'shadow' });
-    const h = adminAPI('POST', '/api/hosts', { name: 'systemone-example-host', address: '192.0.2.26' }, 'user:1').id;
+    const h = adminAPI('POST', '/api/hosts', { name: 'systemone-example-host', address: '192.0.2.26' }, asUser(1)).id;
     const i = adminAPI('POST', '/api/identities', {
       host_id: h,
       username: 'operator',
@@ -686,7 +687,7 @@ test('System One shadow records hypothetical decisions without execution; enforc
 });
 
 test('command approval cannot transfer between simultaneously active leases', () => {
-  const h = adminAPI('POST', '/api/hosts', { name: 'overlap-example', address: '192.0.2.52' }, 'user:1').id;
+  const h = adminAPI('POST', '/api/hosts', { name: 'overlap-example', address: '192.0.2.52' }, asUser(1)).id;
   const i = adminAPI('POST', '/api/identities', { host_id: h, username: 'operator', key_path: '/nonexistent/key' }).id;
   const a = fixtureKey('overlap-agent').id;
   adminAPI('POST', '/api/toggle', { type: 'host', id: h, enabled: true });
@@ -694,7 +695,7 @@ test('command approval cannot transfer between simultaneously active leases', ()
   fixtureGrant({ agent_id: a, identity_id: i, enabled: true });
   adminAPI('POST', '/api/leases', { agent_id: a, identity_id: i, minutes: 5 });
   const original = request(a, i, 'systemctl restart sshd');
-  adminAPI('POST', '/api/approvals', { job_id: original.job_id, approve: true, minutes: 5 }, 'user:1');
+  adminAPI('POST', '/api/approvals', { job_id: original.job_id, approve: true, minutes: 5 }, asUser(1));
   assert.equal(request(a, i, 'systemctl restart sshd').status, 'queued');
   // New, longer-lived lease is now the selected lease for future jobs.
   adminAPI('POST', '/api/leases', { agent_id: a, identity_id: i, minutes: 10 });
@@ -702,7 +703,7 @@ test('command approval cannot transfer between simultaneously active leases', ()
 });
 
 test('cancel_job is agent-isolated, idempotent, and blocks approvals of cancelled requests', () => {
-  const h = adminAPI('POST', '/api/hosts', { name: 'cancel-example', address: '192.0.2.62' }, 'user:1').id;
+  const h = adminAPI('POST', '/api/hosts', { name: 'cancel-example', address: '192.0.2.62' }, asUser(1)).id;
   const i = adminAPI('POST', '/api/identities', { host_id: h, username: 'operator', key_path: '/nonexistent/key' }).id;
   const a = fixtureKey('cancel-own-agent').id;
   const b = fixtureKey('cancel-other-agent').id;
@@ -718,7 +719,7 @@ test('cancel_job is agent-isolated, idempotent, and blocks approvals of cancelle
   assert.equal(adminAPI('POST', '/api/jobs/cancel', { job_id: job.job_id }).status, 'cancelled');
   assert.equal(tool({ id: a }, 'cancel_job', { job_id: job.job_id }).status, 'cancelled');
   assert.throws(
-    () => adminAPI('POST', '/api/approvals', { job_id: job.job_id, approve: true }, 'user:1'),
+    () => adminAPI('POST', '/api/approvals', { job_id: job.job_id, approve: true }, asUser(1)),
     /Pending request not found/
   );
 });
@@ -746,7 +747,7 @@ test('restart recovery marks pending executions as interrupted without replaying
 });
 
 test('API key replacement revokes the old credential and leases without affecting other keys', async () => {
-  const h = adminAPI('POST', '/api/hosts', { name: 'rotate-example', address: '192.0.2.99' }, 'user:1').id;
+  const h = adminAPI('POST', '/api/hosts', { name: 'rotate-example', address: '192.0.2.99' }, asUser(1)).id;
   const i = adminAPI('POST', '/api/identities', { host_id: h, username: 'operator', key_path: '/nonexistent/id' }).id;
   const a = fixtureKey('rotate-agent');
   const b = fixtureKey('unrelated-agent');
@@ -812,7 +813,7 @@ test('linked MCP credentials must remain active even while a lease is valid', ()
     expires_days: 1
   });
   assert.throws(() => adminAPI('POST', '/api/agents/rotate', { id: key.agent_id }), /Not found|Unknown/);
-  const h = adminAPI('POST', '/api/hosts', { name: 'credential-example', address: '192.0.2.70' }, 'user:1').id;
+  const h = adminAPI('POST', '/api/hosts', { name: 'credential-example', address: '192.0.2.70' }, asUser(1)).id;
   const i = adminAPI('POST', '/api/identities', { host_id: h, username: 'operator', key_path: '/nonexistent/key' }).id;
   adminAPI('POST', '/api/toggle', { type: 'host', id: h, enabled: true });
   adminAPI('POST', '/api/toggle', { type: 'identity', id: i, enabled: true });
@@ -835,7 +836,7 @@ test('command decisions require a current human session and identify the approve
     hash(csrf),
     Date.now() + 60000
   );
-  const h = adminAPI('POST', '/api/hosts', { name: 'review-test', address: 'review.example.com' }, 'user:1').id;
+  const h = adminAPI('POST', '/api/hosts', { name: 'review-test', address: 'review.example.com' }, asUser(1)).id;
   const i = adminAPI('POST', '/api/identities', { host_id: h, username: 'operator', key_path: '/nonexistent/key' }).id;
   const a = fixtureKey('review-caller');
   adminAPI('POST', '/api/toggle', { type: 'host', id: h, enabled: true });
@@ -878,7 +879,7 @@ test('command decisions require a current human session and identify the approve
 });
 
 test('an exact hard deny supersedes built-in allow and removes only its cached approval', () => {
-  const host = adminAPI('POST', '/api/hosts', { name: 'policy-example', address: '192.0.2.80' }, 'user:1').id;
+  const host = adminAPI('POST', '/api/hosts', { name: 'policy-example', address: '192.0.2.80' }, asUser(1)).id;
   const identity = adminAPI('POST', '/api/identities', {
     host_id: host,
     username: 'operator',
@@ -897,7 +898,7 @@ test('an exact hard deny supersedes built-in allow and removes only its cached a
       'POST',
       '/api/command-policy/deny',
       { agent_id: a, identity_id: identity, command, enabled },
-      'user:' + adminAccount.id
+      asUser(adminAccount.id)
     );
   const command = 'printf example';
   const original = request(a, identity, command);
@@ -906,7 +907,7 @@ test('an exact hard deny supersedes built-in allow and removes only its cached a
   );
   try {
     assert.throws(
-      () => adminAPI('POST', '/api/approvals', { job_id: original.job_id, approve: true, minutes: 3 }, 'user:1'),
+      () => adminAPI('POST', '/api/approvals', { job_id: original.job_id, approve: true, minutes: 3 }, asUser(1)),
       /synthetic audit unavailable/
     );
     assert.equal(tool({ id: a }, 'get_job', { job_id: original.job_id }).status, 'pending');
@@ -917,13 +918,13 @@ test('an exact hard deny supersedes built-in allow and removes only its cached a
   } finally {
     db.exec('DROP TRIGGER reject_test_audit');
   }
-  adminAPI('POST', '/api/approvals', { job_id: original.job_id, approve: true, minutes: 3 }, 'user:1');
+  adminAPI('POST', '/api/approvals', { job_id: original.job_id, approve: true, minutes: 3 }, asUser(1));
   assert.equal(request(a, identity, command).status, 'queued');
   const pending = request(a, identity, 'printf pending');
   change('printf pending', true);
   assert.equal(tool({ id: a }, 'get_job', { job_id: pending.job_id }).status, 'denied');
   assert.throws(
-    () => adminAPI('POST', '/api/approvals', { job_id: pending.job_id, approve: true }, 'user:1'),
+    () => adminAPI('POST', '/api/approvals', { job_id: pending.job_id, approve: true }, asUser(1)),
     /Pending/
   );
   change(command, true);
@@ -961,7 +962,7 @@ test('hard deny wins even while an AI verdict is pending', async () => {
   await new Promise(resolve => reviewer.listen(0, '127.0.0.1', resolve));
   configureReviewer('http://127.0.0.1:' + reviewer.address().port, 'policy-test');
   try {
-    const host = adminAPI('POST', '/api/hosts', { name: 'policy-race-example', address: '192.0.2.81' }, 'user:1').id;
+    const host = adminAPI('POST', '/api/hosts', { name: 'policy-race-example', address: '192.0.2.81' }, asUser(1)).id;
     const identity = adminAPI('POST', '/api/identities', {
       host_id: host,
       username: 'operator',
@@ -1009,7 +1010,7 @@ test('hard deny wins even while an AI verdict is pending', async () => {
 });
 
 test('manual command policy can restrict a temporary lease without expanding access', () => {
-  const h = adminAPI('POST', '/api/hosts', { name: 'manual-policy-example', address: '192.0.2.83' }, 'user:1').id;
+  const h = adminAPI('POST', '/api/hosts', { name: 'manual-policy-example', address: '192.0.2.83' }, asUser(1)).id;
   const i = adminAPI('POST', '/api/identities', { host_id: h, username: 'operator', key_path: '/nonexistent/key' }).id;
   const a = fixtureKey('manual-policy-agent').id;
   adminAPI('POST', '/api/toggle', { type: 'host', id: h, enabled: true });
@@ -1025,11 +1026,14 @@ test('manual command policy can restrict a temporary lease without expanding acc
   const manual = request(a, i, 'uptime');
   assert.equal(manual.status, 'pending_approval');
   assert.throws(
-    () => adminAPI('POST', '/api/approvals', { job_id: manual.job_id, approve: true, minutes: 5 }, 'user:1'),
+    () => adminAPI('POST', '/api/approvals', { job_id: manual.job_id, approve: true, minutes: 5 }, asUser(1)),
     /separate approval/
   );
   assert.equal(tool({ id: a }, 'get_job', { job_id: manual.job_id }).status, 'pending');
-  assert.equal(adminAPI('POST', '/api/approvals', { job_id: manual.job_id, approve: true }, 'user:1').status, 'queued');
+  assert.equal(
+    adminAPI('POST', '/api/approvals', { job_id: manual.job_id, approve: true }, asUser(1)).status,
+    'queued'
+  );
   assert.equal(request(a, i, 'uptime').status, 'pending_approval');
   mode('standard');
   assert.throws(() => request(a, i, 'uptime'), /lease/);
@@ -1064,7 +1068,7 @@ test('standing access uses a distinct human decision for each exact command', as
     'POST',
     '/api/hosts',
     { name: 'standing-example', address: '192.0.2.80' },
-    'user:' + reviewer.id
+    asUser(reviewer.id)
   ).id;
   const identity = adminAPI('POST', '/api/identities', {
     host_id: host,
@@ -1204,7 +1208,7 @@ test('one account/group grant authorizes multiple scoped keys without per-key gr
     });
   const k1 = make('first'),
     k2 = make('second');
-  const host = adminAPI('POST', '/api/hosts', { name: 'shared-access-host', address: '192.0.2.97' }, 'user:1').id;
+  const host = adminAPI('POST', '/api/hosts', { name: 'shared-access-host', address: '192.0.2.97' }, asUser(1)).id;
   const i = adminAPI('POST', '/api/identities', {
     host_id: host,
     username: 'operator',
@@ -1275,7 +1279,7 @@ test('one account/group grant authorizes multiple scoped keys without per-key gr
 });
 
 test('temporary approval provenance and result access are irreversibly revoked with lease or approver', () => {
-  const h = adminAPI('POST', '/api/hosts', { name: 'provenance-fixture', address: '192.0.2.20' }, 'user:1').id;
+  const h = adminAPI('POST', '/api/hosts', { name: 'provenance-fixture', address: '192.0.2.20' }, asUser(1)).id;
   const i = adminAPI('POST', '/api/identities', { host_id: h, username: 'operator', key_path: '/nonexistent/key' }).id;
   const a = fixtureKey('provenance-agent');
   adminAPI('POST', '/api/toggle', { type: 'host', id: h, enabled: true });
@@ -1290,7 +1294,7 @@ test('temporary approval provenance and result access are irreversibly revoked w
   db.prepare('UPDATE web_users SET must_change=0 WHERE id=?').run(approver.id);
   db.prepare('UPDATE host_ownership SET owner_id=?,assigned_at=? WHERE host_id=?').run(approver.id, Date.now(), h);
   const job = request(a.id, i, 'example-command');
-  adminAPI('POST', '/api/approvals', { job_id: job.job_id, approve: true, minutes: 4 }, 'user:' + approver.id);
+  adminAPI('POST', '/api/approvals', { job_id: job.job_id, approve: true, minutes: 4 }, asUser(approver.id));
   assert.equal(db.prepare('SELECT approval_user FROM jobs WHERE id=?').get(job.job_id).approval_user, approver.id);
   const cached = request(a.id, i, 'example-command');
   assert.equal(cached.status, 'queued');

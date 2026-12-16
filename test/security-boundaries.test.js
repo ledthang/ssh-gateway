@@ -5,6 +5,7 @@ const test = require('node:test'),
   fs = require('node:fs'),
   os = require('node:os'),
   path = require('node:path');
+const { asUser } = require('./principal-fixture');
 const { createApplication } = require('../src/application'),
   { loadConfig } = require('../src/config');
 const createSftp = require('./sftp-fixture').withHumanAccess(require('../src/ssh/sftp').createSftp);
@@ -349,12 +350,7 @@ test('host disable cancels in-flight managed SSH pinning and activation even if 
       { username: 'admin', password }
     );
     const actor = auth.authenticate({ headers: { cookie } });
-    const host = adminAPI(
-      'POST',
-      '/api/hosts',
-      { name: 'example-host', address: 'example.com' },
-      'user:' + actor.id
-    ).id;
+    const host = adminAPI('POST', '/api/hosts', { name: 'example-host', address: 'example.com' }, asUser(actor.id)).id;
     const generated = await service.handle('/api/managed-ssh/generate', { host_id: host, username: 'operator' }, actor);
     publicKey = generated.public_key.split(' ').slice(0, 2).join(' ');
     const fingerprint =

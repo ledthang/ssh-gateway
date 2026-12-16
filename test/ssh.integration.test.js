@@ -1,6 +1,7 @@
 'use strict';
 const test = require('node:test'),
   assert = require('node:assert/strict');
+const { asUser } = require('./principal-fixture');
 const fs = require('node:fs'),
   os = require('node:os'),
   path = require('node:path');
@@ -60,7 +61,7 @@ test('real SSH: agent grant + lease + MCP command execution', { skip: !enabled }
       'POST',
       '/api/hosts',
       { name: 'ci-example', address: '127.0.0.1', port: Number(process.env.TEST_SSH_PORT) },
-      'user:1'
+      asUser(1)
     ).id;
     const i = adminAPI('POST', '/api/identities', {
       host_id: h,
@@ -109,7 +110,7 @@ test('real SSH: agent grant + lease + MCP command execution', { skip: !enabled }
     const compound = await call('execute', { identity_id: i, command: 'whoami && pwd' });
     assert.equal(compound.status, 'pending_approval');
     assert.equal((await call('get_job', { job_id: compound.job_id })).status, 'pending');
-    adminAPI('POST', '/api/approvals', { job_id: compound.job_id, approve: true }, 'user:1');
+    adminAPI('POST', '/api/approvals', { job_id: compound.job_id, approve: true }, asUser(1));
     let finished;
     for (let n = 0; n < 70; n++) {
       finished = await call('get_job', { job_id: compound.job_id });
@@ -121,7 +122,7 @@ test('real SSH: agent grant + lease + MCP command execution', { skip: !enabled }
     // Confirm cancellation of a real long-running SSH command.
     const slow = await call('execute', { identity_id: i, command: 'sleep 20' });
     assert.equal(slow.status, 'pending_approval');
-    adminAPI('POST', '/api/approvals', { job_id: slow.job_id, approve: true }, 'user:1');
+    adminAPI('POST', '/api/approvals', { job_id: slow.job_id, approve: true }, asUser(1));
     let running = false;
     for (let n = 0; n < 100; n++) {
       const state = await call('get_job', { job_id: slow.job_id });
@@ -152,7 +153,7 @@ test('real SSH: agent grant + lease + MCP command execution', { skip: !enabled }
     // A hard denial stops a matching local SSH process already in flight.
     const policyCommand = 'sleep 19';
     const beforePolicy = await call('execute', { identity_id: i, command: policyCommand });
-    adminAPI('POST', '/api/approvals', { job_id: beforePolicy.job_id, approve: true }, 'user:1');
+    adminAPI('POST', '/api/approvals', { job_id: beforePolicy.job_id, approve: true }, asUser(1));
     assert.equal((await call('get_job', { job_id: beforePolicy.job_id })).status, 'running');
     adminAPI('POST', '/api/command-policy/deny', {
       agent_id: a.id,
@@ -189,14 +190,14 @@ test('real SSH: agent grant + lease + MCP command execution', { skip: !enabled }
     // Generate bounded synthetic output on the existing fixture, never a deployed host.
     const noisy = await call('execute', { identity_id: i, command: 'yes fixture | head -c 70000' });
     assert.equal(noisy.status, 'pending_approval');
-    adminAPI('POST', '/api/approvals', { job_id: noisy.job_id, approve: true }, 'user:1');
+    adminAPI('POST', '/api/approvals', { job_id: noisy.job_id, approve: true }, asUser(1));
     const capped = await terminal(noisy.job_id);
     assert.equal(capped.status, 'completed');
     assert.equal(Buffer.byteLength(capped.stdout), 65536);
     assert.ok(capped.stdout.startsWith('fixture\n'));
     // The local SSH deadline is shorter than this benign fixture command.
     const deadline = await call('execute', { identity_id: i, command: 'sleep 45' });
-    adminAPI('POST', '/api/approvals', { job_id: deadline.job_id, approve: true }, 'user:1');
+    adminAPI('POST', '/api/approvals', { job_id: deadline.job_id, approve: true }, asUser(1));
     const timedOut = await terminal(deadline.job_id, 40000);
     assert.equal(timedOut.status, 'timed_out');
     // Human Web UI console uses administrator credentials, not an MCP agent key.
@@ -349,7 +350,7 @@ test('real SSH: agent grant + lease + MCP command execution', { skip: !enabled }
     });
     assert.equal(agentCannotConsole.status, 403, 'MCP agent token must not access human console');
     // Standing access must never start even an ordinarily allow-listed read until a human decides.
-    const reviewer = 'user:' + adminAccount.id;
+    const reviewer = asUser(adminAccount.id);
     fixtureGrant({ agent_id: a.id, identity_id: i, mode: 'standing' }, reviewer);
     const standing = await call('execute', { identity_id: i, command: 'id' });
     assert.equal(standing.status, 'pending_approval');

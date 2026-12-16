@@ -6,4 +6,18 @@ function actorName(actor) {
       ? 'user:' + actor.id
       : 'system';
 }
-module.exports = { actorName };
+// Who performs an administrative action. Transport builds it from the
+// authenticated actor; services read its fields and never parse `name`, which
+// is only the audit attribution.
+function principalOf(actor) {
+  const user = actor?.source === 'session' || actor?.source === 'key';
+  return Object.freeze({
+    name: actorName(actor),
+    userId: user ? actor.id : null,
+    session: actor?.source === 'session'
+  });
+}
+function systemPrincipal(name = 'system') {
+  return Object.freeze({ name, userId: null, session: false });
+}
+module.exports = { actorName, principalOf, systemPrincipal };

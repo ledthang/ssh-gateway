@@ -1,6 +1,7 @@
 'use strict';
 const test = require('node:test'),
   assert = require('node:assert/strict');
+const { asUser } = require('./principal-fixture');
 const fs = require('node:fs'),
   os = require('node:os'),
   path = require('node:path');
@@ -91,7 +92,7 @@ test('login, session/csrf, human and service users, groups and scoped keys', asy
     header
   );
   assert.equal(member.status, 200);
-  const host = adminAPI('POST', '/api/hosts', { name: 'auth-example', address: '192.0.2.10' }, 'user:1').id;
+  const host = adminAPI('POST', '/api/hosts', { name: 'auth-example', address: '192.0.2.10' }, asUser(1)).id;
   const identity = adminAPI('POST', '/api/identities', {
     host_id: host,
     username: 'operator',

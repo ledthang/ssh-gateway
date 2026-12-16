@@ -4,7 +4,7 @@ const http = require('node:http'),
 const { readWithLimit, send: sendResponse, listenerOptions, gate, configureListener } = require('./response');
 const { createDenialAudit } = require('./denial-audit');
 const { LOGIN_UI, ADMIN_UI, APP_UI, publicAssets } = require('./assets');
-const { actorName } = require('../core/principal');
+const { actorName, principalOf } = require('../core/principal');
 const { reservedControl, isGrowth, storageError } = require('./control');
 const { findRoute } = require('./routes');
 const { ownerInbox } = require('../approval/owner-inbox');
@@ -243,7 +243,7 @@ function createWeb({
         if (pathname === '/api/approvals') {
           if (req.method !== 'POST') return send(res, 405, { error: 'POST required' });
           if (!webAuth.liveHuman(actor)) return send(res, 403, { error: 'Human owner session required' });
-          return send(res, 200, adminAPI('POST', pathname, data, 'user:' + actor.id));
+          return send(res, 200, adminAPI('POST', pathname, data, principalOf(actor)));
         }
         if (pathname === '/api/access-requests') {
           if (!webAuth.liveHuman(actor)) return send(res, 403, { error: 'Live human session required' });
@@ -271,7 +271,7 @@ function createWeb({
           if (req.method !== 'POST') return send(res, 405, { error: 'POST required' });
           if (!webAuth.liveHuman(actor) || actor.role !== 'admin')
             return send(res, 403, { error: 'Human administrator session required' });
-          return send(res, 200, adminAPI(req.method, pathname, data, actorName(actor)));
+          return send(res, 200, adminAPI(req.method, pathname, data, principalOf(actor)));
         }
         if (pathname === '/api/hosts/recovery/console') {
           if (req.method !== 'GET') return send(res, 405, { error: 'GET required' });
@@ -331,7 +331,7 @@ function createWeb({
             if (data.address !== host.address)
               return send(res, 409, { error: 'Address changes require a new enrollment' });
           }
-          return send(res, 200, adminAPI(req.method, pathname, data, actorName(actor)));
+          return send(res, 200, adminAPI(req.method, pathname, data, principalOf(actor)));
         }
         // Mounted credentials are operator-provisioned only; arbitrary file paths
         // are not accepted from a host owner (including an administrator).
@@ -339,12 +339,12 @@ function createWeb({
           return send(res, 403, { error: 'Use managed SSH enrollment' });
         if (req.method === 'POST' && pathname === '/api/toggle' && data.type === 'identity') {
           if (!webAuth.ownsIdentity(actor, data.id)) return send(res, 403, { error: 'Host owner session required' });
-          return send(res, 200, adminAPI(req.method, pathname, data, actorName(actor)));
+          return send(res, 200, adminAPI(req.method, pathname, data, principalOf(actor)));
         }
         if (req.method === 'POST' && pathname === '/api/toggle' && data.type === 'host') {
           if (!webAuth.liveHuman(actor) || actor.role !== 'admin')
             return send(res, 403, { error: 'Human administrator session required' });
-          return send(res, 200, adminAPI(req.method, pathname, data, actorName(actor)));
+          return send(res, 200, adminAPI(req.method, pathname, data, principalOf(actor)));
         }
         if (
           pathname.startsWith('/api/users') ||
@@ -384,7 +384,7 @@ function createWeb({
           const hosts = many('SELECT id FROM hosts WHERE folder=? AND archived=0', data.from.trim());
           if (!hosts.length || hosts.some(h => !webAuth.ownsHost(actor, h.id)))
             return send(res, 403, { error: 'Every affected host must be owned by the caller' });
-          return send(res, 200, adminAPI(req.method, pathname, data, actorName(actor)));
+          return send(res, 200, adminAPI(req.method, pathname, data, principalOf(actor)));
         }
         if (req.method === 'POST' && pathname === '/api/hosts/organize') {
           if (!webAuth.ownsHost(actor, data.id)) return send(res, 403, { error: 'Host owner session required' });
@@ -412,7 +412,7 @@ function createWeb({
             !webAuth.csrf(approver, req)
           )
             return send(res, 403, { error: 'Human administrator session required' });
-          return send(res, 200, adminAPI(req.method, pathname, data, 'user:' + approver.id));
+          return send(res, 200, adminAPI(req.method, pathname, data, principalOf(approver)));
         }
         if (pathname.startsWith('/api/console/')) return send(res, 200, consoleAPI(req.method, pathname, data, actor));
         if (req.method === 'POST' && pathname === '/api/hosts') {
@@ -425,13 +425,13 @@ function createWeb({
             return send(res, 403, { error: 'Human administrator session required' });
           if (one('SELECT 1 FROM enrollment_policy WHERE address=? AND port=?', data.address, Number(data.port || 22)))
             return send(res, 409, { error: 'Destination reserved' });
-          return send(res, 200, adminAPI(req.method, pathname, data, 'user:' + actor.id));
+          return send(res, 200, adminAPI(req.method, pathname, data, principalOf(actor)));
         }
         const feature = await getWebFeatures().handle(req, res, pathname, data, actor, scope);
         if (res.headersSent) return;
         if (feature !== false) return send(res, 200, feature);
         if (actor.role !== 'admin') return send(res, 403, { error: 'Admin-only management API' });
-        const result = adminAPI(req.method, pathname, data, actorName(actor));
+        const result = adminAPI(req.method, pathname, data, principalOf(actor));
 
         return send(res, 200, result);
       } catch (e) {

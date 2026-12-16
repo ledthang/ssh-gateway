@@ -1,6 +1,7 @@
 'use strict';
 const test = require('node:test'),
   assert = require('node:assert/strict');
+const { asUser } = require('./principal-fixture');
 const { reservedControl, isGrowth } = require('../src/http/control');
 test('reserved capacity requires authenticated scoped administrator and CSRF', () => {
   let actor = null,
@@ -48,7 +49,7 @@ test('audited host mutation rolls back on a synthetic audit write failure', asyn
       "CREATE TEMP TRIGGER fail_fixture_audit BEFORE INSERT ON audit WHEN NEW.action='host.create' BEGIN SELECT RAISE(ABORT,'fixture audit failure'); END"
     );
     assert.throws(
-      () => app.adminAPI('POST', '/api/hosts', { name: 'example-host', address: 'example.com' }, 'user:1'),
+      () => app.adminAPI('POST', '/api/hosts', { name: 'example-host', address: 'example.com' }, asUser(1)),
       /fixture audit failure/
     );
     assert.equal(app.db.prepare('SELECT COUNT(*) n FROM hosts').get().n, 0);
@@ -234,7 +235,7 @@ test('administrator and host owner need an explicit SSH assignment; revocation i
       name: 'fixture-ssh',
       scopes: ['ssh:connect', 'sftp:read', 'mcp:call']
     });
-    const host = adminAPI('POST', '/api/hosts', { name: 'fixture-owned', address: 'example.com' }, 'user:1').id;
+    const host = adminAPI('POST', '/api/hosts', { name: 'fixture-owned', address: 'example.com' }, asUser(1)).id;
     const identity = adminAPI('POST', '/api/identities', {
       host_id: host,
       username: 'operator',
@@ -335,7 +336,7 @@ test('SSH capabilities are independent and overlapping grants preserve only effe
       scopes: ['ssh:connect', 'sftp:read', 'sftp:write', 'mcp:call']
     });
     const keyActor = auth.authenticate({ headers: { authorization: 'Bearer ' + key.token } });
-    const host = adminAPI('POST', '/api/hosts', { name: 'fixture-capability', address: 'example.com' }, 'user:1').id;
+    const host = adminAPI('POST', '/api/hosts', { name: 'fixture-capability', address: 'example.com' }, asUser(1)).id;
     const identity = adminAPI('POST', '/api/identities', {
       host_id: host,
       username: 'operator',
@@ -439,7 +440,7 @@ test('pre-capability database cannot resurrect old leases, approvals or results 
     grant(i);
     grant(j);
     const lease = adminAPI('POST', '/api/leases', { agent_id: key.agent_id, identity_id: i, minutes: 30 });
-    adminAPI('POST', '/api/grants', { agent_id: key.agent_id, identity_id: j, mode: 'standing' }, 'user:1');
+    adminAPI('POST', '/api/grants', { agent_id: key.agent_id, identity_id: j, mode: 'standing' }, asUser(1));
     db.prepare('INSERT INTO command_grants(agent_id,identity_id,command_hash,expires,lease_id) VALUES(?,?,?,?,?)').run(
       key.agent_id,
       i,
@@ -522,8 +523,8 @@ test('host owner only may share, read settings and manage credentials; admin sus
       name: 'fixture-manager',
       scopes: ['hosts:manage', 'users:manage']
     });
-    const h = adminAPI('POST', '/api/hosts', { name: 'owned-fixture', address: 'example.com' }, 'user:' + owner).id;
-    const other = adminAPI('POST', '/api/hosts', { name: 'admin-fixture', address: 'other.example.com' }, 'user:1').id;
+    const h = adminAPI('POST', '/api/hosts', { name: 'owned-fixture', address: 'example.com' }, asUser(owner)).id;
+    const other = adminAPI('POST', '/api/hosts', { name: 'admin-fixture', address: 'other.example.com' }, asUser(1)).id;
     const id = adminAPI('POST', '/api/identities', { host_id: h, username: 'operator', key_path: '/fixture/key' }).id;
     const root = adminAPI('POST', '/api/identities', { host_id: h, username: 'root', key_path: '/fixture/key' }).id;
     const otherId = adminAPI('POST', '/api/identities', {
@@ -688,17 +689,12 @@ test('ownership transfer resets host authority and execution evidence without af
       scopes: ['mcp:call', 'ssh:connect', 'hosts:manage']
     });
     const svc = auth.api(admin, '/api/users', { username: 'fixture-service', kind: 'service' }).user.id;
-    const h = adminAPI(
-      'POST',
-      '/api/hosts',
-      { name: 'fixture-transfer-host', address: 'example.com' },
-      'user:' + old
-    ).id;
+    const h = adminAPI('POST', '/api/hosts', { name: 'fixture-transfer-host', address: 'example.com' }, asUser(old)).id;
     const other = adminAPI(
       'POST',
       '/api/hosts',
       { name: 'fixture-other-host', address: 'other.example.com' },
-      'user:1'
+      asUser(1)
     ).id;
     const i = adminAPI('POST', '/api/identities', { host_id: h, username: 'operator', key_path: '/fixture/key' }).id;
     const j = adminAPI('POST', '/api/identities', {
@@ -892,14 +888,14 @@ test('workspace inventory exposes owned and explicitly shared hosts without glob
       name: 'fixture-inventory-key',
       scopes: ['web:read', 'sftp:read', 'hosts:manage', 'agents:manage']
     });
-    const h = adminAPI('POST', '/api/hosts', { name: 'fixture-owned', address: 'example.com' }, 'user:' + owner).id;
+    const h = adminAPI('POST', '/api/hosts', { name: 'fixture-owned', address: 'example.com' }, asUser(owner)).id;
     const draft = adminAPI(
       'POST',
       '/api/hosts',
       { name: 'fixture-draft', address: 'draft.example.com' },
-      'user:' + owner
+      asUser(owner)
     ).id;
-    const other = adminAPI('POST', '/api/hosts', { name: 'fixture-other', address: 'other.example.com' }, 'user:1').id;
+    const other = adminAPI('POST', '/api/hosts', { name: 'fixture-other', address: 'other.example.com' }, asUser(1)).id;
     const i = adminAPI('POST', '/api/identities', { host_id: h, username: 'operator', key_path: '/fixture/key' }).id;
     const hidden = adminAPI('POST', '/api/identities', { host_id: h, username: 'hidden', key_path: '/fixture/key' }).id;
     const j = adminAPI('POST', '/api/identities', {
@@ -1007,7 +1003,7 @@ test(
       const admin = session(1),
         owner = session(2),
         other = session(3);
-      const host = adminAPI('POST', '/api/hosts', { name: 'owner-fixture', address: 'example.com' }, 'user:2').id;
+      const host = adminAPI('POST', '/api/hosts', { name: 'owner-fixture', address: 'example.com' }, asUser(2)).id;
       const identity = adminAPI('POST', '/api/identities', {
         host_id: host,
         username: 'operator',
@@ -1017,7 +1013,7 @@ test(
         'POST',
         '/api/hosts',
         { name: 'foreign-fixture', address: 'other.example.com' },
-        'user:1'
+        asUser(1)
       ).id;
       const foreign = adminAPI('POST', '/api/identities', {
         host_id: foreignHost,
@@ -1191,13 +1187,13 @@ test('explicit host suspension attributes console revocation to the administrato
       token = crypto.randomBytes(32).toString('base64url'),
       csrf = digest('ssh-gateway/csrf/v2:' + token);
     db.prepare('INSERT INTO web_sessions VALUES(?,?,?,?)').run(digest(token), 1, digest(csrf), Date.now() + 60000);
-    const host = adminAPI('POST', '/api/hosts', { name: 'example-host', address: 'example.com' }, 'user:2').id;
+    const host = adminAPI('POST', '/api/hosts', { name: 'example-host', address: 'example.com' }, asUser(2)).id;
     const identity = adminAPI('POST', '/api/identities', {
       host_id: host,
       username: 'operator',
       key_path: '/fixture/key'
     }).id;
-    const other = adminAPI('POST', '/api/hosts', { name: 'other-host', address: 'other.example.com' }, 'user:1').id;
+    const other = adminAPI('POST', '/api/hosts', { name: 'other-host', address: 'other.example.com' }, asUser(1)).id;
     const otherIdentity = adminAPI('POST', '/api/identities', {
       host_id: other,
       username: 'operator',

@@ -1,6 +1,7 @@
 'use strict';
 const test = require('node:test'),
   assert = require('node:assert/strict');
+const { asUser } = require('./principal-fixture');
 const fs = require('node:fs'),
   os = require('node:os'),
   path = require('node:path'),
@@ -82,7 +83,7 @@ test('owner handoff serializes decisions and invalidates queued work without aff
     adminAPI('POST', '/api/leases', { agent_id: agent, identity_id: i, minutes: 5 });
   }
   function fixture(name) {
-    const h = adminAPI('POST', '/api/hosts', { name, address: name + '.example.com' }, 'user:2').id;
+    const h = adminAPI('POST', '/api/hosts', { name, address: name + '.example.com' }, asUser(2)).id;
     const i = adminAPI('POST', '/api/identities', {
       host_id: h,
       username: 'operator',

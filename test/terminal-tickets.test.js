@@ -1,6 +1,7 @@
 'use strict';
 const test = require('node:test'),
   assert = require('node:assert/strict');
+const { asUser } = require('./principal-fixture');
 const fs = require('node:fs'),
   os = require('node:os'),
   path = require('node:path');
@@ -35,7 +36,7 @@ test('one account cannot take more than four of the eight terminal slots', async
     };
     const admin = await signIn('admin'),
       peer = await signIn('fixture-peer');
-    const host = adminAPI('POST', '/api/hosts', { name: 'fixture-shared', address: 'example.com' }, 'user:1').id;
+    const host = adminAPI('POST', '/api/hosts', { name: 'fixture-shared', address: 'example.com' }, asUser(1)).id;
     const identity = adminAPI('POST', '/api/identities', {
       host_id: host,
       username: 'operator',

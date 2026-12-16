@@ -1,6 +1,7 @@
 'use strict';
 const test = require('node:test'),
   assert = require('node:assert/strict');
+const { asUser } = require('./principal-fixture');
 const fs = require('node:fs'),
   os = require('node:os'),
   path = require('node:path'),
@@ -33,7 +34,7 @@ test('owned managed host port edit preserves the key and shares but revokes old 
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const post = (route, data, headers = owner) =>
     fetch('http://127.0.0.1:' + server.address().port + route, { method: 'POST', headers, body: JSON.stringify(data) });
-  const h = adminAPI('POST', '/api/hosts', { name: 'example-host', address: 'example.com' }, 'user:1').id;
+  const h = adminAPI('POST', '/api/hosts', { name: 'example-host', address: 'example.com' }, asUser(1)).id;
   const created = await post('/api/managed-ssh/generate', { host_id: h, username: 'operator' });
   assert.equal(created.status, 200);
   const account = await created.json(),
@@ -76,7 +77,7 @@ test('owned managed host port edit preserves the key and shares but revokes old 
     'POST',
     '/api/hosts',
     { name: 'reserved-fixture', address: 'example.com', port: 2223 },
-    'user:1'
+    asUser(1)
   ).id;
   assert.equal((await post('/api/hosts/update', update)).status, 409);
   run('UPDATE hosts SET archived=1 WHERE id=?', reserved);
@@ -102,7 +103,7 @@ test('owned managed host port edit preserves the key and shares but revokes old 
     'POST',
     '/api/hosts',
     { name: 'delegated-fixture', address: 'delegated.example.com' },
-    'user:1'
+    asUser(1)
   ).id;
   run(
     'INSERT INTO enrollment_policy(id,recipient,address,port,username,fingerprint,host_id) VALUES(?,?,?,?,?,?,?)',
@@ -129,7 +130,7 @@ test('owned managed host port edit preserves the key and shares but revokes old 
     'POST',
     '/api/hosts',
     { name: 'mounted-fixture', address: 'mounted.example.com' },
-    'user:1'
+    asUser(1)
   ).id;
   adminAPI('POST', '/api/identities', { host_id: mounted, username: 'operator', key_path: '/fixture/key' });
   assert.equal(

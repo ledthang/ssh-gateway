@@ -1,6 +1,7 @@
 'use strict';
 const test = require('node:test'),
   assert = require('node:assert/strict');
+const { asUser } = require('./principal-fixture');
 const fs = require('node:fs'),
   os = require('node:os'),
   path = require('node:path');
@@ -45,7 +46,7 @@ test('host explorer, SFTP operations, SSH PTY and WS ticket access', { skip: !en
       'POST',
       '/api/hosts',
       { name: 'ci-web-host', address: '127.0.0.1', port: Number(process.env.TEST_SSH_PORT) },
-      'user:1'
+      asUser(1)
     ).id;
     const i = adminAPI('POST', '/api/identities', {
       host_id: h,
@@ -255,8 +256,8 @@ test('host explorer, SFTP operations, SSH PTY and WS ticket access', { skip: !en
         resolve();
       });
     });
-    adminAPI('POST', '/api/toggle', { type: 'identity', id: i, enabled: false }, 'user:1');
-    adminAPI('POST', '/api/toggle', { type: 'identity', id: i, enabled: true }, 'user:1');
+    adminAPI('POST', '/api/toggle', { type: 'identity', id: i, enabled: false }, asUser(1));
+    adminAPI('POST', '/api/toggle', { type: 'identity', id: i, enabled: true }, asUser(1));
     await closed;
     assert.equal(server.webFeatures.sessions.size, 0);
     assert.ok(db.prepare("SELECT 1 FROM audit WHERE action='terminal.revoke' AND actor='user:1'").get());

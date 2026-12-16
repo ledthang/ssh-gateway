@@ -1,6 +1,7 @@
 'use strict';
 const test = require('node:test'),
   assert = require('node:assert/strict');
+const { asUser } = require('./principal-fixture');
 const fs = require('node:fs'),
   os = require('node:os'),
   path = require('node:path');
@@ -47,7 +48,7 @@ test('every revocation path clears all execution artifacts without touching byst
         'POST',
         '/api/hosts',
         { name: 'matrix-host-' + n + suffix, address: 'host-' + n + suffix + '.example.com' },
-        'user:1'
+        asUser(1)
       ).id;
       const identity = adminAPI('POST', '/api/identities', {
         host_id: host,
@@ -151,11 +152,11 @@ test('every revocation path clears all execution artifacts without touching byst
   }
 
   const disable = f =>
-    adminAPI('POST', '/api/toggle', { type: 'identity', id: f.primary.identity, enabled: false }, 'user:1');
+    adminAPI('POST', '/api/toggle', { type: 'identity', id: f.primary.identity, enabled: false }, asUser(1));
   const identityPaths = {
     'identity disable': disable,
     'host disable': f =>
-      adminAPI('POST', '/api/toggle', { type: 'host', id: f.primary.host, enabled: false }, 'user:1'),
+      adminAPI('POST', '/api/toggle', { type: 'host', id: f.primary.host, enabled: false }, asUser(1)),
     'ownership transfer': f =>
       adminAPI(
         'POST',
@@ -168,16 +169,16 @@ test('every revocation path clears all execution artifacts without touching byst
             .ownership_revision,
           confirm: true
         },
-        'user:1'
+        asUser(1)
       ),
     'identity archive': f =>
-      adminAPI('POST', '/api/identities/archive', { id: f.primary.identity, confirm: true }, 'user:1'),
+      adminAPI('POST', '/api/identities/archive', { id: f.primary.identity, confirm: true }, asUser(1)),
     'mounted key replacement': f =>
       adminAPI(
         'POST',
         '/api/identities/update',
         { id: f.primary.identity, key_path: '/fixture/replacement-key' },
-        'user:1'
+        asUser(1)
       )
   };
   for (const [name, revoke] of Object.entries(identityPaths)) {
