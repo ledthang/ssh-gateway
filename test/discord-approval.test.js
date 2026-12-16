@@ -110,6 +110,41 @@ test('disconnect leaves requests pending and old socket events cannot approve',a
  assert.equal(f.service.summary().connected,false);f.click();await settle();assert.equal(f.decisions(),0);assert.equal(f.job.status,'pending');
 });
 
+
+for(const op of [7,9])test('owner DM reconnect restores pending review without duplicate delivery: '+op,async t=>{
+ t.mock.timers.enable({apis:['Date'],now:Date.now()});
+ const f=fixture(t,true);await f.start();
+ const old=f.socket(),posts=()=>f.calls.filter(c=>c.method==='POST'&&c.route.endsWith('/messages')).length;
+ const event={id:interactionId,token:'synthetic.interaction.fixture.token',application_id:bot,type:3,channel_id:f.dm,user:{id:person},message:{id:message,author:{id:bot}},data:{custom_id:'sg:a:'+jobId}};
+ assert.equal(posts(),1);
+ old.emit('message',JSON.stringify({op}));
+ assert.equal(f.service.summary().connected,false);
+ old.event('INTERACTION_CREATE',event);await settle();
+ assert.equal(f.decisions(),0);
+ assert.equal(f.job.status,'pending');
+ t.mock.timers.tick(14999);await f.service.tick();
+ assert.equal(f.socket(),old);
+ t.mock.timers.tick(1);await f.service.tick();
+ const fresh=f.socket();assert.notEqual(fresh,old);
+ assert.equal(f.service.summary().connected,false);
+ fresh.event('INTERACTION_CREATE',event);await settle();assert.equal(f.decisions(),0);
+ fresh.emit('message',JSON.stringify({op:10,d:{heartbeat_interval:40000}}));
+ fresh.emit('message','{"op":11}');
+ fresh.event('READY',{user:{id:bot,bot:true}});
+ await f.service.tick();
+ assert.equal(f.service.summary().connected,true);assert.equal(posts(),1);
+ old.event('INTERACTION_CREATE',event);await settle();assert.equal(f.decisions(),0);
+ f.click();f.click();await settle();assert.equal(f.decisions(),1);
+ assert.equal(f.job.status,'queued');
+ const consent={job_id:jobId,binding:f.job.binding,user_id:1,discord_id:person,channel_id:f.dm,revision:1};
+ assert.equal(f.service.authorizedDecision(consent),true);
+ fresh.emit('message','{"op":7}');
+ assert.equal(f.service.authorizedDecision(consent),false);
+ await f.service.tick();
+ assert.ok(f.calls.some(c=>c.method==='PATCH'&&c.body.components.length===0&&c.body.embeds.length===0));
+ assert.equal(posts(),1);
+});
+
 test('channel audience policy change invalidates buttons and retires prior message',async t=>{
  const f=fixture(t);await f.start();f.privacy(false);await f.service.tick();
  assert.equal(f.service.summary().enabled,false);assert.equal(f.service.summary().cleanup_pending,1);
