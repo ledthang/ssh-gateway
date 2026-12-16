@@ -4,9 +4,23 @@ import {api} from './state.mjs';
 
 const closeSettings=settingsEditor('configureReviewer',()=>showReviewer(reviewerState));
 let reviewerState=null,reviewerBusy=false;
+const jevEndpoint='https://opencode.ai/inference/systemone/v1/systemone',jevModel='jev-1.13-free';
+function useJevDefaults(){
+ $('reviewerEndpoint').value=jevEndpoint;
+ $('reviewerModel').value=jevModel;
+ $('reviewerDestination').value='';
+ $('reviewerTimeout').value='2000';
+ $('reviewerDecisionMode').value='shadow';
+ $('reviewerKey').value='';
+ // Never implicitly carry a saved key across destinations. The server also enforces binding.
+ const sameDestination=reviewerState?.endpoint===jevEndpoint&&!reviewerState?.destination_ip;
+ $('reviewerKeyAction').value=reviewerState?.has_secret&&sameDestination?'keep':reviewerState?.can_store_secret?'replace':reviewerState?.has_secret?'remove':'keep';
+}
 function updateReviewerForm(){
  const enabled=!!reviewerState&&!reviewerBusy,custom=$('reviewerMode').value==='custom',replacement=$('reviewerKeyAction').value==='replace';
  $('reviewerMode').disabled=!enabled;
+ $('reviewerJevDefaults').hidden=$('reviewerProtocol').value!=='systemone';
+ $('reviewerJevDefaults').disabled=!enabled||!custom;
  $('reviewerEndpoint').placeholder=$('reviewerProtocol').value==='systemone'?'https://review.example.com/v1/systemone':'https://review.example.com/v1/chat/completions';
  $('reviewerFields').hidden=!custom;$('reviewerFields').disabled=!enabled||!custom;
  $('reviewerKeyField').hidden=!replacement;$('reviewerKey').disabled=!replacement||!reviewerState?.can_store_secret;
@@ -57,7 +71,12 @@ $('reviewerMode').addEventListener('change',()=>{
  updateReviewerForm();
 });
 $('reviewerProtocol').addEventListener('change',()=>{
- $('reviewerDecisionMode').value='shadow';updateReviewerForm();
+ $('reviewerDecisionMode').value='shadow';
+ if($('reviewerProtocol').value==='systemone'&&!$('reviewerEndpoint').value&&!$('reviewerModel').value&&!$('reviewerDestination').value&&!reviewerState?.has_secret)useJevDefaults();
+ updateReviewerForm();
+});
+$('reviewerJevDefaults').addEventListener('click',()=>{
+ if(!reviewerBusy&&$('reviewerProtocol').value==='systemone'){useJevDefaults();updateReviewerForm();}
 });
 $('reviewerKeyAction').addEventListener('change',()=>{$('reviewerKey').value='';updateReviewerForm();});
 $('reviewerForm').addEventListener('submit',e=>{
