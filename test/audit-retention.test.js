@@ -102,7 +102,7 @@ test('offline export and compaction preserve recent evidence and authorization f
       old = now - 120 * 86400000,
       add = db.prepare('INSERT INTO audit(ts,actor,action,target) VALUES(?,?,?,?)');
     db.exec('BEGIN');
-    for (let n = 0; n < 128; n++) add.run(old, 'fixture', 'old', String(n) + ':' + 'x'.repeat(8192));
+    for (let n = 0; n < 513; n++) add.run(old, 'fixture', 'old', String(n) + ':' + 'x'.repeat(8192));
     add.run(now, 'fixture', 'recent', 'keep');
     db.exec('COMMIT');
     const expected = db
