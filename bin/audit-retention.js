@@ -46,11 +46,20 @@ function run(argv = process.argv.slice(2)) {
       fd = fs.openSync(values.export, 'wx', 0o600);
       created = true;
       let exported = 0;
-      for (const row of db
-        .prepare('SELECT id,ts,actor,action,target FROM audit WHERE ts<? ORDER BY ts,id')
-        .iterate(cutoff)) {
-        fs.writeFileSync(fd, JSON.stringify(row) + '\n');
-        exported++;
+      // Bounded pages avoid the lazy statement iterator lifetime issue in Node 22.13.
+      const first = db.prepare('SELECT id,ts,actor,action,target FROM audit WHERE ts<? ORDER BY ts,id LIMIT 256');
+      const next = db.prepare(
+        'SELECT id,ts,actor,action,target FROM audit WHERE ts<? AND (ts,id)>(?,?) ORDER BY ts,id LIMIT 256'
+      );
+      let cursor = null;
+      for (;;) {
+        const rows = cursor ? next.all(cutoff, cursor.ts, cursor.id) : first.all(cutoff);
+        if (!rows.length) break;
+        for (const row of rows) {
+          fs.writeFileSync(fd, JSON.stringify(row) + '\n');
+          exported++;
+        }
+        cursor = rows.at(-1);
       }
       fs.fsyncSync(fd);
       fs.closeSync(fd);

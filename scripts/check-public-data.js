@@ -5,13 +5,9 @@ const { isIPv4 } = require('node:net');
 function privateIPv4(value) {
   if (!isIPv4(value)) return false;
   const [a, b] = value.split('.').map(Number);
-  return (
-    a === 10 ||
-    (a === 172 && b >= 16 && b <= 31) ||
-    (a === 192 && b === 168) ||
-    (a === 169 && b === 254) ||
-    (a === 100 && b >= 64 && b <= 127)
-  );
+  if (a === 10 || (a === 192 && b === 168) || (a === 169 && b === 254)) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  return a === 100 && b >= 64 && b <= 127;
 }
 
 // Report only a category and diff line number, never the potentially private value.
