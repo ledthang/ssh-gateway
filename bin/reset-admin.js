@@ -54,10 +54,11 @@ const username = named ? args[2] : 'admin',
   resetMfa = args.includes('--reset-mfa');
 const db = guard(new DatabaseSync(dbPath));
 try {
-  migrate(db);
   const password = crypto.randomBytes(32).toString('base64url').slice(0, 32);
   const hashed = hashPassword(password);
   transaction(db, () => {
+    // An unsuccessful recovery must not commit a schema upgrade either.
+    migrate(db);
     const admin = db.prepare("SELECT id,role,enabled FROM web_users WHERE username=? AND kind='human'").get(username);
     if (
       !admin ||

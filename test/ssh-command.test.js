@@ -84,3 +84,53 @@ test(
     assert.ok(cleaned >= 1);
   }
 );
+
+test(
+  'a failed spawn callback terminates the child and cleans up credentials',
+  { skip: !fs.existsSync('/usr/bin/ssh') },
+  async () => {
+    let cleaned = 0;
+    const runCommand = load(() => ({ args: ['-V'], cleanup: () => cleaned++ }));
+    await assert.rejects(
+      runCommand({
+        DIR: '.',
+        target: {},
+        command: 'true',
+        starting: ignored,
+        spawned: () => {
+          throw Error('fixture spawn callback');
+        },
+        timedOut: ignored,
+        stdout: ignored,
+        stderr: ignored
+      }),
+      /fixture spawn callback/
+    );
+    assert.equal(cleaned, 1);
+  }
+);
+
+test(
+  'a failed output callback rejects the job and cleans up credentials',
+  { skip: !fs.existsSync('/usr/bin/ssh') },
+  async () => {
+    let cleaned = 0;
+    const runCommand = load(() => ({ args: ['-V'], cleanup: () => cleaned++ }));
+    await assert.rejects(
+      runCommand({
+        DIR: '.',
+        target: {},
+        command: 'true',
+        starting: ignored,
+        spawned: ignored,
+        timedOut: ignored,
+        stdout: ignored,
+        stderr: () => {
+          throw Error('fixture output callback');
+        }
+      }),
+      /fixture output callback/
+    );
+    assert.equal(cleaned, 1);
+  }
+);
