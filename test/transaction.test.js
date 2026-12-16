@@ -107,3 +107,63 @@ test('cached statements are reused per database, bounded and survive schema chan
   assert.deepEqual({ ...statement(db, 'SELECT * FROM items').get() }, { name: 'after', note: 'fixture' });
   assert.equal(statement(db, 'SELECT * FROM items'), select);
 });
+
+test('writes after a caught automatic rollback never persist', () => {
+  const { db, add, names } = fixture();
+  db.exec(
+    "CREATE TEMP TRIGGER fixture_auto_rollback BEFORE INSERT ON items WHEN NEW.name='abort' BEGIN SELECT RAISE(ROLLBACK,'fixture automatic rollback'); END"
+  );
+  for (const swallow of [
+    () => {},
+    () => {
+      throw Error('fixture outer failure');
+    }
+  ])
+    assert.throws(
+      () =>
+        transaction(db, () => {
+          add('before');
+          try {
+            transaction(db, () => add('abort'));
+          } catch {
+            // Callers must not be able to continue in autocommit mode.
+          }
+          add('after');
+          swallow();
+        }),
+      /fixture automatic rollback/
+    );
+  assert.deepEqual(names(), []);
+  assert.throws(
+    () =>
+      transaction(db, () => {
+        try {
+          transaction(db, () => add('abort'));
+        } catch {
+          // A later nested transaction must also refuse to start.
+        }
+        transaction(db, () => add('nested after abort'));
+      }),
+    /fixture automatic rollback/
+  );
+  assert.deepEqual(names(), []);
+  transaction(db, () => add('recovered'));
+  assert.deepEqual(names(), ['recovered']);
+});
+
+test('async work is refused before it runs', async () => {
+  const { db, add, names } = fixture();
+  let started = false;
+  assert.throws(
+    () =>
+      transaction(db, async () => {
+        started = true;
+        await null;
+        add('async continuation');
+      }),
+    /must be synchronous/
+  );
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(started, false);
+  assert.deepEqual(names(), []);
+});

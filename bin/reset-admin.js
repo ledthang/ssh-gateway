@@ -9,6 +9,7 @@ const { hashPassword } = require('../src/auth/identity');
 const { revokeUserKeyRecords } = require('../src/access/revocation');
 const { invalidateDiscordRecovery } = require('../src/approval/recovery');
 const { migrate } = require('../src/core/schema');
+const { transaction } = require('../src/core/sql');
 const args = process.argv.slice(2);
 if (args.length === 1 && ['--help', '-h'].includes(args[0])) {
   console.log(
@@ -56,8 +57,7 @@ try {
   migrate(db);
   const password = crypto.randomBytes(32).toString('base64url').slice(0, 32);
   const hashed = hashPassword(password);
-  db.exec('BEGIN IMMEDIATE');
-  try {
+  transaction(db, () => {
     const admin = db.prepare("SELECT id,role,enabled FROM web_users WHERE username=? AND kind='human'").get(username);
     if (
       !admin ||
@@ -89,11 +89,7 @@ try {
       resetMfa ? 'auth.recover.mfa' : 'auth.recover.password',
       String(admin.id)
     );
-    db.exec('COMMIT');
-  } catch (e) {
-    db.exec('ROLLBACK');
-    throw e;
-  }
+  });
   console.log(named ? 'Account recovery completed.' : 'Admin password reset successfully.');
   if (resetMfa) console.log('Authenticator and recovery codes cleared. New authenticator enrollment is required.');
   console.log('Username: ' + username);
