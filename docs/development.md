@@ -27,7 +27,7 @@ Its findings are heuristics, not a visual or security certification. Inspect act
 
 ## PR workflow
 
-Read AGENTS.md and SECURITY.md. Use a focused branch/PR. Keep transport separation, fail-closed authorization and migration behavior. Test behavior and failure cases, update the owning docs, review the public-safe diff. CI gates: unit/lint/syntax/dependency audit, SSH integration, Chromium, Docker smoke and secret scan. Do not merge if any fail. Document remaining operational validation in issues; do not turn README into a development diary.
+Read AGENTS.md and SECURITY.md. Use a focused branch/PR. Keep transport separation, fail-closed authorization and migration behavior. Test behavior and failure cases, update the owning docs, review the public-safe diff. CI gates: unit/lint/syntax/dependency audit, SSH integration, Chromium, Docker smoke and secret scan. Do not merge if any fail. PR CI also checks added lines for literal RFC1918 IPv4 addresses and local DNS suffixes; use reserved documentation addresses and example domains. An inline `public-fixture:` annotation is reserved for explicitly reviewed synthetic cases. This heuristic is not a secret scanner or a detector of arbitrary real public domains, encoded addresses or other infrastructure data; manual diff review remains mandatory. Document remaining operational validation in issues; do not turn README into a development diary.
 
 ## Release workflow
 
