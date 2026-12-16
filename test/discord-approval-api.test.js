@@ -147,11 +147,11 @@ test('Discord decision settings isolate legacy notices and bind one-shot DMs to 
   await new Promise(resolve=>setTimeout(resolve,3100));
   await discordService.tick();
   assert.equal(dmMessages.length,4);
-  assert.ok(dmMessages.some(v=>v.body.content.includes('systemctl status example.service --no-pager')));
-  assert.ok(dmMessages.some(v=>v.body.content.includes(leaseId)&&v.body.content.includes('**Duration:** 15 minutes')));
+  assert.ok(dmMessages.some(v=>v.body.embeds?.[0]?.description.includes('systemctl status example.service --no-pager')));
+  assert.ok(dmMessages.some(v=>v.body.embeds?.[0]?.footer?.text.includes(leaseId)&&v.body.embeds[0].description.includes('**Duration:** 15 minutes')));
   const click=(id,action,actor=ownerDiscord)=>{
-   const notice=dmMessages.find(v=>v.body.content.includes(id.replace(/^lease:/,'')));
-   assert.ok(notice.body.content.includes('operator@192.0.2.10:22'));
+   const notice=dmMessages.find(v=>v.body.embeds?.[0]?.footer?.text.includes(id.replace(/^lease:/,'')));
+   assert.ok(notice.body.embeds[0].description.includes('operator@192.0.2.10:22'));
    socket.emit('message',JSON.stringify({op:0,t:'INTERACTION_CREATE',d:{type:3,id:'100000000000000099',token:'synthetic.discord.fixture.interaction',application_id:bot,user:{id:actor},channel_id:dm,message:{id:notice.id,author:{id:bot}},data:{custom_id:'sg:'+action+':'+id}}}));
   };
   click('lease:'+leaseId,'a',person);

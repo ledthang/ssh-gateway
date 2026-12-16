@@ -70,27 +70,30 @@ function privateDM(channel,recipient,id=channel?.id){
 function notification(job,c){
  const lease=job.kind==='lease';
  const webButton=c.web_url?[{type:2,style:5,label:'Open WebUI',url:c.web_url+'/'}]:[];
- const payload=(content,buttons,header)=>({content,allowed_mentions:{parse:[]},
-  ...(header?{embeds:[{title:header,color:0xe0a526}]}:{}),components:buttons.length?[{type:1,components:buttons}]:[]});
- const reminder=()=>({exact:false,payload:payload(lease?'Temporary SSH access request pending.':'SSH command approval pending.',
-  c.web_url?[{type:2,style:5,label:'Open owner inbox',url:c.web_url+'/'}]:[],'Review in owner inbox')});
+ const payload=(title,description,buttons,requestId)=>({content:'',allowed_mentions:{parse:[]},
+  embeds:[{title,description,color:0xe0a526,...(requestId?{footer:{text:'Request: '+requestId}}:{})}],
+  components:buttons.length?[{type:1,components:buttons}]:[]});
+ const reminder=()=>({exact:false,payload:payload(lease?'Temporary access requested':'Command approval required',
+  'Review in the authenticated WebUI owner inbox.',
+  c.web_url?[{type:2,style:5,label:'Open owner inbox',url:c.web_url+'/'}]:[])});
  if(job.web_only)return reminder();
- const expires='Expires <t:'+Math.floor(job.expires/1000)+':R>';
- const identity=job.requester&&job.key?'**Requester:** `'+job.requester+'` · Key: `'+job.key+'`':null;
+ const expires='**Expires:** <t:'+Math.floor(job.expires/1000)+':R>';
+ const identity=job.requester&&job.key?'**Requester:** `'+job.requester+'` · **Key:** `'+job.key+'`':null;
  if(lease){
   if(c.lease_approvals!==true||c.disclose_destination!==true)return reminder();
-  const content=['**Target:** `'+job.target+'`',identity,'**Duration:** '+job.minutes+' minutes','**Purpose:** '+job.purpose,
-   expires,'-# Request: '+job.id.slice(6)].filter(Boolean).join('\n');
-  return {exact:true,payload:payload(content,[{type:2,style:3,label:'Grant '+job.minutes+' minutes',custom_id:'sg:a:'+job.id},
-   {type:2,style:4,label:'Deny',custom_id:'sg:d:'+job.id},...webButton],'Temporary access requested')};
+  const description=['**Target:** `'+job.target+'`',identity,'**Duration:** '+job.minutes+' minutes · **Purpose:** '+job.purpose,
+   expires].filter(Boolean).join('\n');
+  return {exact:true,payload:payload('Temporary access requested',description,[
+   {type:2,style:3,label:'Grant '+job.minutes+' minutes',custom_id:'sg:a:'+job.id},
+   {type:2,style:4,label:'Deny',custom_id:'sg:d:'+job.id},...webButton],job.id.slice(6))};
  }
  const commandVisible=canDiscloseCommand(job.command,c),destinationVisible=c.disclose_destination===true;
  const exact=commandVisible&&destinationVisible;
  if(!commandVisible)return reminder();
- const content=['```bash\n'+job.command+'\n```',...(exact?['**Target:** `'+safeLabel(job.target)+'`',identity]:[]),
-  exact?'Owner approval required.':'Review in WebUI.',expires,'-# Request: '+job.id].filter(Boolean).join('\n');
+ const description=['```bash\n'+job.command+'\n```',...(exact?['**Target:** `'+safeLabel(job.target)+'`',identity]:['Review in WebUI.']),
+  expires].filter(Boolean).join('\n');
  const buttons=exact?[{type:2,style:3,label:'Approve once',custom_id:'sg:a:'+job.id},{type:2,style:4,label:'Deny',custom_id:'sg:d:'+job.id}]:[];
- return {exact,payload:payload(content,[...buttons,...webButton],'Command approval required')};
+ return {exact,payload:payload('Command approval required',description,[...buttons,...webButton],job.id)};
 }
 function install({db,dir,env=process.env,adminId,audit,linkedActor=()=>true,inspect,decide,ownerScoped=false,pendingJobs,transport=rest,connect=url=>new WebSocket(url,{maxPayload:1024*1024,followRedirects:false,handshakeTimeout:5000}),autoStart=true,clock=Date.now}){
  db.exec("CREATE TABLE IF NOT EXISTS discord_settings(id INTEGER PRIMARY KEY CHECK(id=1),revision INTEGER NOT NULL,enabled INTEGER NOT NULL,config TEXT NOT NULL,secret_box TEXT); CREATE TABLE IF NOT EXISTS discord_deliveries(job_id TEXT PRIMARY KEY,revision INTEGER NOT NULL,binding TEXT NOT NULL,exact INTEGER NOT NULL,channel_id TEXT NOT NULL,message_id TEXT,finished INTEGER NOT NULL DEFAULT 0)");

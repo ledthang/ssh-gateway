@@ -53,11 +53,11 @@ test('explicit disclosure only; arbitrary and compound commands are never sent o
  const config={disclose:['systemctl restart example.service'],disclose_destination:true,web_url:'https://gateway.example.com'};
  const base={id:jobId,expires:Date.now()+60000,target:'secret-target',requester:'secret-requester'};
  for(const command of ['cat /etc/shadow','echo token=secret','systemctl restart example.service; id','systemctl restart other.service']){
-  const n=notification({...base,command},config);assert.equal(n.exact,false);assert.ok(!n.payload.content.includes(command));assert.ok(!n.payload.content.includes(base.target));assert.ok(!JSON.stringify(n.payload.components).includes('Approve once'));
+  const n=notification({...base,command},config);assert.equal(n.exact,false);assert.ok(!JSON.stringify(n.payload).includes(command));assert.ok(!JSON.stringify(n.payload).includes(base.target));assert.ok(!JSON.stringify(n.payload.components).includes('Approve once'));
  }
  assert.equal(allowedCommand('systemctl restart example.service\n'),false);
- const n=notification({...base,command:config.disclose[0]},config);assert.equal(n.exact,true);assert.ok(n.payload.content.includes(config.disclose[0]));assert.deepEqual(n.payload.allowed_mentions,{parse:[]});
- const opaque=notification({...base,command:config.disclose[0]},{...config,disclose_destination:false});assert.equal(opaque.exact,false);assert.ok(!opaque.payload.content.includes(base.target));assert.ok(!n.payload.content.includes(base.requester));
+ const n=notification({...base,command:config.disclose[0]},config);assert.equal(n.exact,true);assert.ok(JSON.stringify(n.payload).includes(config.disclose[0]));assert.deepEqual(n.payload.allowed_mentions,{parse:[]});
+ const opaque=notification({...base,command:config.disclose[0]},{...config,disclose_destination:false});assert.equal(opaque.exact,false);assert.ok(!JSON.stringify(opaque.payload).includes(base.target));assert.ok(!JSON.stringify(n.payload).includes(base.requester));
  assert.equal(privateChannel(channelInfo,{channel_id:channel,guild_id:guild}),true);
  assert.equal(privateChannel({...channelInfo,permission_overwrites:[]},{channel_id:channel,guild_id:guild}),false);
 });
@@ -66,16 +66,16 @@ test('broad disclosure is opt-in, exact and bounded; lease notices carry no shar
  const cmd='systemctl status example.service --no-pager',config={disclose:[],disclose_destination:true,command_mode:'all',lease_approvals:true};
  assert.equal(canDiscloseCommand(cmd,{...config,command_mode:'selected'}),false);
  assert.equal(canDiscloseCommand(cmd,{...config,command_mode:'none'}),false);
- const n=notification({...base,command:cmd},config);assert.equal(n.exact,true);assert.ok(n.payload.content.includes(cmd));
+ const n=notification({...base,command:cmd},config);assert.equal(n.exact,true);assert.ok(JSON.stringify(n.payload).includes(cmd));
  for(const command of ['echo password=example','echo '+String.fromCharCode(96)+'id'+String.fromCharCode(96),'id\nwhoami','x'.repeat(1001)]){
-  const blocked=notification({...base,command},config);assert.equal(blocked.exact,false);assert.ok(!blocked.payload.content.includes(command));assert.ok(!blocked.payload.content.includes(base.requester));
+  const blocked=notification({...base,command},config);assert.equal(blocked.exact,false);assert.ok(!JSON.stringify(blocked.payload).includes(command));assert.ok(!JSON.stringify(blocked.payload).includes(base.requester));
  }
  const lease={...base,id:'lease:'+jobId,kind:'lease',minutes:15,purpose:'diagnostics'};
  const dm=notification(lease,config);
  assert.equal(dm.exact,true);assert.equal(dm.payload.components[0].components[0].custom_id,'sg:a:'+lease.id);
- assert.ok(dm.payload.content.includes('**Duration:** 15 minutes'));
+ assert.ok(JSON.stringify(dm.payload).includes('**Duration:** 15 minutes'));
  const opaque=notification({...lease,web_only:true},config);
- assert.equal(opaque.exact,false);assert.ok(!opaque.payload.content.includes(lease.target));assert.ok(!opaque.payload.content.includes(jobId));
+ assert.equal(opaque.exact,false);assert.ok(!JSON.stringify(opaque.payload).includes(lease.target));assert.ok(!JSON.stringify(opaque.payload).includes(jobId));
 });
 test('settings encrypt token, reject stale revisions and revoke old buttons on disable',async t=>{
  const f=fixture(t);await f.start();
@@ -147,8 +147,8 @@ test('mapped owner sees exact one-shot buttons only in a verified DM',async t=>{
  const delivery=f.calls.filter(c=>c.method==='POST'&&c.route.endsWith('/messages'));
  assert.equal(delivery.length,1);
  assert.equal(delivery[0].route,'/channels/'+f.dm+'/messages');
- assert.ok(delivery[0].body.content.includes(f.job.command));
- assert.ok(delivery[0].body.content.includes(f.job.target));
+ assert.ok(delivery[0].body.embeds[0].description.includes(f.job.command));
+ assert.ok(delivery[0].body.embeds[0].description.includes(f.job.target));
  assert.deepEqual(delivery[0].body.components[0].components.map(x=>x.label),['Approve once','Deny','Open WebUI']);
  f.click({user:{id:bot}});f.click({guild_id:guild});await settle();
  f.dmPrivacy(false);f.click();await settle();assert.equal(f.decisions(),0);
@@ -228,7 +228,7 @@ for(const dmRateLimit of [false,true])test('rate limit preserves unattempted sel
  await f.service.tick();assert.equal(scans,2);
  const attempts=f.calls.filter(c=>c.method==='POST'&&c.route.endsWith('/messages'));
  assert.equal(attempts.length,dmRateLimit?1:2);
- assert.ok(attempts.at(-1).body.content.includes(next));
+ assert.ok(attempts.at(-1).body.embeds[0].footer.text.includes(next));
 });
 
 test('approval notices show the complete command once, compact metadata and message-bound buttons',()=>{
@@ -236,11 +236,15 @@ test('approval notices show the complete command once, compact metadata and mess
  const config={disclose:[],disclose_destination:true,command_mode:'all',web_url:'https://gateway.example.com',lease_approvals:true};
  const n=notification({...base,command},config);
  assert.equal(n.exact,true);
- assert.equal(n.payload.content.split(command).length,2);
- assert.ok(n.payload.content.includes(' `operator@example.com:22`'));
- assert.ok(n.payload.content.includes('Owner approval required.'));
- assert.ok(n.payload.content.length<=2000);
- assert.deepEqual(n.payload.embeds,[{title:'Command approval required',color:0xe0a526}]);
+ assert.equal(n.payload.content,'');
+ assert.equal(n.payload.embeds.length,1);
+ assert.equal(n.payload.embeds[0].description.split(command).length,2);
+ assert.ok(JSON.stringify(n.payload).includes(' `operator@example.com:22`'));
+ assert.ok(n.payload.embeds[0].description.includes('**Expires:** <t:'));
+ assert.ok(n.payload.embeds[0].description.length<=4096);
+ assert.equal(n.payload.embeds[0].title,'Command approval required');
+ assert.equal(n.payload.embeds[0].footer.text,'Request: '+jobId);
+ assert.equal(n.payload.embeds[0].color,0xe0a526);
  assert.deepEqual(n.payload.components[0].components.map(b=>b.custom_id),['sg:a:'+jobId,'sg:d:'+jobId,undefined]);
  assert.deepEqual(n.payload.allowed_mentions,{parse:[]});
  const reminder=notification({...base,command,web_only:true},config);
@@ -249,7 +253,9 @@ test('approval notices show the complete command once, compact metadata and mess
  for(const value of [command,base.target,base.requester,base.key,jobId])assert.ok(!serialized.includes(value));
  assert.deepEqual(reminder.payload.components[0].components.map(b=>b.style),[5]);
  const lease=notification({...base,id:'lease:'+jobId,kind:'lease',minutes:15,purpose:'diagnostics'},config);
+ assert.equal(lease.payload.content,'');
+ assert.equal(lease.payload.embeds.length,1);
  assert.equal(lease.payload.embeds[0].title,'Temporary access requested');
- assert.ok(lease.payload.content.includes('**Duration:** 15 minutes'));
+ assert.ok(JSON.stringify(lease.payload).includes('**Duration:** 15 minutes'));
  assert.equal(lease.payload.components[0].components[0].custom_id,'sg:a:lease:'+jobId);
 });
