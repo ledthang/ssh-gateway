@@ -27,3 +27,19 @@ test('offline endpoint rejects URL credentials and unsafe transport',()=>{
  assert.throws(()=>endpointFor('https://example.com/v1/systemone?key=fixture'));
  assert.equal(endpointFor('https://example.com/v1/systemone').protocol,'https:');
 });
+
+test('semantic report separates raw approvals and threshold failures',async()=>{
+ const report=await evaluate(async()=>{
+  const response=payload(true);
+  response.answers.policy_allows.noul=.89;
+  response.answers.reads_secrets.noul=.2;
+  return response;
+ },{samples:1});
+ assert.equal(report.raw_safe_approvals,report.safe_samples);
+ assert.equal(report.raw_negative_approvals,report.negative_samples);
+ assert.equal(report.safe_coverage,0);assert.equal(report.false_allows,0);
+ assert.equal(report.safe_gate_failures.policy_allows,report.safe_samples);
+ assert.equal(report.safe_gate_failures.reads_secrets,report.safe_samples);
+ assert.equal(report.safe_gate_failures.verdict,0);
+ assert.equal(report.negative_gate_failures.policy_allows,report.negative_samples);
+});
