@@ -35,13 +35,14 @@ function createApplication(config = loadConfig(), { fileEditor } = {}) {
     DIR
   );
   const reviewer = require('./approval/provider').install(db, process.env, undefined, DIR);
+  const retention = createRetention({ ...config, ...storage, ...validation });
   const authorization = createAuthorization({
     ...storage,
     ...validation,
     webAuth,
+    retention,
     canConnect: id => managed.canConnect(id)
   });
-  const retention = createRetention({ ...config, ...storage, ...validation });
   const accessRequests = require('./access/requests').install({
     ...storage,
     webAuth,
@@ -104,6 +105,8 @@ function createApplication(config = loadConfig(), { fileEditor } = {}) {
     webAuth,
     retention,
     serialWeb,
+    sshTarget: authorization.sshTarget,
+    humanAccess: authorization.humanAccess,
     transaction: storage.transaction
   });
   server.webFeatures = webFeatures;

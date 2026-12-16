@@ -27,16 +27,8 @@ function validateIdentity(value) {
 }
 
 function installWebFeatures(server, deps) {
-  const { db, DIR, one, many, exec, audit, webAuth, retention, transaction } = deps;
+  const { db, DIR, one, many, exec, audit, webAuth, retention, transaction, sshTarget: getTarget, humanAccess } = deps;
   const knownHosts = process.env.SSH_KNOWN_HOSTS || path.resolve(DIR, 'known_hosts');
-  const getTarget = id =>
-    retention?.failed() || (deps.managed && !deps.managed.canConnect(id))
-      ? null
-      : one(
-          'SELECT i.id,i.username,i.key_path,h.id host_id,h.name host_name,h.address,h.port FROM identities i ' +
-            'JOIN hosts h ON h.id=i.host_id WHERE i.id=? AND i.enabled=1 AND h.enabled=1',
-          id
-        );
   const sessions = new Map();
   const tickets = new Map();
   const accountUse = (actorId, entries) => [...entries.values()].filter(e => e.actor.id === actorId).length;
@@ -63,18 +55,7 @@ function installWebFeatures(server, deps) {
   };
 
   function authorized(entry) {
-    const actor = entry?.actor;
-    try {
-      return (
-        actor &&
-        webAuth.stillActive(actor) &&
-        webAuth.scope(actor, 'ssh:connect') &&
-        webAuth.canIdentity(actor, entry.identity) &&
-        !!getTarget(entry.identity)
-      );
-    } catch {
-      return false;
-    }
+    return !!entry && !!humanAccess(entry.actor, entry.identity);
   }
   // Explicit revocation stops sessions immediately; this only bounds how long
   // output may reuse a verdict before other state changes are noticed.
@@ -345,7 +326,7 @@ function installWebFeatures(server, deps) {
 
   const required = (id, actor, permission = 'ssh:connect') => {
     const identity = validateIdentity(id);
-    if (!webAuth.stillActive(actor) || !getTarget(identity) || !webAuth.canIdentity(actor, identity, permission))
+    if (!humanAccess(actor, identity, permission))
       throw Object.assign(new Error('SSH identity not granted'), { status: 403 });
     return identity;
   };
@@ -361,6 +342,7 @@ function installWebFeatures(server, deps) {
     DIR,
     knownHosts,
     getTarget,
+    humanAccess,
     exec,
     sessions,
     authorized,

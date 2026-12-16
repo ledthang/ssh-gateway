@@ -1,40 +1,34 @@
 'use strict';
-const path = require('node:path');
-const { spawn } = require('node:child_process');
-const { prepareCommand } = require('../ssh/connection');
+const { runCommand } = require('../ssh/command');
 const { createOutput, boundedAppend } = require('../ssh/output');
 const { createConsoleMonitor, metadata } = require('./console-monitor');
-function createConsole({ managed, one, many, exec, audit, err, DIR, webAuth, uuid, str, num, retention, transaction }) {
+function createConsole({
+  one,
+  many,
+  exec,
+  audit,
+  err,
+  DIR,
+  webAuth,
+  uuid,
+  str,
+  num,
+  retention,
+  transaction,
+  sshTarget,
+  humanAccess
+}) {
   const consoleRunning = new Map(),
     tasks = new Set();
   let stopping = false;
-  function consoleTarget(identityId) {
-    if (managed && !managed.canConnect(identityId)) return null;
-    return one(
-      'SELECT i.id,i.username,i.key_path,h.address,h.port FROM identities i JOIN hosts h ON h.id=i.host_id WHERE i.id=? AND i.enabled=1 AND h.enabled=1',
-      identityId
-    );
-  }
   function reference(actor) {
     return actor?.source === 'session' ? actor.sessionHash : actor?.source === 'key' ? String(actor.key_id) : null;
   }
+  // Console is an administrator feature on top of the shared human SSH access path.
   function live(job) {
-    if (retention.failed() || !job || job.result_revoked || !job.credential_ref || !consoleTarget(job.identity_id))
-      return false;
-    const owner = webAuth.user(job.owner_id);
-    if (!owner || owner.role !== 'admin' || !owner.enabled || owner.must_change || webAuth.mfaRequired(owner.id))
-      return false;
-    const actor = { ...owner, source: job.credential_source };
-    if (actor.source === 'session') actor.sessionHash = job.credential_ref;
-    else if (actor.source === 'key') {
-      actor.key_id = Number(job.credential_ref);
-      const key = one('SELECT scopes FROM web_keys WHERE id=? AND user_id=?', actor.key_id, owner.id);
-      if (!key) return false;
-      actor.scopes = JSON.parse(key.scopes);
-    } else return false;
-    return (
-      webAuth.stillActive(actor) && webAuth.scope(actor, 'ssh:connect') && webAuth.canIdentity(actor, job.identity_id)
-    );
+    if (!job || job.result_revoked) return null;
+    const owner = webAuth.storedActor(job.owner_id, job.credential_source, job.credential_ref);
+    return owner?.role === 'admin' ? humanAccess(owner, job.identity_id) : null;
   }
   function revokeJob(id, initiator = 'system') {
     const job = one(metadata + ' WHERE id=?', id);
@@ -78,7 +72,7 @@ function createConsole({ managed, one, many, exec, audit, err, DIR, webAuth, uui
       const identity = num(d.identity_id),
         command = str(d.command, 4096);
       retention.admit();
-      if (!consoleTarget(identity) || !webAuth.canIdentity(actor, identity)) err('Host or SSH identity disabled', 403);
+      if (!humanAccess(actor, identity)) err('Host or SSH identity disabled', 403);
       if (one("SELECT COUNT(*) n FROM console_jobs WHERE status IN ('queued','running','cancelling')").n >= 4)
         err('Too many simultaneous console jobs', 429);
       const id = uuid();
@@ -157,54 +151,15 @@ function createConsole({ managed, one, many, exec, audit, err, DIR, webAuth, uui
   async function executeConsole(id) {
     const j = one('SELECT * FROM console_jobs WHERE id=?', id);
     if (!j || j.status !== 'queued') return;
-    const t = consoleTarget(j.identity_id);
-    if (!t || !live(j)) {
+    const t = live(j);
+    if (!t) {
       revokeJob(id);
       return;
     }
-    let prepared;
-    try {
-      prepared = prepareCommand(DIR, t, j.command);
-    } catch {
-      /* Missing or invalid credentials fail closed. */
-    }
-    if (!prepared) {
-      exec(
-        "UPDATE console_jobs SET status='failed',stderr=?,completed=? WHERE id=?",
-        'Invalid SSH credentials or host key configuration',
-        Date.now(),
-        id
-      );
-      return;
-    }
-    try {
-      exec("UPDATE console_jobs SET status='running' WHERE id=?", id);
-    } catch (error) {
-      prepared.cleanup();
-      throw error;
-    }
-    let child;
-    try {
-      child = spawn('/usr/bin/ssh', prepared.args, {
-        env: { PATH: '/usr/bin:/bin', HOME: path.resolve(DIR) },
-        stdio: ['ignore', 'pipe', 'pipe'],
-        detached: true
-      });
-    } catch {
-      prepared.cleanup();
-      exec(
-        "UPDATE console_jobs SET status='failed',stderr='SSH process could not start',completed=? WHERE id=?",
-        Date.now(),
-        id
-      );
-      return;
-    }
-    child.once('close', prepared.cleanup);
-    child.once('error', prepared.cleanup);
-    consoleRunning.set(id, child);
     const stdout = createOutput(),
       stderr = createOutput();
-    let reason = null;
+    let child,
+      reason = null;
     function output(stream, b) {
       try {
         if (!live(one(metadata + ' WHERE id=?', id))) {
@@ -220,19 +175,32 @@ function createConsole({ managed, one, many, exec, audit, err, DIR, webAuth, uui
         } catch {}
       }
     }
-    child.stdout.on('data', b => output('stdout', b));
-    child.stderr.on('data', b => output('stderr', b));
-    const timeout = setTimeout(() => {
-      reason = 'timed_out';
-      try {
-        process.kill(-child.pid, 'SIGKILL');
-      } catch {}
-    }, 30000);
-    const result = await new Promise(resolve => {
-      child.once('error', e => resolve({ code: null, error: e.message }));
-      child.once('close', (code, signal) => resolve({ code, signal }));
+    const result = await runCommand({
+      DIR,
+      target: t,
+      command: j.command,
+      starting: () => exec("UPDATE console_jobs SET status='running' WHERE id=?", id),
+      spawned: started => consoleRunning.set(id, (child = started)),
+      timedOut: () => {
+        reason = 'timed_out';
+        try {
+          process.kill(-child.pid, 'SIGKILL');
+        } catch {}
+      },
+      stdout: b => output('stdout', b),
+      stderr: b => output('stderr', b)
     });
-    clearTimeout(timeout);
+    if (result.failure) {
+      exec(
+        "UPDATE console_jobs SET status='failed',stderr=?,completed=? WHERE id=?",
+        result.failure === 'spawn'
+          ? 'SSH process could not start'
+          : 'Invalid SSH credentials or host key configuration',
+        Date.now(),
+        id
+      );
+      return;
+    }
     consoleRunning.delete(id);
     const previous = one('SELECT status FROM console_jobs WHERE id=?', id)?.status;
     const status = stopping
@@ -241,7 +209,7 @@ function createConsole({ managed, one, many, exec, audit, err, DIR, webAuth, uui
         ? 'cancelled'
         : reason === 'timed_out'
           ? 'timed_out'
-          : !consoleTarget(j.identity_id)
+          : !sshTarget(j.identity_id)
             ? 'revoked'
             : result.code === 0
               ? 'completed'

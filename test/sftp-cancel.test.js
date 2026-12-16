@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test'),
   assert = require('node:assert/strict');
-const { createSftp } = require('../src/ssh/sftp');
+const createSftp = require('./sftp-fixture').withHumanAccess(require('../src/ssh/sftp').createSftp);
 const { isGrowth } = require('../src/http/control');
 const turn = () => new Promise(resolve => setImmediate(resolve));
 const id = 'a'.repeat(32),

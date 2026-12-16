@@ -7,7 +7,7 @@ const test = require('node:test'),
   path = require('node:path');
 const { createApplication } = require('../src/application'),
   { loadConfig } = require('../src/config');
-const { createSftp } = require('../src/ssh/sftp');
+const createSftp = require('./sftp-fixture').withHumanAccess(require('../src/ssh/sftp').createSftp);
 test('revoked key cannot finish a partially received management request; key creation is atomic', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gateway-race-'));
   let app;

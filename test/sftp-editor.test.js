@@ -2,7 +2,7 @@
 const test = require('node:test'),
   assert = require('node:assert/strict');
 const { createHash } = require('node:crypto');
-const { createSftp } = require('../src/ssh/sftp');
+const createSftp = require('./sftp-fixture').withHumanAccess(require('../src/ssh/sftp').createSftp);
 const hash = b => createHash('sha256').update(b).digest('hex');
 function fixture(mode = 'saved') {
   const actor = { source: 'session', sessionHash: 'fixture', id: 1 },

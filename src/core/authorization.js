@@ -8,7 +8,25 @@ function digest(fields) {
 // Human recipients still require separation from both recipient and issuer.
 const commandReviewerPrincipal =
   "k.user_id<>o.owner_id AND (u.kind='service' OR (u.kind='human' AND p.issuer_id<>o.owner_id))";
-function createAuthorization({ one, webAuth, num, canConnect }) {
+function createAuthorization({ one, webAuth, num, canConnect, retention }) {
+  function sshTarget(identity) {
+    if (retention?.failed() || (canConnect && !canConnect(identity))) return null;
+    return one(
+      'SELECT i.id,i.username,i.key_path,h.id host_id,h.name host_name,h.address,h.port FROM identities i ' +
+        'JOIN hosts h ON h.id=i.host_id WHERE i.id=? AND i.enabled=1 AND h.enabled=1',
+      identity
+    );
+  }
+  // The only human authorization path to an SSH identity (terminal, files and console).
+  function humanAccess(actor, identity, permission = 'ssh:connect') {
+    try {
+      return (
+        (webAuth.stillActive(actor) && webAuth.canIdentity(actor, identity, permission) && sshTarget(identity)) || null
+      );
+    } catch {
+      return null;
+    }
+  }
   function target(agent, identity) {
     return one(
       "SELECT i.id,i.host_id,i.username,i.key_path,i.enabled ie,h.address,h.port,h.enabled he,COALESCE(g.enabled,1) ge,COALESCE(g.mode,'temporary') mode FROM identities i JOIN hosts h ON h.id=i.host_id LEFT JOIN grants g ON g.identity_id=i.id AND g.agent_id=? WHERE i.id=?",
@@ -143,6 +161,8 @@ function createAuthorization({ one, webAuth, num, canConnect }) {
   }
 
   return {
+    sshTarget,
+    humanAccess,
     target,
     activeAgent,
     allowed,

@@ -3,7 +3,7 @@ const test = require('node:test'),
   assert = require('node:assert/strict');
 const { changeMode, validateMode } = require('../src/ssh/permissions');
 const { uploadNewFile } = require('../src/ssh/upload');
-const { createSftp } = require('../src/ssh/sftp');
+const createSftp = require('./sftp-fixture').withHumanAccess(require('../src/ssh/sftp').createSftp);
 
 test('permission display and octal inputs preserve zero and show special bits', async () => {
   const { permissionText, parsePermissions } = await import('../public/assets/workspace/file-model.mjs');

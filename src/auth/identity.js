@@ -750,6 +750,15 @@ function install(
     }
     fail('Unknown identity API endpoint', 404);
   };
+  // Rebuilds the credential that queued background work so it can be rechecked live.
+  const storedActor = (id, source, ref) => {
+    const u = ref ? user(id) : null;
+    if (!u) return null;
+    if (source === 'session') return { ...u, source, sessionHash: ref };
+    if (source !== 'key') return null;
+    const key = get('SELECT scopes FROM web_keys WHERE id=? AND user_id=?', Number(ref), id);
+    return key ? { ...u, source, key_id: Number(ref), scopes: JSON.parse(key.scopes) } : null;
+  };
   const stillActive = actor => {
     if (!actor) return false;
     const u = user(actor.id);
@@ -804,6 +813,7 @@ function install(
     read,
     user,
     stillActive,
+    storedActor,
     rotateCsrf,
     mfaRequired,
     start: () => mfa.startCleanup(enrollmentLive),

@@ -1,9 +1,7 @@
 'use strict';
-const path = require('node:path');
-const { spawn } = require('node:child_process');
 const { performance } = require('node:perf_hooks');
 const approval = require('../approval/policy');
-const { prepareCommand } = require('../ssh/connection');
+const { runCommand } = require('../ssh/command');
 const { createOutput, boundedAppend } = require('../ssh/output');
 const { storageError } = require('../http/control');
 function createExecution({
@@ -576,55 +574,35 @@ function createExecution({
         return;
       }
     }
-    let prepared;
-    try {
-      prepared = prepareCommand(DIR, t, j.command);
-    } catch {
-      /* Missing or invalid credentials fail closed. */
-    }
-    if (!prepared) {
-      exec("UPDATE jobs SET status='failed',stderr='SSH configuration invalid or missing' WHERE id=?", id);
-      return;
-    }
-    try {
-      exec("UPDATE jobs SET status='running' WHERE id=?", id);
-    } catch (error) {
-      prepared.cleanup();
-      throw error;
-    }
-    let child;
-    try {
-      child = spawn('/usr/bin/ssh', prepared.args, {
-        env: { PATH: '/usr/bin:/bin', HOME: path.resolve(DIR) },
-        stdio: ['ignore', 'pipe', 'pipe'],
-        detached: true
-      });
-    } catch {
-      prepared.cleanup();
-      exec("UPDATE jobs SET status='failed',stderr='SSH process could not start' WHERE id=?", id);
-      return;
-    }
-    child.once('close', prepared.cleanup);
-    child.once('error', prepared.cleanup);
-    running.set(id, {
-      child,
-      a: j.agent_id,
-      i: j.identity_id,
-      leaseId: j.lease_id,
-      command: j.command,
-      job: j,
-      reason: null
-    });
     const out = createOutput(),
       errors = createOutput();
-    child.stdout.on('data', b => out.write(b));
-    child.stderr.on('data', b => errors.write(b));
-    const timeout = setTimeout(() => terminate(id, 'timed_out'), 30000);
-    const result = await new Promise(resolve => {
-      child.once('error', e => resolve({ code: null, error: e.message }));
-      child.once('close', (code, signal) => resolve({ code, signal }));
+    const result = await runCommand({
+      DIR,
+      target: t,
+      command: j.command,
+      starting: () => exec("UPDATE jobs SET status='running' WHERE id=?", id),
+      spawned: child =>
+        running.set(id, {
+          child,
+          a: j.agent_id,
+          i: j.identity_id,
+          leaseId: j.lease_id,
+          command: j.command,
+          job: j,
+          reason: null
+        }),
+      timedOut: () => terminate(id, 'timed_out'),
+      stdout: b => out.write(b),
+      stderr: b => errors.write(b)
     });
-    clearTimeout(timeout);
+    if (result.failure) {
+      exec(
+        "UPDATE jobs SET status='failed',stderr=? WHERE id=?",
+        result.failure === 'spawn' ? 'SSH process could not start' : 'SSH configuration invalid or missing',
+        id
+      );
+      return;
+    }
     const reason = running.get(id)?.reason;
     running.delete(id);
     const latest = one('SELECT * FROM jobs WHERE id=?', id),

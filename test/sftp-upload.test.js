@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test'),
   assert = require('node:assert/strict');
-const { createSftp } = require('../src/ssh/sftp');
+const createSftp = require('./sftp-fixture').withHumanAccess(require('../src/ssh/sftp').createSftp);
 const { uploadNewFile } = require('../src/ssh/upload');
 
 function fixture({ existing, arrives, errorAt, cleanupError = false } = {}) {

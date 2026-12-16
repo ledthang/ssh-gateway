@@ -29,6 +29,7 @@ function createSftp({
   exec,
   sessions,
   authorized,
+  humanAccess,
   webAuth,
   required,
   safeAudit,
@@ -91,8 +92,7 @@ function createSftp({
         actor.sessionHash === session.actor.sessionHash &&
         actor.id === session.actor.id &&
         session.identity === body.identity_id &&
-        webAuth.stillActive(actor) &&
-        webAuth.scope(actor, 'sftp:read') &&
+        !!humanAccess(actor, body.identity_id, 'sftp:read') &&
         authorized(session)
       ) {
         return last.result;
@@ -114,19 +114,8 @@ function createSftp({
     const identity = required(body.identity_id, actor, permission),
       remotePath = validateRemotePath(body.path);
     let session = null;
-    const granted = scope => webAuth.scope(actor, scope) && webAuth.canIdentity(actor, identity, scope);
-    const principalLive = () => {
-      try {
-        return (
-          webAuth.stillActive(actor) &&
-          granted(permission) &&
-          (!needsBoth || granted('sftp:read')) &&
-          !!getTarget(identity)
-        );
-      } catch {
-        return false;
-      }
-    };
+    const principalLive = () =>
+      !!humanAccess(actor, identity, permission) && (!needsBoth || !!humanAccess(actor, identity, 'sftp:read'));
     const live = () =>
       principalLive() &&
       (!session ||
