@@ -1,5 +1,6 @@
 import { $ } from '../shared/dom.mjs';
 import { api, state, notice } from './state.mjs';
+import { createLatest } from '../shared/latest.mjs';
 import { activate, closeTab, renderTabs } from './terminal.mjs';
 import { INPUT_CHUNK_BYTES } from './terminal-paste.mjs';
 
@@ -21,8 +22,8 @@ const CLOSE_STATUS = new Map([
   ['consumer-error', 'Serial connection lost']
 ]);
 const encoder = new TextEncoder();
-let port = null,
-  sequence = 0;
+const portState = createLatest();
+let port = null;
 
 function samePort(a, b) {
   return (
@@ -34,7 +35,7 @@ function serialTabAvailable(tab) {
 }
 async function refreshSerialPort() {
   if (location.protocol !== 'https:') return;
-  const request = ++sequence;
+  const current = portState.begin();
   let result;
   try {
     result = (await api('/api/serial/state')).port;
@@ -42,7 +43,7 @@ async function refreshSerialPort() {
     if (![401, 403, 404].includes(error.status)) return;
     result = null;
   }
-  if (request !== sequence) return;
+  if (!current()) return;
   port = result || null;
   const entry = $('openSerial');
   entry.hidden = !port;
@@ -181,7 +182,7 @@ async function connectSerial(tab) {
         (tab.status === 'Connecting' ? 'Serial connection unavailable' : 'Serial connection lost');
       if (event.reason === 'revoked') {
         port = null;
-        ++sequence;
+        portState.invalidate();
         $('openSerial').hidden = true;
         closeTab('serial');
         notice('Serial access revoked.', true);
@@ -195,7 +196,7 @@ async function connectSerial(tab) {
     if (error.status === 409) {
       stop('Serial selection changed');
       port = null;
-      ++sequence;
+      portState.invalidate();
       $('openSerial').hidden = true;
       closeTab('serial');
       notice('Serial access or enrollment changed. Select the port again.', true);

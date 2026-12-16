@@ -1,9 +1,9 @@
 import { askPermissions } from './permissions.mjs';
+import { createLatest } from '../shared/latest.mjs';
 import { GatewayAuth } from '../shared/auth.mjs';
 import { $, node } from '../shared/dom.mjs';
 import { UI } from '../shared/dialog.mjs';
-import { state, notice, api, hasCapability, hostFor } from './state.mjs';
-import { connectedTab } from './shell.mjs';
+import { state, notice, api, hasCapability, hostFor, connectedTab } from './state.mjs';
 import { fileSize, remoteJoin, sameContext, validName, MAX_SELECTION, MAX_TRANSFER_BYTES } from './file-model.mjs';
 import { createFileRequests } from './file-requests.mjs';
 import { renderFileCrumbs, renderFileTable, renderFileSelection } from './file-view.mjs';
@@ -23,7 +23,7 @@ function captureContext() {
     state.view === 'terminal' &&
     state.filesOpen &&
     state.fileSession === tab.sessionId
-    ? { session: tab.sessionId, identity: tab.identity, dir: $('remoteDir').value, generation: state.browseSequence }
+    ? { session: tab.sessionId, identity: tab.identity, dir: $('remoteDir').value, generation: state.browse.generation }
     : null;
 }
 function currentContext(context) {
@@ -204,10 +204,10 @@ $('fileOpen').onclick = () => {
 const source = $('textPreviewSource'),
   status = $('textPreviewStatus'),
   save = $('textSave');
-let editor = null,
-  previewGeneration = 0;
+const previewState = createLatest();
+let editor = null;
 function clearPreview() {
-  previewGeneration++;
+  previewState.invalidate();
   previewFile = null;
   editor = null;
   $('textPreviewTitle').textContent = 'Read-only preview';
@@ -227,21 +227,21 @@ function dirty() {
 }
 async function requestClose(event) {
   event.preventDefault();
-  const generation = previewGeneration;
+  const current = previewState.capture();
   if (editor?.saving) return;
   if (dirty() && !(await UI.confirm('Discard changes?', 'Your unsaved changes will be lost.'))) return;
-  if (generation === previewGeneration) closePreview();
+  if (current()) closePreview();
 }
 let discarding = null;
 function confirmDiscardDraft() {
   if (!dirty()) return Promise.resolve(true);
   discarding ??= (async () => {
-    const generation = previewGeneration;
+    const current = previewState.capture();
     const discard = await UI.confirm(
       'Discard changes?',
       'Switching terminal tabs closes the editor. Your unsaved changes will be lost.'
     );
-    if (discard && generation === previewGeneration) closePreview();
+    if (discard && current()) closePreview();
     return discard;
   })().finally(() => {
     discarding = null;
@@ -282,18 +282,14 @@ async function openText(edit) {
   if (edit && !hasCapability(file.context.identity, 'sftp:write')) return;
   clearPreview();
   previewFile = file;
-  const generation = previewGeneration,
+  const current = previewState.capture(),
     path = remoteJoin(file.path, file.name);
   if (edit) editor = { path };
   $('textPreviewName').textContent = file.name;
   status.textContent = 'Loading preview…';
   preview.showModal();
   const live = () =>
-    generation === previewGeneration &&
-    preview.open &&
-    previewFile === file &&
-    selectedFile() === file &&
-    currentContext(file.context);
+    current() && preview.open && previewFile === file && selectedFile() === file && currentContext(file.context);
   try {
     const result = await sftp(edit ? 'edit' : 'preview', { path });
     if (!live()) return;
@@ -459,19 +455,14 @@ async function browse(uploadMessage = '', cleanupPending = false) {
     if (!currentContext(context)) return;
     if (requests.pendingFor(selected)) return;
   }
-  const sequence = ++state.browseSequence;
+  const current = state.browse.begin();
   listing = null;
   setFileSelection(null);
   renderCrumbs(captureContext());
   try {
     $('files').replaceChildren(node('p', 'Loading files…'));
     const result = await sftp('list');
-    if (
-      sequence !== state.browseSequence ||
-      selected !== connectedTab()?.sessionId ||
-      requested !== $('remoteDir').value
-    )
-      return;
+    if (!current() || selected !== connectedTab()?.sessionId || requested !== $('remoteDir').value) return;
     $('remoteDir').value = result.path;
     const context = captureContext();
     if (!context) return;
@@ -489,12 +480,7 @@ async function browse(uploadMessage = '', cleanupPending = false) {
     renderListing();
     notice('Files: ' + result.path);
   } catch (error) {
-    if (
-      sequence !== state.browseSequence ||
-      selected !== connectedTab()?.sessionId ||
-      requested !== $('remoteDir').value
-    )
-      return;
+    if (!current() || selected !== connectedTab()?.sessionId || requested !== $('remoteDir').value) return;
     $('files').replaceChildren(node('p', 'Could not load directory: ' + error.message));
     notice('SFTP: ' + error.message, true);
   }

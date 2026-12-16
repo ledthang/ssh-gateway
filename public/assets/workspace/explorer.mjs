@@ -1,8 +1,7 @@
 import { UI } from '../shared/dialog.mjs';
 import { $, node } from '../shared/dom.mjs';
 import { GatewayAuth } from '../shared/auth.mjs';
-import { state, notice, api, identity, hostFor } from './state.mjs';
-import { showView, updateSelection } from './shell.mjs';
+import { state, notice, api, identity, hostFor, shell } from './state.mjs';
 import { activate, createTab, closeTab, tabTargetAvailable } from './terminal.mjs';
 import { refreshSerialPort } from './serial.mjs';
 import { openRecovery } from './recovery.mjs';
@@ -42,7 +41,7 @@ async function load({ signal } = {}) {
   for (const folder of folders) $('groups').add(new Option(folder, folder));
   $('groups').value = folders.includes(selected) ? selected : '';
   for (const [id, tab] of state.tabs) if (!tabTargetAvailable(tab)) closeTab(id);
-  updateSelection();
+  shell.updateSelection();
   renderHosts();
   refreshPicker();
   void refreshSerialPort();
@@ -100,7 +99,7 @@ function renderPicker(input, results) {
     for (const [id, tab] of open) {
       const account = matching.find(({ i }) => i.id === tab.identity);
       add(account, 'tab:' + id, tab.label, tab.status, () => {
-        showView('terminal');
+        shell.showView('terminal');
         activate(id);
       });
     }
@@ -207,7 +206,7 @@ function renderSessionChildren() {
         button.append(dot, label, status);
         button.onclick = () => {
           if (state.tabs.has(id)) {
-            showView('terminal');
+            shell.showView('terminal');
             activate(id);
           }
         };

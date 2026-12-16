@@ -24,6 +24,7 @@ const publicAssets = {
       '/assets/shared/auth.mjs',
       '/assets/shared/dialog.mjs',
       '/assets/shared/dom.mjs',
+      '/assets/shared/latest.mjs',
       '/assets/styles/admin-base.css',
       '/assets/styles/admin-layout.css',
       '/assets/styles/admin-navigation.css',

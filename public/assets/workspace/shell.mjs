@@ -1,5 +1,5 @@
 import { $, node } from '../shared/dom.mjs';
-import { state, hostFor, hasCapability } from './state.mjs';
+import { state, hostFor, hasCapability, connectedTab, connectShell } from './state.mjs';
 import { renderMetrics } from './telemetry.mjs';
 import {
   activate,
@@ -28,12 +28,6 @@ function showView(view) {
 }
 $('accountButton').onclick = () => showView('account');
 $('backWorkspace').onclick = () => showView('terminal');
-function connectedTab() {
-  const tab = state.tabs.get(state.current);
-  return !tab?.serial && tab?.status === 'Connected' && tab.sessionId && tab.ws.readyState === WebSocket.OPEN
-    ? tab
-    : null;
-}
 const narrow = window.matchMedia('(max-width:760px)');
 let autoCollapsed = false;
 function setExplorer(open) {
@@ -61,7 +55,7 @@ function closeFiles() {
   state.filesOpen = false;
   fitExplorer();
   state.fileSession = null;
-  state.browseSequence++;
+  state.browse.invalidate();
   resetFilePane();
   $('uploadFile').value = '';
   $('remoteDir').value = '.';
@@ -137,4 +131,6 @@ $('splitHandle').addEventListener('pointermove', e => {
   if (r.width) resizeSplit((100 * (r.right - e.clientX)) / r.width);
 });
 
-export { showView, connectedTab, closeFiles, updateSelection };
+connectShell({ showView, closeFiles, updateSelection });
+
+export { showView, updateSelection };

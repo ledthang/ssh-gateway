@@ -1,6 +1,7 @@
 import { stateLabel, $, node, visibleCommand } from '../shared/dom.mjs';
 import { UI } from '../shared/dialog.mjs';
 import { state, notice, api } from './state.mjs';
+import { createLatest } from '../shared/latest.mjs';
 
 const linkRoot = $('discordOwnerLink'),
   linkForm = $('discordOwnerConfirm'),
@@ -145,12 +146,12 @@ export { refreshMyKeys };
 const requests = $('ownerRequests'),
   list = $('requestsList'),
   statusText = $('requestsStatus');
-let generation = 0,
-  pageCursor = null,
+const inbox = createLatest();
+let pageCursor = null,
   nextCursor = null;
 const nextRequests = $('nextRequests');
 async function refreshRequests(payload, cursor = pageCursor) {
-  const current = ++generation;
+  const current = inbox.begin();
   nextCursor = null;
   nextRequests.hidden = true;
   nextRequests.disabled = true;
@@ -159,13 +160,13 @@ async function refreshRequests(payload, cursor = pageCursor) {
   $('refreshRequests').disabled = true;
   try {
     if (payload) await api(payload.job_id ? '/api/approvals' : '/api/access-requests', payload);
-    if (current !== generation || !requests.open) return;
+    if (!current() || !requests.open) return;
     const {
       commands,
       access_requests: rows,
       next_cursor
     } = await api('/api/owner/inbox' + (cursor ? '?cursor=' + encodeURIComponent(cursor) : ''));
-    if (current !== generation || !requests.open) return;
+    if (!current() || !requests.open) return;
     pageCursor = cursor;
     nextCursor = next_cursor || null;
     nextRequests.hidden = !nextCursor;
@@ -226,7 +227,7 @@ async function refreshRequests(payload, cursor = pageCursor) {
         const button = node('button', label);
         button.type = 'button';
         button.onclick = async () => {
-          if (current !== generation || !requests.open) return;
+          if (!current() || !requests.open) return;
           const target = row.account + '@' + row.host + ' — ' + visibleCommand(row.command);
           const reuse_expires = reuse ? row.reuse_options[reuse] : null;
           const details = reuse
@@ -236,7 +237,7 @@ async function refreshRequests(payload, cursor = pageCursor) {
               target
             : target;
           if (approve && !(await UI.confirm(reuse ? label + '?' : 'Run this command once?', details))) return;
-          if (current === generation && requests.open)
+          if (current() && requests.open)
             void refreshRequests({ job_id: row.id, approve, ...(reuse ? { reuse, reuse_expires } : {}) });
         };
         if (!approve) button.className = 'deny-command';
@@ -274,7 +275,7 @@ async function refreshRequests(payload, cursor = pageCursor) {
       grant.className = 'primary';
       deny.className = 'deny-command';
       grant.onclick = async () => {
-        if (current !== generation || !requests.open) return;
+        if (!current() || !requests.open) return;
         const duration = node('label', 'Lease duration (minutes)'),
           minutes = node('input');
         duration.className = 'field';
@@ -310,26 +311,20 @@ async function refreshRequests(payload, cursor = pageCursor) {
         )
           return;
         const selected = Number(minutes.value);
-        if (
-          current === generation &&
-          requests.open &&
-          Number.isInteger(selected) &&
-          selected >= 1 &&
-          selected <= row.minutes
-        )
+        if (current() && requests.open && Number.isInteger(selected) && selected >= 1 && selected <= row.minutes)
           void refreshRequests({ request_id: row.id, decision: 'approved', minutes: selected });
       };
       deny.onclick = () => {
-        if (current === generation && requests.open) void refreshRequests({ request_id: row.id, decision: 'denied' });
+        if (current() && requests.open) void refreshRequests({ request_id: row.id, decision: 'denied' });
       };
       actions.append(grant, deny);
       section.append(actions);
       list.append(section);
     }
   } catch (e) {
-    if (current === generation) statusText.textContent = e.message;
+    if (current()) statusText.textContent = e.message;
   } finally {
-    if (current === generation) {
+    if (current()) {
       $('refreshRequests').disabled = false;
       nextRequests.disabled = !nextCursor;
     }
@@ -350,7 +345,7 @@ nextRequests.onclick = () => {
 $('closeRequests').onclick = () => requests.close();
 requests.onclose = () => {
   if (!requests.open) {
-    generation++;
+    inbox.invalidate();
     pageCursor = null;
     nextCursor = null;
     nextRequests.hidden = true;

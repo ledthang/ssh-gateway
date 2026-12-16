@@ -53,7 +53,7 @@ SQLite WAL database contains host/account records, principals, grants, leases, j
 
 ## UI composition
 
-HTML pages contain markup; native modules import shared DOM/auth/dialog primitives and domain-specific state. Page entry points initialize UI. The file controller owns session/path/generation and workflow state, file-model handles pure path/selection helpers, file-view renders controls and rows without executing SSH, and file-requests owns per-session in-flight requests. The Web listener serves only exact manifest paths; self-only script CSP prohibits inline scripts. Stylesheets preserve ordered design-system and feature layers. See [DESIGN.md](../DESIGN.md) for the current UX contract.
+HTML pages contain markup; native modules import shared DOM/auth/dialog primitives and domain-specific state. Page entry points initialize UI. The file controller owns session/path/generation and workflow state, file-model handles pure path/selection helpers, file-view renders controls and rows without executing SSH, and file-requests owns per-session in-flight requests. Workspace feature modules reach the shell only through hooks registered in `state.mjs` (only `main.mjs` imports `shell.mjs`), and request series use `shared/latest.mjs` so a superseded response is discarded. The Web listener serves only exact manifest paths; self-only script CSP prohibits inline scripts. Stylesheets preserve ordered design-system and feature layers. See [DESIGN.md](../DESIGN.md) for the current UX contract.
 
 ## Extending safely
 

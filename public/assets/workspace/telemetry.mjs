@@ -1,6 +1,5 @@
 import { $, node } from '../shared/dom.mjs';
-import { state } from './state.mjs';
-import { connectedTab } from './shell.mjs';
+import { state, connectedTab } from './state.mjs';
 
 function metricBytes(value) {
   if (!Number.isFinite(value)) return '—';

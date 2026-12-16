@@ -1,5 +1,6 @@
 import { $ } from '../shared/dom.mjs';
 import { GatewayAuth } from '../shared/auth.mjs';
+import { createLatest } from '../shared/latest.mjs';
 
 const state = {
   hosts: [],
@@ -12,7 +13,7 @@ const state = {
   collapsed: new Set(),
   collapsedHosts: new Set(),
   collapsedAll: false,
-  browseSequence: 0,
+  browse: createLatest(),
   fileSelection: null,
   filesOpen: false,
   fileSession: null
@@ -38,5 +39,20 @@ function hasCapability(id, permission) {
 function hostFor(id) {
   return state.hosts.find(h => h.id === id);
 }
+function connectedTab() {
+  const tab = state.tabs.get(state.current);
+  return !tab?.serial && tab?.status === 'Connected' && tab.sessionId && tab.ws.readyState === WebSocket.OPEN
+    ? tab
+    : null;
+}
+// The shell owns workspace chrome and depends on every feature module. Features
+// reach it through these hooks instead of importing it, so imports stay acyclic.
+const unavailable = () => {
+  throw Error('Workspace shell is not loaded');
+};
+const shell = { showView: unavailable, closeFiles: unavailable, updateSelection: unavailable };
+function connectShell(hooks) {
+  Object.assign(shell, hooks);
+}
 
-export { state, notice, api, identity, hostFor, hasCapability };
+export { state, notice, api, identity, hostFor, hasCapability, connectedTab, shell, connectShell };

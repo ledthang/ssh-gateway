@@ -4,8 +4,8 @@ import { createParserQueue } from './terminal-parser-queue.mjs';
 import { trackDirectory } from './file-model.mjs';
 import { draftChanged, confirmDiscardDraft } from './files.mjs';
 import { $, node } from '../shared/dom.mjs';
-import { state, notice, api, identity, hostFor } from './state.mjs';
-import { showView, closeFiles, updateSelection } from './shell.mjs';
+import { state, notice, api, identity, hostFor, shell } from './state.mjs';
+import { createLatest } from '../shared/latest.mjs';
 import { refreshPicker, load, selectIdentity, renderSessionChildren } from './explorer.mjs';
 import { renderMetrics, requestMetrics } from './telemetry.mjs';
 import { openRecovery, recoveryDetails } from './recovery.mjs';
@@ -136,8 +136,8 @@ function handlePaste(event, id, tab) {
   pasteDialog.showModal();
 }
 
-let detailsTab = null,
-  detailsGeneration = 0;
+const details = createLatest();
+let detailsTab = null;
 function detailsContext() {
   const tab = state.tabs.get(state.current);
   if (state.view !== 'terminal' || !tab?.failure || !tabTargetAvailable(tab)) return null;
@@ -149,7 +149,7 @@ function detailsContext() {
   return { tab, command: tab.failure.stage !== 'host_trust' && command === tab.attemptCommand ? command : null };
 }
 function clearDetails() {
-  detailsGeneration++;
+  details.invalidate();
   $('connectionRecovery').hidden = true;
   $('connectionTarget').textContent = '';
   $('connectionFailure').value = '';
@@ -186,10 +186,10 @@ $('connectionDetails').onclick = async () => {
   clearDetails();
   diagnostics.showModal();
   updateConnectionDetails();
-  const generation = detailsGeneration;
+  const current = details.capture();
   try {
     const recovery = await recoveryDetails(context.tab.hostId);
-    if (diagnostics.open && detailsGeneration === generation && detailsContext()?.tab === context.tab)
+    if (diagnostics.open && current() && detailsContext()?.tab === context.tab)
       $('connectionRecovery').hidden = !recovery?.configured;
   } catch {
     /* Diagnostics remain usable if the optional recovery settings cannot be read. */
@@ -299,7 +299,7 @@ function renderTabs() {
     profile.className = 'serial-line-profile';
     info.append(profile);
   }
-  updateSelection();
+  shell.updateSelection();
   for (const row of $('hostList').querySelectorAll('.host-row')) {
     row.querySelector('.identity-dot').classList.toggle(
       'enabled',
@@ -314,7 +314,7 @@ function activate(id) {
       void confirmDiscardDraft().then(discard => discard && activate(id));
       return;
     }
-    closeFiles();
+    shell.closeFiles();
   }
   state.current = id;
   selectIdentity(state.tabs.get(id).identity ?? null);
@@ -583,7 +583,7 @@ function createTab() {
       host = hostFor(user.host_id);
     if (!host?.enabled || host.suspended || state.role === 'viewer') throw Error('SSH account unavailable');
     if (state.tabs.size >= 8) throw Error('Maximum eight terminal tabs');
-    showView('terminal');
+    shell.showView('terminal');
     const id = String(Date.now()) + '-' + String(Math.random());
     const baseLabel = host.name + ' / ' + user.username;
     const used = new Set([...state.tabs.values()].filter(t => t.identity === user.id).map(t => t.sessionNumber));
@@ -640,7 +640,7 @@ async function reconnectActive() {
   )
     return;
   tab.checkingAccess = true;
-  updateSelection();
+  shell.updateSelection();
   try {
     const controller = new AbortController();
     tab.pendingRequest = controller;
@@ -664,7 +664,7 @@ async function reconnectActive() {
     if (state.tabs.get(id) === tab) notice('Could not verify access to reconnect. Try again.', true);
   } finally {
     tab.checkingAccess = false;
-    updateSelection();
+    shell.updateSelection();
   }
 }
 function closeTab(id) {
@@ -687,7 +687,7 @@ function closeTab(id) {
   if (wasActive) {
     state.current = null;
     state.selected = null;
-    closeFiles();
+    shell.closeFiles();
     selectIdentity(null);
     if (state.tabs.size) activate(panes.next());
     else renderTabs();
