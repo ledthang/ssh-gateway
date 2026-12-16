@@ -120,3 +120,30 @@ test('byte progress renews the transfer idle deadline, a stalled read expires',a
  await assert.rejects(transfer,{status:504});
  assert.equal(f.sessions.get('a').fileBusy,false);
 });
+
+test('stream aborts with a full write window never publish on late acknowledgements',async()=>{
+ const {Readable}=require('node:stream'),{EventEmitter}=require('node:events');
+ const {STREAM_WINDOW}=require('../src/ssh/request-window');
+ for(const reason of ['cancel','disconnect','revoke','timeout']){
+  const f=fixtures({transferIdleMs:reason==='timeout'?100:5000});
+  const callbacks=[],res=new EventEmitter(),size=32768*STREAM_WINDOW;
+  const conn=f.sessions.get('a').conn;
+  conn.sftp((_,channel)=>{
+   channel.write=(h,b,start,len,pos,done)=>callbacks.push(done);
+  });
+  const transfer=f.handler('/api/sftp/upload',{session_id:'a',identity_id:7,transfer_id:id,path,size},f.actor,
+   {req:Readable.from([Buffer.alloc(size)]),res});
+  const rejected=assert.rejects(transfer,{status:reason==='timeout'?504:reason==='revoke'?403:409});
+  await turn();
+  assert.equal(callbacks.length,STREAM_WINDOW);
+  if(reason==='cancel')await f.cancel();
+  if(reason==='disconnect')res.emit('close');
+  if(reason==='revoke')f.permissions.clear();
+  await rejected;
+  for(const done of callbacks.reverse())done();
+  await turn();
+  assert.equal(f.pending.has('a-publish'),false);
+  assert.ok(f.events.includes('channel-a'));
+  assert.equal(f.sessions.get('a').fileBusy,false);
+ }
+});

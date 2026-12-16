@@ -6,12 +6,13 @@ const {err}=require('../core/validation');
 const STAGE_PREFIX='.ssh-gateway-upload-';
 const {setHandleMode,validateMode}=require('./permissions');
 const {checkSize}=require('./transfer');
+const {requestWindow}=require('./request-window');
 const CHUNK_BYTES=32768;
 const unknownPublication=(status=502)=>Object.assign(Error('Upload outcome unknown. Refresh and inspect the destination before retrying.'),{status});
 
 // SFTP v3 rename is not a portable atomic no-replace operation. Publish with
 // an OpenSSH hard link instead, and never fall back to writing the final path.
-async function uploadNewFile({sftp,call,guard,remotePath,mode,bytes,source=[bytes],limit=8*1024*1024,expected=bytes?.length,beforePublish=()=>{},onStart=()=>{},onBytes=()=>{}}){
+async function uploadNewFile({sftp,call,guard,windowSize=1,remotePath,mode,bytes,source=[bytes],limit=8*1024*1024,expected=bytes?.length,beforePublish=()=>{},onStart=()=>{},onBytes=()=>{}}){
  if(mode!==undefined)validateMode(mode);
  if(expected!=null)checkSize(expected,limit);
  let size=0;
@@ -27,17 +28,27 @@ async function uploadNewFile({sftp,call,guard,remotePath,mode,bytes,source=[byte
   try{
    handle=await call(sftp,'open',stage,'wx',{mode:0o600});
    created=true;onStart();
-   for await(const chunk of source){
-    guard();
-    checkSize(size+chunk.length,limit);
-    if(expected!=null&&size+chunk.length>expected)err('Upload size mismatch');
-    for(let offset=0;offset<chunk.length;offset+=CHUNK_BYTES){
-     const length=Math.min(CHUNK_BYTES,chunk.length-offset);
-     await call(sftp,'write',handle,chunk,offset,length,size);
-     size+=length;
-     onBytes(length);
+   const writes=requestWindow();
+   let scheduled=0;
+   try{
+    for await(const chunk of source){
+     guard();
+     writes.check();
+     checkSize(scheduled+chunk.length,limit);
+     if(expected!=null&&scheduled+chunk.length>expected)err('Upload size mismatch');
+     for(let offset=0;offset<chunk.length;offset+=CHUNK_BYTES){
+      const length=Math.min(CHUNK_BYTES,chunk.length-offset),position=scheduled;
+      writes.push(async()=>{
+       await call(sftp,'write',handle,chunk,offset,length,position);
+       size+=length;
+       onBytes(length);
+      });
+      scheduled+=length;
+      if(writes.length>=windowSize)await writes.take();
+     }
     }
-   }
+   }finally{await writes.drain();}
+   guard();
    if(expected!=null&&size!==expected)err('Upload size mismatch');
    // Never widen staging permissions on a failed or colliding publication.
    // Keep the original handle for chmod and flush nonempty custom uploads.
