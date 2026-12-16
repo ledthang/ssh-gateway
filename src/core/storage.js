@@ -15,6 +15,18 @@ function rollbackAndThrow(db, error) {
   }
   throw error;
 }
+const statements = new WeakMap();
+const MAX_CACHED_STATEMENTS = 256;
+function statement(db, sql) {
+  let cache = statements.get(db);
+  if (!cache) statements.set(db, (cache = new Map()));
+  let prepared = cache.get(sql);
+  if (!prepared) {
+    if (cache.size >= MAX_CACHED_STATEMENTS) cache.delete(cache.keys().next().value);
+    cache.set(sql, (prepared = db.prepare(sql)));
+  }
+  return prepared;
+}
 const depths = new WeakMap();
 // Nested calls join the outer transaction through a savepoint, so a caught
 // inner failure undoes only its own writes. Work must stay synchronous.
@@ -204,9 +216,9 @@ function openStorage(DIR) {
   // Replaying an uncertain execution on restart is unsafe: require explicit resubmission.
   db.exec("UPDATE jobs SET status='interrupted' WHERE status IN ('queued','running','cancelling');");
   db.exec("UPDATE console_jobs SET status='interrupted' WHERE status IN ('queued','running','cancelling');");
-  const one = (s, ...a) => db.prepare(s).get(...a),
-    many = (s, ...a) => db.prepare(s).all(...a),
-    exec = (s, ...a) => db.prepare(s).run(...a);
+  const one = (s, ...a) => statement(db, s).get(...a),
+    many = (s, ...a) => statement(db, s).all(...a),
+    exec = (s, ...a) => statement(db, s).run(...a);
   const uuid = () => crypto.randomUUID(),
     hash = s => crypto.createHash('sha256').update(s).digest('hex');
   const audit = (actor, action, target) =>
@@ -281,4 +293,4 @@ function migrateAccountAccess({ db, one, transaction }) {
     }
   });
 }
-module.exports = { openStorage, migrateAccountAccess, transaction };
+module.exports = { openStorage, migrateAccountAccess, transaction, statement };

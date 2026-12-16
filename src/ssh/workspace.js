@@ -17,6 +17,7 @@ const MAX_SESSIONS = 8;
 const MAX_ACCOUNT_SESSIONS = 4;
 const IDLE_TIMEOUT_MS = 15 * 60 * 1000;
 const TICKET_TTL_MS = 30 * 1000;
+const OUTPUT_RECHECK_MS = 250;
 
 function ensureSchema(db) {
   const columns = db
@@ -84,6 +85,15 @@ function installWebFeatures(server, deps) {
     } catch {
       return false;
     }
+  }
+  // Explicit revocation stops sessions immediately; this only bounds how long
+  // output may reuse a verdict before other state changes are noticed.
+  function outputAuthorized(session) {
+    const now = Date.now();
+    if (session.authorizedUntil > now) return true;
+    if (!authorized(session)) return false;
+    session.authorizedUntil = now + OUTPUT_RECHECK_MS;
+    return true;
   }
   function stopSession(id, session, reason, initiator = 'system', closeReason) {
     session.input?.stop();
@@ -181,7 +191,7 @@ function installWebFeatures(server, deps) {
         sessions.set(sessionId, session);
         const emit = msg => {
           if (ws.readyState !== WebSocket.OPEN) return;
-          if (sessions.get(sessionId) !== session || !authorized(session)) {
+          if (sessions.get(sessionId) !== session || !outputAuthorized(session)) {
             stopSession(sessionId, session, 'authority');
             return;
           }

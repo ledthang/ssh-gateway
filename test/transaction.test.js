@@ -90,3 +90,20 @@ test('automatic SQLite rollback inside nested work keeps the original error', ()
   transaction(db, () => add('recovered'));
   assert.deepEqual(names(), ['recovered']);
 });
+
+test('cached statements are reused per database, bounded and survive schema changes', () => {
+  const { statement } = require('../src/core/storage');
+  const { db } = fixture(),
+    other = fixture().db;
+  const sql = 'SELECT COUNT(*) n FROM items';
+  assert.equal(statement(db, sql), statement(db, sql));
+  assert.notEqual(statement(db, sql), statement(other, sql));
+  const first = statement(db, 'SELECT 0 n');
+  for (let i = 1; i <= 256; i++) statement(db, 'SELECT ' + i + ' n');
+  assert.notEqual(statement(db, 'SELECT 0 n'), first);
+  const select = statement(db, 'SELECT * FROM items');
+  db.exec("ALTER TABLE items ADD COLUMN note TEXT NOT NULL DEFAULT 'fixture'");
+  statement(db, 'INSERT INTO items(name) VALUES(?)').run('after');
+  assert.deepEqual({ ...statement(db, 'SELECT * FROM items').get() }, { name: 'after', note: 'fixture' });
+  assert.equal(statement(db, 'SELECT * FROM items'), select);
+});

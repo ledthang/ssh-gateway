@@ -1,5 +1,5 @@
 'use strict';
-const { transaction } = require('../core/storage');
+const { transaction, statement } = require('../core/storage');
 const { invalidateDiscordRecovery } = require('../approval/recovery');
 const crypto = require('node:crypto');
 const { actorName } = require('../core/principal');
@@ -79,9 +79,9 @@ function install(
   onAccessRemoved = () => {},
   dir = process.env.DATA_DIR || './data'
 ) {
-  const get = (s, ...v) => db.prepare(s).get(...v),
-    all = (s, ...v) => db.prepare(s).all(...v),
-    run = (s, ...v) => db.prepare(s).run(...v);
+  const get = (s, ...v) => statement(db, s).get(...v),
+    all = (s, ...v) => statement(db, s).all(...v),
+    run = (s, ...v) => statement(db, s).run(...v);
   db.exec(
     [
       "CREATE TABLE IF NOT EXISTS web_users(id INTEGER PRIMARY KEY,username TEXT NOT NULL UNIQUE,password TEXT,kind TEXT NOT NULL CHECK(kind IN ('human','service')),role TEXT NOT NULL CHECK(role IN ('admin','operator')),enabled INTEGER NOT NULL DEFAULT 1,must_change INTEGER NOT NULL DEFAULT 0)",

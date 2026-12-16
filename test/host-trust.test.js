@@ -62,3 +62,44 @@ test('shared host trust rejects matching revoked or unsupported markers includin
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+test('repeated host trust lookups reuse the ssh-keygen match until trust bytes change', () => {
+  const childProcess = require('node:child_process'),
+    trustPath = require.resolve('../src/ssh/trust'),
+    original = childProcess.spawnSync;
+  let spawns = 0;
+  childProcess.spawnSync = (...args) => (spawns++, original(...args));
+  delete require.cache[trustPath];
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sg-trust-cache-'));
+  try {
+    const fresh = require(trustPath).snapshot;
+    const file = path.join(dir, 'known_hosts'),
+      key = path.join(dir, 'fixture');
+    execFileSync('/usr/bin/ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', key]);
+    const pub = fs
+      .readFileSync(key + '.pub', 'utf8')
+      .split(' ')
+      .slice(0, 2)
+      .join(' ');
+    const valid = '[example.com]:2222 ' + pub + '\n';
+    fs.writeFileSync(file, valid);
+    for (let i = 0; i < 3; i++) {
+      const trust = fresh(file, 'example.com', 2222);
+      try {
+        assert.equal(fs.readFileSync(trust.file, 'utf8'), valid);
+        assert.equal(fs.statSync(trust.file).mode & 0o777, 0o600);
+      } finally {
+        trust.cleanup();
+      }
+    }
+    assert.equal(spawns, 1);
+    assert.throws(() => fresh(file, 'example.com', 22));
+    fs.writeFileSync(file, valid + '@revoked ' + valid);
+    assert.throws(() => fresh(file, 'example.com', 2222), /Unsupported or revoked/);
+    assert.throws(() => fresh(file, 'example.com', 2222), /Unsupported or revoked/);
+    assert.equal(spawns, 4, 'failed matches are never cached');
+  } finally {
+    childProcess.spawnSync = original;
+    delete require.cache[trustPath];
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
