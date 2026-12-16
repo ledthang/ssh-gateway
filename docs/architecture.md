@@ -20,7 +20,8 @@ src/
   services/                  Command execution, console, host lifecycle,
                              Discord decision bridge
   http/                      Web/MCP listeners, admin/settings handlers,
-                             response helpers and exact asset manifest
+                             response helpers, exact API route table and
+                             exact asset manifest
 public/assets/
   shared/                    Auth, dialogs, DOM helpers
   workspace/                 State, explorer, terminal, file controller,
@@ -55,7 +56,7 @@ HTML pages contain markup; native modules import shared DOM/auth/dialog primitiv
 
 ## Extending safely
 
-Add service logic to the owning domain, transport mapping to HTTP, and a unit/behavior test at the same boundary. Keep SQL mutations transactional when they affect permissions or audit. Use the shared `transaction(db, work)` helper from `src/core/storage.js` (or `storage.transaction`); it nests through savepoints, so services can call each other inside one transaction. Work must be synchronous; keep network and password hashing outside it. Never introduce a second independent authorization path. Add new browser assets explicitly to the manifest and syntax/lint checks. Maintain the canonical documentation and [security gate](release-readiness.md).
+Add service logic to the owning domain, transport mapping to HTTP, and a unit/behavior test at the same boundary. Keep SQL mutations transactional when they affect permissions or audit. Use the shared `transaction(db, work)` helper from `src/core/storage.js` (or `storage.transaction`); it nests through savepoints, so services can call each other inside one transaction. Work must be synchronous; keep network and password hashing outside it. Never introduce a second independent authorization path. Register every new API path in `src/http/routes.js` with its gate scope, control tier and denial-audit field; unregistered paths return 404 and a handler-authorized route (`scope: null`) is denied if it falls through to the generic gate. Add new browser assets explicitly to the manifest and syntax/lint checks. Maintain the canonical documentation and [security gate](release-readiness.md).
 
 ## Local serial transport foundation
 

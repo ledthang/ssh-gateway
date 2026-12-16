@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test'),
   assert = require('node:assert/strict');
-const { createDenialAudit } = require('../src/core/denial-audit');
+const { createDenialAudit } = require('../src/http/denial-audit');
 test('denial audit sanitizes targets, deduplicates and respects the global write budget', () => {
   let now = 0,
     blocked = false,

@@ -1,43 +1,5 @@
 'use strict';
-const statusRoutes = new Map([
-  ['/api/state', 'web:read'],
-  ['/api/workspace/state', 'web:read'],
-  ['/api/auth/logout', null],
-  ['/api/auth/me', null],
-  ['/api/auth/session', null],
-  ['/api/console/cancel', 'ssh:connect'],
-  ['/api/jobs/cancel', 'agents:manage'],
-  ['/api/keys/revoke', 'users:manage'],
-  ['/api/leases/revoke', 'agents:manage'],
-  ['/api/toggle', 'hosts:manage'],
-  ['/api/users/update', 'users:manage'],
-  ['/api/users/reset', 'users:manage'],
-  ['/api/users/grant', 'users:manage'],
-  ['/api/hosts/share', 'web:read'],
-  ['/api/groups/member', 'users:manage'],
-  ['/api/managed-ssh/revoke', 'hosts:manage']
-]);
-const ownerReads = new Set([
-  '/api/workspace/state',
-  '/api/state',
-  '/api/hosts/settings',
-  '/api/owner/inbox',
-  '/api/access-requests'
-]);
-const ownerWrites = new Set([
-  '/api/hosts/share',
-  '/api/users/grant',
-  '/api/managed-ssh/revoke',
-  '/api/managed-ssh/cancel-rotation',
-  '/api/managed-ssh/ack-retirement',
-  '/api/managed-ssh/retry-retirement',
-  '/api/toggle',
-  '/api/approvals',
-  '/api/access-requests',
-  '/api/hosts/archive',
-  '/api/identities/archive',
-  '/api/settings/discord/link'
-]);
+const { findRoute } = require('./routes');
 function reservedControl(pathname, req, auth) {
   if (pathname === '/api/sftp/cancel' && req.method === 'POST') {
     const actor = auth.authenticate(req, false);
@@ -52,13 +14,13 @@ function reservedControl(pathname, req, auth) {
     const actor = auth.authenticate(req, false);
     return actor?.role === 'admin' && auth.liveMfaHuman(actor) && auth.csrf(actor, req);
   }
-  const scope = pathname.startsWith('/api/console/jobs/') ? 'ssh:connect' : statusRoutes.get(pathname);
-  const ownerRoute =
-    req.method === 'GET' ? ownerReads.has(pathname) : req.method === 'POST' && ownerWrites.has(pathname);
-  if (scope === undefined && !ownerRoute) return false;
+  const route = findRoute(pathname);
+  const scope = route?.control;
+  const ownerRoute = !!route?.owner?.includes(req.method);
+  if (!scope && !ownerRoute) return false;
   const actor = auth.authenticate(req, false);
   if (!actor || !auth.stillActive(actor) || (req.method === 'POST' && !auth.csrf(actor, req))) return false;
-  if (actor.role === 'admin' && scope !== undefined && (!scope || auth.scope(actor, scope))) return true;
+  if (actor.role === 'admin' && scope && (scope === 'any' || auth.scope(actor, scope))) return true;
   // Body/target checks happen in the normal handler, not in admission.
   // Owners can use the shared control tier, never the final admin-only slots.
   if (ownerRoute && auth.hasOwnedHost(actor)) return actor.role === 'admin' ? true : 'owner';

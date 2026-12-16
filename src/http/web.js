@@ -2,10 +2,11 @@
 const http = require('node:http'),
   fs = require('node:fs');
 const { readWithLimit, send: sendResponse, listenerOptions, gate, configureListener } = require('./response');
-const { createDenialAudit } = require('../core/denial-audit');
+const { createDenialAudit } = require('./denial-audit');
 const { LOGIN_UI, ADMIN_UI, APP_UI, publicAssets } = require('./assets');
 const { actorName } = require('../core/principal');
 const { reservedControl, isGrowth, storageError } = require('./control');
+const { findRoute } = require('./routes');
 const { ownerInbox } = require('../approval/owner-inbox');
 const { rawUpload, uploadMetadata, downloadForm } = require('./file-transfer');
 function createWeb({
@@ -147,7 +148,8 @@ function createWeb({
             )
           );
         }
-        if (!pathname.startsWith('/api/')) return send(res, 404, { error: 'Not found' });
+        const route = findRoute(pathname);
+        if (!route) return send(res, 404, { error: 'Not found' });
         if (req.method !== 'GET' && req.method !== 'POST') return send(res, 405, { error: 'Method not allowed' });
         if (req.method === 'POST' && !webAuth.sameOrigin(req))
           return send(res, 403, { error: 'Cross-origin request rejected' });
@@ -388,32 +390,12 @@ function createWeb({
           if (!webAuth.ownsHost(actor, data.id)) return send(res, 403, { error: 'Host owner session required' });
           return send(res, 200, await getWebFeatures().handle(req, res, pathname, data, actor));
         }
-        const scope = pathname.startsWith('/api/sftp/')
-          ? pathname === '/api/sftp/preview' ||
-            pathname === '/api/sftp/list' ||
-            pathname === '/api/sftp/stat' ||
-            pathname === '/api/sftp/download'
-            ? 'sftp:read'
-            : 'sftp:write'
-          : pathname.startsWith('/api/terminal/')
-            ? 'ssh:connect'
-            : pathname.startsWith('/api/console/')
-              ? 'ssh:connect'
-              : pathname === '/api/state'
-                ? 'web:read'
-                : pathname.startsWith('/api/agents') ||
-                    pathname.startsWith('/api/leases') ||
-                    pathname.startsWith('/api/grants') ||
-                    pathname.startsWith('/api/approvals') ||
-                    pathname.startsWith('/api/command-policy/') ||
-                    pathname === '/api/jobs/cancel'
-                  ? 'agents:manage'
-                  : 'hosts:manage';
+        const { scope } = route;
         const canCancel =
           pathname === '/api/sftp/cancel' &&
           actor.source === 'session' &&
           (webAuth.scope(actor, 'sftp:read') || webAuth.scope(actor, 'sftp:write'));
-        if (!(pathname === '/api/sftp/cancel' ? canCancel : webAuth.scope(actor, scope)))
+        if (!(pathname === '/api/sftp/cancel' ? canCancel : scope && webAuth.scope(actor, scope)))
           return send(res, 403, { error: 'Permission denied' });
         if (
           req.method === 'POST' &&
