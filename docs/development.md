@@ -12,7 +12,9 @@ npm run lint
 npm audit --omit=dev --audit-level=high
 ```
 
-Node unit tests exercise storage/migrations, auth/authorization, approval, provider/Discord, API and workspace modules. Some SSH tests skip without an isolated SSH fixture. CI provisions an ephemeral OpenSSH user with pinned keys and runs test/ssh.integration.test.js and test/web-features.test.js. The SSH integration and Chromium jobs share `scripts/setup-ci-ssh.sh` on their isolated runners. Do not use personal infrastructure for tests.
+Node unit tests exercise storage/migrations, auth/authorization, approval, provider/Discord, API and workspace modules. Some SSH tests skip without an isolated SSH fixture. CI provisions an ephemeral OpenSSH user with pinned keys and runs test/ssh.integration.test.js and test/web-features.test.js. The Node 26 job runs SSH integration after the unit tests. It and the Chromium job share `scripts/setup-ci-ssh.sh` on their isolated runners. Do not use personal infrastructure for tests.
+
+New commits supersede older CI runs on the same PR. Main and tag runs stay independent. The AMD64 runtime job builds and smoke-tests the gateway and serial worker once. Trivy uses those local images for PR checks. On main and release tags the gateway scan runs against the staged registry digests for both architectures before promotion.
 
 Browser CI installs pinned Playwright and Chromium; `node e2e/browser.cjs` and `node e2e/reviewer.cjs` exercise real SSH/SFTP and synthetic admin/provider/Discord workflows. Artifacts contain synthetic screenshots only. Run the scanner on changed frontend source:
 

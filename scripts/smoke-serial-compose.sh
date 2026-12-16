@@ -100,3 +100,5 @@ done
 test "$ready" = 1
 "${compose[@]}" stop serial-worker
 gateway_check
+# Keep the tested image available to Trivy after Compose teardown.
+docker tag "${COMPOSE_PROJECT_NAME}-serial-worker:latest" ssh-gateway-serial:scan

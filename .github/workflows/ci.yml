@@ -7,6 +7,12 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+
+# Supersede only earlier attempts on the same PR. Never group release runs.
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   test:
     name: test (Node ${{ matrix.node }})
@@ -20,7 +26,6 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node }}
-      - run: node scripts/release-version.js
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm test
       - name: Verify local serial worker with Linux pseudo-terminals
@@ -35,6 +40,13 @@ jobs:
       - name: Audit production dependencies
         if: matrix.node == '26'
         run: npm audit --omit=dev --audit-level=high
+      - name: Set up isolated SSH fixture
+        if: matrix.node == '26'
+        run: bash scripts/setup-ci-ssh.sh
+      - name: Verify SSH/MCP, PTY and SFTP
+        if: matrix.node == '26'
+        run: timeout 90s node --test test/ssh.integration.test.js test/web-features.test.js
+
   secret-scan:
     runs-on: ubuntu-latest
     steps:
@@ -48,72 +60,6 @@ jobs:
           GITLEAKS_ENABLE_COMMENTS: 'false'
           GITLEAKS_ENABLE_UPLOAD_ARTIFACT: 'false'
           GITLEAKS_ENABLE_SUMMARY: 'false'
-
-  ssh-integration:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: '26'
-      - run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Set up isolated SSH fixture
-        run: bash scripts/setup-ci-ssh.sh
-      - name: Run end-to-end SSH/MCP, PTY and SFTP tests
-        run: timeout 90s node --test test/ssh.integration.test.js test/web-features.test.js
-
-  docker-smoke:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Build container
-        run: docker build --build-arg BUILD_REVISION="${GITHUB_SHA}" -t ssh-gateway:ci .
-      - name: Verify container boots and serves health endpoint
-        shell: bash
-        run: |
-          docker run -d --rm --name ssh-gateway-ci \
-            -p 127.0.0.1:3012:3000 -p 127.0.0.1:3013:3001 ssh-gateway:ci
-          trap 'docker stop ssh-gateway-ci >/dev/null 2>&1 || true' EXIT
-          docker exec ssh-gateway-ci sh -ec 'for tool in npm npx yarn yarnpkg corepack; do ! command -v "$tool"; done'
-          docker exec ssh-gateway-ci ssh-gateway --help | grep -q 'Usage: ssh-gateway'
-          docker exec ssh-gateway-ci ssh-gateway reset-admin --help | grep -q -- '--confirm USER'
-          for i in $(seq 1 25); do
-            if curl -fsS http://127.0.0.1:3012/healthz | grep -q '"ok":true'; then
-              curl -fsSL http://127.0.0.1:3012/ | grep -q 'Sign in'
-              curl -fsSL http://127.0.0.1:3012/ | grep -q "+${GITHUB_SHA:0:7}"
-              curl -fsS http://127.0.0.1:3013/healthz | grep -q '"ok":true'
-              test "$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:3012/mcp)" = 404
-              test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3013/)" = 404
-              test "$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:3013/mcp)" = 401
-              curl -fsS -o /dev/null http://127.0.0.1:3012/assets/workspace/main.mjs
-              curl -fsS -o /dev/null http://127.0.0.1:3012/assets/styles/main.css
-              curl -fsS -o /dev/null http://127.0.0.1:3012/vendor/xterm.js
-              curl -fsS -o /dev/null http://127.0.0.1:3012/vendor/fit.js
-              curl -fsS -o /dev/null http://127.0.0.1:3012/vendor/xterm.css
-              # First boot must bootstrap an admin password without ADMIN_TOKEN.
-              bootstrap="$(docker logs ssh-gateway-ci 2>&1 | sed -n 's/^Password: //p' | head -n 1)"
-              test "${#bootstrap}" -ge 24
-              BOOTSTRAP_PASSWORD="$bootstrap" node -e '
-                const password=process.env.BOOTSTRAP_PASSWORD;
-                fetch("http://127.0.0.1:3012/api/auth/login",{
-                  method:"POST",headers:{"content-type":"application/json"},
-                  body:JSON.stringify({username:"admin",password})
-                }).then(async r=>{
-                  if(!r.ok)throw Error("bootstrap login failed: "+r.status);
-                  const result=await r.json();
-                  if(!result.user.must_change)throw Error("First login must require password change");
-                }).catch(e=>{console.error(e.message);process.exit(1)});
-              '
-              exit 0
-            fi
-            sleep 1
-          done
-          echo 'Container did not become healthy; bootstrap logs are intentionally withheld.' >&2
-          docker inspect --format='status={{.State.Status}} exit={{.State.ExitCode}}' ssh-gateway-ci || true
-          exit 1
-
-      - name: Verify opt-in serial Compose isolation and worker-independent gateway
-        run: bash scripts/smoke-serial-compose.sh
 
   browser:
     # Playwright 1.56.1 supports 24.04; latest runner is 26.04.
@@ -170,16 +116,24 @@ jobs:
         arch: [amd64, arm64]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build and smoke-test native containers
+        if: matrix.arch == 'amd64'
+        run: |
+          bash scripts/smoke-container.sh
+          bash scripts/smoke-serial-compose.sh
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        if: matrix.arch == 'arm64'
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - name: Build local runtime candidate
-        if: github.event_name == 'pull_request' || (github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/v'))
-        run: docker buildx build --platform linux/${{ matrix.arch }} --load --build-arg BUILD_REVISION="${GITHUB_SHA}" -t ssh-gateway:scan .
+        if: matrix.arch == 'arm64'
+      - name: Build ARM64 gateway for local scanning
+        if: matrix.arch == 'arm64' && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/v')
+        run: docker buildx build --platform linux/arm64 --load --build-arg BUILD_REVISION="${GITHUB_SHA}" -t ssh-gateway:ci .
+      # Main and version tags gate the exact staged gateway digests in publish-ghcr.
       - name: Scan OS and runtime libraries
         if: github.event_name == 'pull_request' || (github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/v'))
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # 0.36.0
         with:
-          image-ref: ssh-gateway:scan
+          image-ref: ssh-gateway:ci
           version: v0.69.3
           scanners: vuln
           vuln-type: os,library
@@ -191,8 +145,9 @@ jobs:
           timeout: 10m
           trivyignores: .trivyignore.yaml
 
-      - name: Build local serial worker candidate
-        run: docker buildx build --platform linux/${{ matrix.arch }} --load -f Dockerfile.serial -t ssh-gateway-serial:scan .
+      - name: Build ARM64 serial worker for local scanning
+        if: matrix.arch == 'arm64'
+        run: docker buildx build --platform linux/arm64 --load -f Dockerfile.serial -t ssh-gateway-serial:scan .
       - name: Scan serial worker OS and runtime libraries
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # 0.36.0
         with:
@@ -245,7 +200,7 @@ jobs:
   publish-npm:
     name: Publish npm (native Linux)
     runs-on: ubuntu-latest
-    needs: [test, secret-scan, ssh-integration, docker-smoke, browser, runtime-scan, npm-package, publish-ghcr]
+    needs: [publish-ghcr]
     if: >-
       github.repository == 'ledthang/ssh-gateway' &&
       github.event_name != 'pull_request' &&
@@ -311,7 +266,7 @@ jobs:
     outputs:
       digest: ${{ steps.build.outputs.digest }}
       version: ${{ steps.version.outputs.version }}
-    needs: [test, secret-scan, ssh-integration, docker-smoke, browser, runtime-scan, npm-package]
+    needs: [test, secret-scan, browser, runtime-scan, npm-package]
     if: >-
       github.event_name != 'pull_request' &&
       (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
