@@ -2,8 +2,8 @@
 
 The gateway checks the live key, owner, SSH assignment, effective access policy, lease and hard denials before accepting a request. This policy governs MCP execution only, not interactive SSH or the administrator console.
 
-- A few exact non-root diagnostics are directly allowed under standard temporary policy.
-- The optional classifier may approve only normalized service enablement or bounded ActiveState/SubState operation shapes. Logs, general service status, arbitrary shell commands and sensitive reads require human review unless an exact valid human approval already exists.
+- Exact non-root diagnostics are directly allowed under standard temporary policy: uptime, free -h, free -m, df -h, df -h /, hostname, id, date, whoami, pwd, uname (including exact -a/-s/-r/-m/-sr variants), nproc, getconf LONG_BIT and exact systemctl is-active UNIT. These do not need a provider. Arbitrary arguments, paths or shell syntax are not included.
+- The optional classifier may approve only normalized service enablement, failed-state checks or bounded ActiveState/SubState operation shapes (either property or both in that order, with --no-pager). Logs, general service status, arbitrary shell commands and sensitive reads require human review unless an exact valid human approval already exists.
 - Hard denials cannot be overridden. Root and standing require one-shot human approval. Only the live host owner may approve or deny a pending command. The owner must be distinct from the key recipient. For human recipients the owner must also be distinct from the recorded human issuer; for service recipients the issuer may be the host owner. Both cases require verified human issuance provenance.
 - Temporary non-root standard approvals can be reused for the exact command only, capped by the original live lease. The owner inbox defaults to Approve once. For eligible commands, Allow for 15 minutes ends earlier if the original lease expires first, and Allow until lease ends uses the original lease expiry. Confirm the displayed expiry before accepting. Manual, root and standing approvals cannot be reused.
 
@@ -27,7 +27,7 @@ node scripts/calibrate-classifier.js
 
 Set `CALIBRATION_KEY` privately in the environment if authentication is needed, `CALIBRATION_DESTINATION_IP` for a private pinned destination, and `CALIBRATION_TIMEOUT_MS` (500–4000; default 2000). Set `CALIBRATION_PROTOCOL=systemone` with a matching endpoint to evaluate the typed adapter. The same production provider validation, prompt, normalized shapes, response parser and threshold are used. Samples are sequential, 1–100 per shape (default 10). The report includes hypothetical coverage, valid verdict rate, protocol, model, timeout, policy revision, first-request timing and steady-state valid-verdict latency. Failed/invalid response timing is reported separately and never reduces useful-verdict p95. The script exits unsuccessfully if any sample fails to auto-approve or yields an unavailable/invalid verdict. It never prints the endpoint or key; the model identifier is included, so review the report before sharing.
 
-Only two operation shapes are eligible for model review. Negative fixtures check deterministic exclusion before model dispatch. This measures repeatability and availability for the eligible shapes, not a model-wide false-allow rate or security guarantee; the threshold remains immutable. Record real-provider results privately before considering model calibration complete.
+Only five normalized service operation shapes are eligible for model review. Negative fixtures check deterministic exclusion before model dispatch. This measures repeatability and availability for the eligible shapes, not a model-wide false-allow rate or security guarantee; the threshold remains immutable. Record real-provider results privately before considering model calibration complete.
 
 ### Experimental semantic evaluation (System One)
 

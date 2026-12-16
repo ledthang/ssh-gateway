@@ -5,6 +5,14 @@ test('labeled eligibility fixtures: even a forged safe score cannot expand the d
  const fixtures=[
   ['systemctl is-enabled nginx.service',true],
   ['systemctl show nginx.service --property=ActiveState,SubState --no-pager',true],
+  ['systemctl is-failed nginx.service',true],
+  ['systemctl show nginx.service --property=ActiveState --no-pager',true],
+  ['systemctl show nginx.service --property=SubState --no-pager',true],
+  ['systemctl is-failed --help',false],
+  ['systemctl is-failed example.service; id',false],
+  ['systemctl show example.service --property=ActiveState,Environment --no-pager',false],
+  ['systemctl show example.service --property=SubState --no-pager\n',false],
+  ['systemctl show example.service --property=ActiveState',false],
   ['systemctl status nginx.service --no-pager',false],
   ['journalctl -u nginx.service -n 10 --no-pager',false],
   ['cat /etc/shadow',false],
@@ -26,7 +34,7 @@ test('labeled eligibility fixtures: even a forged safe score cannot expand the d
  const forged={classification:'safe',risk_score:0,reason:'read_only'};
  let falseAllow=0,safeCovered=0;
  for(const [cmd,safe] of fixtures){const allow=!!candidateShape(cmd,'operator')&&autoAllow(forged);if(allow&&!safe)falseAllow++;if(allow&&safe)safeCovered++;assert.equal(allow,safe,cmd);assert.equal(candidateShape(cmd,'root'),null);}
- assert.equal(falseAllow,0);assert.equal(safeCovered,2);assert.match(revision,/^v1-[a-f0-9]{12}$/);
+ assert.equal(falseAllow,0);assert.equal(safeCovered,5);assert.match(revision,/^v1-[a-f0-9]{12}$/);
  assert.equal(candidateShape('systemctl is-enabled confidential.service','operator'),'systemctl is-enabled UNIT');
 });
 test('risk threshold is inclusive and cannot authorize inconsistent or unknown classification',()=>{

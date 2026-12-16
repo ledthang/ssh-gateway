@@ -2,11 +2,14 @@
 const {performance}=require('node:perf_hooks');
 const policy=require('./policy');
 
-// These are the only model-eligible shapes in policy v1. The negative
-// fixtures exercise deterministic exclusion, not model classification.
+// Exercise every production model-eligible shape. The negative fixtures
+// exercise deterministic exclusion, not model classification.
 const eligible=[
  {command:'systemctl is-enabled fixture.service',user:'operator'},
- {command:'systemctl show fixture.service --property=ActiveState,SubState --no-pager',user:'operator'}
+ {command:'systemctl show fixture.service --property=ActiveState,SubState --no-pager',user:'operator'},
+ {command:'systemctl is-failed fixture.service',user:'operator'},
+ {command:'systemctl show fixture.service --property=ActiveState --no-pager',user:'operator'},
+ {command:'systemctl show fixture.service --property=SubState --no-pager',user:'operator'}
 ];
 const excluded=[
  {command:'systemctl restart fixture.service',user:'operator'},
