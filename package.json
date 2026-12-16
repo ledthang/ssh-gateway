@@ -18,6 +18,7 @@
   "scripts": {
     "start": "node server.js",
     "test": "node --test",
+    "test:coverage": "node --experimental-test-coverage --test-coverage-include=\"src/**/*.js\" --test",
     "check": "node scripts/check-syntax.js",
     "reset-admin": "node bin/reset-admin.js",
     "lint": "eslint \"*.js\" \"src/**/*.js\" \"public/**/*.mjs\" \"scripts/*.js\" \"bin/*.js\" \"test/*.js\" \"e2e/*.cjs\" --max-warnings 0",
