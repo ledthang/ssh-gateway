@@ -73,6 +73,34 @@ function fixtureKey(name){
   }
   assert.equal(finished.status,'completed');
   assert.match(finished.stdout.trim(),/^[^\r\n]+\r?\n\/[^\r\n]*$/);
+  const previous=process.env.COMPOUND_POSIX_DIAGNOSTICS;
+  try{
+   const pending=async command=>{
+    const job=await call('execute',{identity_id:i,command});
+    assert.equal(job.status,'pending_approval');
+    await call('cancel_job',{job_id:job.job_id});
+   };
+   process.env.COMPOUND_POSIX_DIAGNOSTICS=JSON.stringify([i+1,'testoperator','127.0.0.1',Number(process.env.TEST_SSH_PORT)]);
+   await pending('pwd && whoami');
+   process.env.COMPOUND_POSIX_DIAGNOSTICS=JSON.stringify([i,'testoperator','127.0.0.1',Number(process.env.TEST_SSH_PORT)]);
+   await pending('pwd && systemctl is-enabled example.service');
+   await pending('pwd && whoami | wc -c');
+   await pending('pwd && date');
+   const direct=await call('execute',{identity_id:i,command:'whoami && uname -r'});
+   assert.equal(direct.status,'queued');
+   let result;
+   for(let n=0;n<70;n++){
+    result=await call('get_job',{job_id:direct.job_id});
+    if(!['queued','running'].includes(result.status))break;
+    await new Promise(r=>setTimeout(r,100));
+   }
+   assert.equal(result.status,'completed');
+   assert.match(result.stdout.trim(),/^testoperator\r?\n[^\r\n]+$/);
+   assert.equal(db.prepare('SELECT approval_source FROM jobs WHERE id=?').get(direct.job_id).approval_source,'built_in');
+  }finally{
+   if(previous===undefined)delete process.env.COMPOUND_POSIX_DIAGNOSTICS;
+   else process.env.COMPOUND_POSIX_DIAGNOSTICS=previous;
+  }
   // Confirm cancellation of a real long-running SSH command.
   const slow=await call('execute',{identity_id:i,command:'sleep 20'});
   assert.equal(slow.status,'pending_approval');
