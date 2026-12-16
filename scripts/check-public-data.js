@@ -35,7 +35,8 @@ function run(base) {
     maxBuffer: 32 * 1024 * 1024
   });
   const findings = inspect(diff);
-  for (const finding of findings) console.error('Public-data scan: ' + finding.category + ' at diff line ' + finding.line);
+  for (const finding of findings)
+    console.error('Public-data scan: ' + finding.category + ' at diff line ' + finding.line);
   if (findings.length) process.exitCode = 1;
   else console.log('Public-data scan: no matching private literals in added text');
 }
