@@ -148,7 +148,7 @@ test('Discord decision settings isolate legacy notices and bind one-shot DMs to 
   await discordService.tick();
   assert.equal(dmMessages.length,4);
   assert.ok(dmMessages.some(v=>v.body.content.includes('systemctl status example.service --no-pager')));
-  assert.ok(dmMessages.some(v=>v.body.content.includes(leaseId)&&v.body.content.includes('Duration: 15 minutes')));
+  assert.ok(dmMessages.some(v=>v.body.content.includes(leaseId)&&v.body.content.includes('**Duration:** 15 minutes')));
   const click=(id,action,actor=ownerDiscord)=>{
    const notice=dmMessages.find(v=>v.body.content.includes(id.replace(/^lease:/,'')));
    assert.ok(notice.body.content.includes('operator@192.0.2.10:22'));

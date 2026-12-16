@@ -73,7 +73,7 @@ test('broad disclosure is opt-in, exact and bounded; lease notices carry no shar
  const lease={...base,id:'lease:'+jobId,kind:'lease',minutes:15,purpose:'diagnostics'};
  const dm=notification(lease,config);
  assert.equal(dm.exact,true);assert.equal(dm.payload.components[0].components[0].custom_id,'sg:a:'+lease.id);
- assert.ok(dm.payload.content.includes('Duration: 15 minutes'));
+ assert.ok(dm.payload.content.includes('**Duration:** 15 minutes'));
  const opaque=notification({...lease,web_only:true},config);
  assert.equal(opaque.exact,false);assert.ok(!opaque.payload.content.includes(lease.target));assert.ok(!opaque.payload.content.includes(jobId));
 });
@@ -92,7 +92,7 @@ test('authenticated Gateway click is message-bound and consumed once, with resol
  const f=fixture(t);await f.start();assert.equal(f.socket().sent.find(x=>x.op===2).d.intents,0);
  f.click({channel_id:guild});f.click({member:{user:{id:bot}}});f.click({message:{id:guild,author:{id:bot}}});await settle();assert.equal(f.decisions(),0);
  f.click();f.click();await settle();assert.equal(f.decisions(),1);await f.service.tick();
- assert.ok(f.calls.some(x=>x.method==='PATCH'&&x.body.components.length===0));
+ assert.ok(f.calls.some(x=>x.method==='PATCH'&&x.body.components.length===0&&x.body.embeds.length===0));
 });
 test('live revocation, self approval, expiration, binding change, private channel change and callback failure fail closed',async t=>{
  const f=fixture(t);await f.start();
@@ -229,4 +229,27 @@ for(const dmRateLimit of [false,true])test('rate limit preserves unattempted sel
  const attempts=f.calls.filter(c=>c.method==='POST'&&c.route.endsWith('/messages'));
  assert.equal(attempts.length,dmRateLimit?1:2);
  assert.ok(attempts.at(-1).body.content.includes(next));
+});
+
+test('approval notices show the complete command once, compact metadata and message-bound buttons',()=>{
+ const command='x'.repeat(1000),base={id:jobId,expires:Date.now()+60000,target:'operator@example.com:22',requester:'fixture-user',key:'fixture-key'};
+ const config={disclose:[],disclose_destination:true,command_mode:'all',web_url:'https://gateway.example.com',lease_approvals:true};
+ const n=notification({...base,command},config);
+ assert.equal(n.exact,true);
+ assert.equal(n.payload.content.split(command).length,2);
+ assert.ok(n.payload.content.includes(' `operator@example.com:22`'));
+ assert.ok(n.payload.content.includes('Owner approval required.'));
+ assert.ok(n.payload.content.length<=2000);
+ assert.deepEqual(n.payload.embeds,[{title:'Command approval required',color:0xe0a526}]);
+ assert.deepEqual(n.payload.components[0].components.map(b=>b.custom_id),['sg:a:'+jobId,'sg:d:'+jobId,undefined]);
+ assert.deepEqual(n.payload.allowed_mentions,{parse:[]});
+ const reminder=notification({...base,command,web_only:true},config);
+ assert.equal(reminder.exact,false);
+ const serialized=JSON.stringify(reminder.payload);
+ for(const value of [command,base.target,base.requester,base.key,jobId])assert.ok(!serialized.includes(value));
+ assert.deepEqual(reminder.payload.components[0].components.map(b=>b.style),[5]);
+ const lease=notification({...base,id:'lease:'+jobId,kind:'lease',minutes:15,purpose:'diagnostics'},config);
+ assert.equal(lease.payload.embeds[0].title,'Temporary access requested');
+ assert.ok(lease.payload.content.includes('**Duration:** 15 minutes'));
+ assert.equal(lease.payload.components[0].components[0].custom_id,'sg:a:lease:'+jobId);
 });
