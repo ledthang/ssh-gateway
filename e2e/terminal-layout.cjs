@@ -70,7 +70,15 @@ module.exports=async function checkLayout(context,base){
   });
   const waitSelection=expected=>page.waitForFunction(async value=>{
    const {state}=await import('/assets/workspace/state.mjs');
-   return state.tabs.get(state.current)?.terminal.getSelection()===value;
+   // A layout resize can clear the selection before the scheduled find refresh.
+   // Require the same tab and match across consecutive paints before asserting.
+   const tab=state.tabs.get(state.current);
+   if(!tab||tab.terminal.getSelection()!==value)return false;
+   for(let i=0;i<3;i++){
+    await new Promise(resolve=>requestAnimationFrame(resolve));
+    if(state.tabs.get(state.current)!==tab||tab.terminal.getSelection()!==value)return false;
+   }
+   return true;
   },expected);
   const selection=()=>page.evaluate(async()=>{
    const {state}=await import('/assets/workspace/state.mjs');
