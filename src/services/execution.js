@@ -87,6 +87,15 @@ function hardDenied(agent,identity,command){
 function manualApproval(agent,identity){
  return !!one('SELECT 1 FROM manual_command_approval WHERE agent_id=? AND identity_id=?',agent,identity);
 }
+// Independent of shadow observations. A target must explicitly opt in.
+function compoundDiagnostic(command,identity,t){
+ if(!command.includes('&&')||t.mode!=='temporary'||!t.username||t.username==='root'||
+    process.env.COMPOUND_POSIX_DIAGNOSTICS!==JSON.stringify([identity,t.username,t.address,t.port])||
+    process.env.COMPOUND_SHADOW_SHELL)return false;
+ const tree=require('../approval/analyzer').analyze(command,'posix-sh');
+ return tree.kind==='and'&&tree.operations.every(op=>op.kind==='diagnostic'&&
+  classify(command.slice(op.start,op.end),t.username)==='allow');
+}
 function classify(command,user){
  if(invalidCommand(command))return 'deny';
  if(user==='root')return 'review';
@@ -222,7 +231,7 @@ function request(a,i,cmd,clientRequestId){
  if(one("SELECT COUNT(*) n FROM jobs WHERE status IN ('pending','queued','running','cancelling')").n>=500)err('Gateway outstanding command limit reached',429);
  if(one("SELECT COUNT(*) n FROM audit WHERE action='command.request' AND ts>?",Date.now()-60000).n>=300)err('Gateway command rate limit reached',429);
  const reusable=cached&&cached.destination_binding===destinationBinding(a,t)&&reviewOwner(a,i,cached.approval_user,Date.now())?cached:null;
- const source=manual?null:reusable?'remembered':classify(cmd,t.username)==='allow'?'built_in':null;
+ const source=manual?null:reusable?'remembered':(classify(cmd,t.username)==='allow'||compoundDiagnostic(cmd,i,t))?'built_in':null;
  const id=uuid(),status=source?'queued':'pending';
  transaction(()=>{
   exec('INSERT INTO jobs(id,agent_id,identity_id,command,status,created,expires,lease_id,access_mode,approval_user,approval_until,approval_source,client_request_key,client_request_id,client_request_intent) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',id,a,i,cmd,status,Date.now(),Date.now()+900000,lease?.id??null,t.mode,reusable?.approval_user??null,reusable?.expires??null,source,requestKey,requestId,intent);
@@ -242,6 +251,12 @@ async function executeJob(id){
  if(!validJob(j,t)){exec("UPDATE jobs SET status='denied',result_revoked=1 WHERE id=?",id);return;}
  if(hardDenied(j.agent_id,j.identity_id,j.command)){exec("UPDATE jobs SET status='denied' WHERE id=?",id);return;}
  if(j.expires<=Date.now()){exec("UPDATE jobs SET status='expired' WHERE id=?",id);return;}
+ if(j.approval_source==='built_in'&&j.command.includes('&&')&&
+    (j.access_mode!=='temporary'||manualApproval(j.agent_id,j.identity_id)||
+     !compoundDiagnostic(j.command,j.identity_id,t)||j.request_binding!==requestBinding(j,t))){
+  exec("UPDATE jobs SET status='denied',result_revoked=1 WHERE id=?",id);
+  return;
+ }
  const external=one('SELECT * FROM discord_decisions WHERE job_id=?',id);
  if((external||j.approval_source==='human_discord')&&(!external||j.approval_source!=='human_discord'||external.binding!==j.request_binding||external.user_id!==j.approval_user||!getDiscord?.()?.consumeDecision(external))){
   transaction(()=>{exec("UPDATE jobs SET status='pending',standing_approver=NULL,approval_user=NULL,approval_source=NULL WHERE id=?",id);exec('DELETE FROM discord_decisions WHERE job_id=?',id);audit('system','approval.discord.stale',id);});return;

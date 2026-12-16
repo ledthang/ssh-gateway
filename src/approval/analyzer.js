@@ -1,6 +1,6 @@
 'use strict';
 
-// Offline only. A match describes syntax, never permission or an executable plan.
+// A match describes syntax, never permission or an executable plan.
 const {candidateShape}=require('./policy');
 const diagnostics=new Map([
  ['uptime','uptime'],['free -h','memory-human'],['df -h','disk-human'],
