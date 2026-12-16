@@ -46,11 +46,20 @@ function run(argv = process.argv.slice(2)) {
       fd = fs.openSync(values.export, 'wx', 0o600);
       created = true;
       let exported = 0;
-      for (const row of db
-        .prepare('SELECT id,ts,actor,action,target FROM audit WHERE ts<? ORDER BY ts,id')
-        .iterate(cutoff)) {
-        fs.writeFileSync(fd, JSON.stringify(row) + '\n');
-        exported++;
+      // Node 22.13 can finalize a temporary StatementSync during iteration.
+      // Read bounded pages under the same write transaction instead.
+      const firstPage = db.prepare('SELECT id,ts,actor,action,target FROM audit WHERE ts<? ORDER BY ts,id LIMIT 64');
+      const nextPage = db.prepare(
+        'SELECT id,ts,actor,action,target FROM audit WHERE ts<? AND (ts,id)>(?,?) ORDER BY ts,id LIMIT 64'
+      );
+      let rows = firstPage.all(cutoff);
+      while (rows.length) {
+        for (const row of rows) {
+          fs.writeFileSync(fd, JSON.stringify(row) + '\n');
+          exported++;
+        }
+        const last = rows.at(-1);
+        rows = nextPage.all(cutoff, last.ts, last.id);
       }
       fs.fsyncSync(fd);
       fs.closeSync(fd);
