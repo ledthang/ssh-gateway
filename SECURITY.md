@@ -55,7 +55,7 @@ The inbox projection is read-only. GET and POST `/api/access-requests` list and 
 
 A valid agent credential and enabled identity assignment are prerequisites. Temporary access also requires a live lease; explicitly granted standing access is non-root and one-shot human-approved. Command approval never creates access. A hard denial takes precedence over the
 built-in exact read-only rules, the optional reviewer and human approvals.
-Commands containing ASCII control characters are rejected. Complex commands never
+Commands containing control, format (including bidirectional and zero-width), separator or unpaired surrogate characters are rejected, so an approver sees the exact executed text. Complex commands never
 qualify for automatic approval by the built-in classifier or reviewer; they need
 explicit human approval. An eligible human host owner may opt to reuse eligible temporary approval for the exact command on that lease, up to its expiry.
 

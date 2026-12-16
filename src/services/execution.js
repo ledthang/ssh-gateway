@@ -74,13 +74,8 @@ function revokeLease(id){
 // Expiring leases terminate ongoing local SSH sessions on a bounded schedule.
 // SSH hands this string to the user's shell. Only explicit, bounded read-only
 // forms are automatically approved; exact deny rules are not a shell sandbox.
-function invalidCommand(command){
- for(let i=0;i<command.length;i++){
-  const code=command.charCodeAt(i);
-  if(code<32||code===127)return true;
- }
- return false;
-}
+// Format, bidi and separator characters can make an approver read a different command than the one executed.
+function invalidCommand(command){return /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(command);}
 function hardDenied(agent,identity,command){
  return invalidCommand(command)||!!one('SELECT 1 FROM command_denials WHERE agent_id=? AND identity_id=? AND command_hash=?',agent,identity,hash(command));
 }

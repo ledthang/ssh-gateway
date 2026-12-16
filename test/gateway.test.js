@@ -51,6 +51,13 @@ test('safe commands require deterministic exact match',()=>{
  assert.equal(classify(' uptime','operator'),'review');
  assert.equal(classify('systemctl is-active --help','operator'),'review');
 });
+test('hidden and direction-changing characters are denied before review',()=>{
+ for(const hidden of ['\x85','\x9b','\u00ad','\u200b','\u200d','\u2028','\u2029','\u202e','\u2066','\u2069','\ufeff','\ud800']){
+  assert.equal(classify('uptime'+hidden,'operator'),'deny',JSON.stringify(hidden));
+  assert.equal(classify('echo safe'+hidden+' && id','operator'),'deny',JSON.stringify(hidden));
+ }
+ assert.equal(classify("echo 'caf\u00e9'",'operator'),'review');
+});
 test('AI review candidates are strictly bounded and exclude root',()=>{
  assert.equal(aiCandidate('systemctl status sshd.service --no-pager','operator'),false);
  assert.equal(aiCandidate('systemctl is-enabled sshd.service','operator'),true);

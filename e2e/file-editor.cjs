@@ -61,6 +61,13 @@ module.exports=async function checkEditor(page){
   await page.locator('#textPreview').waitFor({state:'hidden'});
  }
  await open();
+ // Hiding the browser tab must not discard a changed draft.
+ await page.evaluate(()=>{
+  Object.defineProperty(document,'hidden',{configurable:true,get:()=>true});
+  try{document.dispatchEvent(new Event('visibilitychange'));}finally{delete document.hidden;}
+ });
+ assert.ok(await page.locator('#textPreview').isVisible());
+ assert.equal(await source.inputValue(),'edited line');
  await page.evaluate(async()=>{
   const {state}=await import('/assets/workspace/state.mjs');
   const {updateFileControls}=await import('/assets/workspace/files.mjs');

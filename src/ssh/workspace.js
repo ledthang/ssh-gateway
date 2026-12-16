@@ -202,7 +202,8 @@ function installWebFeatures(server, deps) {
     if (pathname === '/api/terminal/ticket') {
       const identity = required(body.identity_id,actor);
       expiredTickets();
-      if (tickets.size >= 100 || sessions.size >= MAX_SESSIONS)
+      const accountTickets = [...tickets.values()].filter(t => t.actor.id === actor.id).length;
+      if (tickets.size >= 100 || accountTickets >= MAX_SESSIONS || sessions.size >= MAX_SESSIONS)
         throw Object.assign(new Error('Terminal session limit exceeded'), { status: 429 });
       const token = crypto.randomBytes(32).toString('base64url');
       const ticket={

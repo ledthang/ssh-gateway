@@ -2,7 +2,7 @@ import {askPermissions} from './permissions.mjs';
 import {GatewayAuth} from '../shared/auth.mjs';
 import {$,node} from '../shared/dom.mjs';
 import {UI} from '../shared/dialog.mjs';
-import {state,notice,api,hasCapability} from './state.mjs';
+import {state,notice,api,hasCapability,hostFor} from './state.mjs';
 import {connectedTab} from './shell.mjs';
 import {fileSize,remoteJoin,sameContext,validName,MAX_SELECTION,MAX_TRANSFER_BYTES} from './file-model.mjs';
 import {createFileRequests} from './file-requests.mjs';
@@ -19,6 +19,11 @@ function captureContext(){
   ?{session:tab.sessionId,identity:tab.identity,dir:$('remoteDir').value,generation:state.browseSequence}:null;
 }
 function currentContext(context){return sameContext(context,captureContext());}
+// Transfers continue after the pane moves to another terminal, so their outcome must still name the destination.
+function backgroundNotice(context,message,error){
+ const account=state.identities.find(i=>i.id===context.identity);
+ notice((account?.username??'account')+'@'+(hostFor(account?.host_id)?.name??'host')+':'+context.dir+': '+message,error);
+}
 let preparing=null;
 function paneBusy(){
  const context=captureContext();
@@ -109,12 +114,12 @@ preview.addEventListener('cancel',requestClose);
 preview.addEventListener('close',()=>{if(!preview.open)clearPreview();});
 window.addEventListener('beforeunload',event=>{if(dirty()){event.preventDefault();event.returnValue=true;}});
 window.addEventListener('pagehide',closePreview);
-document.addEventListener('visibilitychange',()=>{if(document.hidden&&editor)closePreview();});
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&editor&&!dirty())closePreview();});
 source.addEventListener('input',()=>{
  if(!editor?.token)return;
  const tooLarge=new TextEncoder().encode(source.value).length>PREVIEW_LIMIT;
  save.disabled=tooLarge||!dirty();
- status.textContent=tooLarge?'File exceeds 64 KiB.':(dirty()?'Unsaved changes. Switching tabs or disconnecting clears this draft. ':'')+(editor.optimistic?'Concurrent changes after the final check may be overwritten. ACLs, extended attributes and hardlinks are not preserved.':'');
+ status.textContent=tooLarge?'File exceeds 64 KiB.':(dirty()?'Unsaved changes. Switching terminal tabs or disconnecting clears this draft. ':'')+(editor.optimistic?'Concurrent changes after the final check may be overwritten. ACLs, extended attributes and hardlinks are not preserved.':'');
 });
 $('filePreview').onclick=()=>openText(false);
 $('fileEdit').onclick=()=>openText(true);
@@ -232,7 +237,10 @@ async function browse(uploadMessage='',cleanupPending=false){
 async function download(name){
  const context=captureContext();if(!context||!validName(name))return;
  try{await sftp('download',{path:remoteJoin(context.dir,name)});
- }catch(e){if(currentContext(context))notice(e.message,e.message!=='File transfer cancelled');}
+ }catch(e){
+  const error=e.message!=='File transfer cancelled';
+  if(currentContext(context))notice(e.message,error);else backgroundNotice(context,'Download of '+name+' failed: '+e.message,error);
+ }
 }
 $('fileEditPath').onclick=async()=>{
  const context=captureContext();if(!context||paneBusy())return;
@@ -322,21 +330,21 @@ async function sendFile(file,context,mode,creating=false){
  try{
   preparing=null;dispatched=true;
   const result=await sftp('upload',{path:remoteJoin(context.dir,file.name),file,mode});
-  if(!currentContext(context))return;
   if(result?.ok!==true)throw Error('Upload acknowledgement missing');
-  if(result.mode_unconfirmed===true){
-   await browse('File created. Verify permissions before use. Do not upload again.'+(result.cleanup_pending?' Staging cleanup is pending.':'')+' File: '+file.name,true);
-  }else if(result.cleanup_pending===true){
-   await browse('Uploaded successfully. Staging file cleanup is pending. Check the destination before removing any temporary file. Do not upload again. File: '+file.name,true);
-  }else await browse((creating?'Created ':'Uploaded ')+file.name+' ('+fileSize(file.size)+')');
+  const warning=result.mode_unconfirmed===true?'File created. Verify permissions before use. Do not upload again.'+(result.cleanup_pending?' Staging cleanup is pending.':'')+' File: '+file.name:
+   result.cleanup_pending===true?'Uploaded successfully. Staging file cleanup is pending. Check the destination before removing any temporary file. Do not upload again. File: '+file.name:null;
+  const message=warning??(creating?'Created ':'Uploaded ')+file.name+' ('+fileSize(file.size)+')';
+  if(currentContext(context))await browse(message,!!warning);else backgroundNotice(context,message,!!warning);
  }catch(e){
-  if(currentContext(context)){
-   const cancelled=e.message==='File transfer cancelled';
-   if(e.localAbort){uploadResult(e.message,false,true);notice(e.message,true);return;}
-   const uncertain=dispatched&&(!e.status||e.message.startsWith('Upload outcome unknown.')||/^HTTP (?:5\d\d)$/.test(e.message)||e.message==='Internal server error');
-   const message=e.status===413?'HTTP 413. Upload too large. Check the gateway and reverse proxy body limits.':uncertain?'Upload outcome unknown. Refresh and inspect the destination before retrying. File: '+file.name:cancelled?e.message:'Upload failed: '+e.message;
-   uploadResult(message,!cancelled&&!uncertain,uncertain);notice(message,!cancelled);
+  const cancelled=e.message==='File transfer cancelled',current=currentContext(context);
+  if(e.localAbort){
+   if(current){uploadResult(e.message,false,true);notice(e.message,true);}else backgroundNotice(context,e.message,true);
+   return;
   }
+  const uncertain=dispatched&&(!e.status||e.message.startsWith('Upload outcome unknown.')||/^HTTP (?:5\d\d)$/.test(e.message)||e.message==='Internal server error');
+  const message=e.status===413?'HTTP 413. Upload too large. Check the gateway and reverse proxy body limits.':uncertain?'Upload outcome unknown. Refresh and inspect the destination before retrying. File: '+file.name:cancelled?e.message:'Upload failed: '+e.message;
+  if(current){uploadResult(message,!cancelled&&!uncertain,uncertain);notice(message,!cancelled);}
+  else backgroundNotice(context,message,!cancelled);
  }finally{
   if(preparing?.context===context){preparing=null;updateFileControls();}
  }

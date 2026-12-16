@@ -32,4 +32,16 @@ module.exports=async function checkTransfers(page,chooseUpload){
  finish();
  await result.filter({hasText:'Destination exists'}).waitFor();
  await page.unroute(status);
+
+ // An outcome that arrives after the pane closed is still reported with its destination.
+ let settle;
+ const late=new Promise(resolve=>{settle=resolve;});
+ await page.route(upload,async route=>{await late;await route.fulfill({status:409,json:{error:'Destination exists'}});},{times:1});
+ const sent=page.waitForRequest(upload);
+ await chooseUpload('background.bin',1024);
+ await sent;
+ await page.locator('#toggleFiles').click();
+ settle();
+ await page.locator('#toast').filter({hasText:/@.+: Upload failed: Destination exists/}).waitFor();
+ await page.locator('#toggleFiles').click();await page.locator('#files table').waitFor();
 };
