@@ -32,7 +32,7 @@ test('offline named recovery isolates human accounts and forces password and MFA
       { headers: {} },
       {
         setHeader(_k, v) {
-          cookie = v.split(';')[0];
+          cookie = [].concat(v)[0].split(';')[0];
         }
       },
       { username, password: p, otp }

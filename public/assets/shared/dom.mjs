@@ -4,6 +4,13 @@ export function node(tag, content) {
   if (content !== undefined) n.textContent = String(content);
   return n;
 }
+// Mirrors the server's hidden-character admission rule so records stored before it are not rendered deceptively.
+export function visibleCommand(command) {
+  return String(command ?? '').replace(
+    /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800]|(?! )\p{Zs}|\p{Cs}/gu,
+    c => '⟨U+' + c.codePointAt(0).toString(16).toUpperCase().padStart(4, '0') + '⟩'
+  );
+}
 export function text(tag, value) {
   const e = document.createElement(tag);
   e.textContent = String(value ?? '');

@@ -146,6 +146,19 @@ test('hidden and direction-changing characters are denied before review', () => 
     assert.equal(classify('echo safe' + hidden + ' && id', 'operator'), 'deny', JSON.stringify(hidden));
   }
   assert.equal(classify("echo 'caf\u00e9'", 'operator'), 'review');
+  for (const hidden of ['\u00a0', '\u034f', '\u2800', '\u3164', '\ufe0f', '\u{e0100}'])
+    assert.equal(classify('uptime' + hidden, 'operator'), 'deny', JSON.stringify(hidden));
+});
+test('stored commands render hidden characters as visible code points', async () => {
+  const { visibleCommand } = await import('../public/assets/shared/dom.mjs');
+  assert.equal(
+    visibleCommand('rm\u202e -rf\u00a0/tmp/x\u200b\ufe0f\n\ud800'),
+    'rm\u27e8U+202E\u27e9 -rf\u27e8U+00A0\u27e9/tmp/x\u27e8U+200B\u27e9\u27e8U+FE0F\u27e9\u27e8U+000A\u27e9\u27e8U+D800\u27e9'
+  );
+  assert.equal(
+    visibleCommand("echo 'caf\u00e9 \u4e2d \ud83d\ude00' && id"),
+    "echo 'caf\u00e9 \u4e2d \ud83d\ude00' && id"
+  );
 });
 test('AI review candidates are strictly bounded and exclude root', () => {
   assert.equal(aiCandidate('systemctl status sshd.service --no-pager', 'operator'), false);

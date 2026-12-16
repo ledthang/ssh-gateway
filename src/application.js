@@ -149,6 +149,7 @@ function createApplication(config = loadConfig(), { fileEditor } = {}) {
     tool,
     request: execution.request,
     allowed: authorization.allowed,
+    requestBinding: authorization.requestBinding,
     leased: authorization.leased,
     serialAccess,
     hash,

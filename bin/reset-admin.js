@@ -82,6 +82,8 @@ try {
     invalidateDiscordRecovery(db, admin.id);
     db.prepare('DELETE FROM web_sessions WHERE user_id=?').run(admin.id);
     db.prepare('DELETE FROM web_attempts WHERE username=?').run(username);
+    if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='web_devices'").get())
+      db.prepare('UPDATE web_devices SET count=0 WHERE username=?').run(username);
     revokeUserKeyRecords(db, admin.id);
     db.prepare('INSERT INTO audit(ts,actor,action,target) VALUES(?,?,?,?)').run(
       Date.now(),

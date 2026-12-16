@@ -232,6 +232,22 @@ async function requestClose(event) {
   if (dirty() && !(await UI.confirm('Discard changes?', 'Your unsaved changes will be lost.'))) return;
   if (generation === previewGeneration) closePreview();
 }
+let discarding = null;
+function confirmDiscardDraft() {
+  if (!dirty()) return Promise.resolve(true);
+  discarding ??= (async () => {
+    const generation = previewGeneration;
+    const discard = await UI.confirm(
+      'Discard changes?',
+      'Switching terminal tabs closes the editor. Your unsaved changes will be lost.'
+    );
+    if (discard && generation === previewGeneration) closePreview();
+    return discard;
+  })().finally(() => {
+    discarding = null;
+  });
+  return discarding;
+}
 preview.querySelector('form').addEventListener('submit', requestClose);
 preview.addEventListener('cancel', requestClose);
 preview.addEventListener('close', () => {
@@ -253,7 +269,7 @@ source.addEventListener('input', () => {
   save.disabled = tooLarge || !dirty();
   status.textContent = tooLarge
     ? 'File exceeds 64 KiB.'
-    : (dirty() ? 'Unsaved changes. Switching terminal tabs or disconnecting clears this draft. ' : '') +
+    : (dirty() ? 'Unsaved changes. Disconnecting or losing access clears this draft. ' : '') +
       (editor.optimistic
         ? 'Concurrent changes after the final check may be overwritten. ACLs, extended attributes and hardlinks are not preserved.'
         : '');
@@ -488,6 +504,7 @@ async function download(name) {
   if (!context || !validName(name)) return;
   try {
     await sftp('download', { path: remoteJoin(context.dir, name) });
+    if (!currentContext(context)) backgroundNotice(context, 'Downloaded ' + name);
   } catch (e) {
     const error = e.message !== 'File transfer cancelled';
     if (currentContext(context)) notice(e.message, error);
@@ -669,4 +686,4 @@ async function sendFile(file, context, mode, creating = false) {
   }
 }
 
-export { setFileSelection, browse, resetFilePane, updateFileControls };
+export { setFileSelection, browse, resetFilePane, updateFileControls, dirty as draftChanged, confirmDiscardDraft };

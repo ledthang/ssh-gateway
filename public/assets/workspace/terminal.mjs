@@ -2,6 +2,7 @@ import { createTerminalLayout } from './terminal-layout.mjs';
 import { createTerminalFind } from './terminal-find.mjs';
 import { createParserQueue } from './terminal-parser-queue.mjs';
 import { trackDirectory } from './file-model.mjs';
+import { draftChanged, confirmDiscardDraft } from './files.mjs';
 import { $, node } from '../shared/dom.mjs';
 import { state, notice, api, identity, hostFor } from './state.mjs';
 import { showView, closeFiles, updateSelection } from './shell.mjs';
@@ -308,7 +309,13 @@ function renderTabs() {
 }
 function activate(id) {
   if (!state.tabs.has(id)) return;
-  if (state.current !== id) closeFiles();
+  if (state.current !== id) {
+    if (draftChanged()) {
+      void confirmDiscardDraft().then(discard => discard && activate(id));
+      return;
+    }
+    closeFiles();
+  }
   state.current = id;
   selectIdentity(state.tabs.get(id).identity ?? null);
   renderTabs();

@@ -136,9 +136,10 @@ function createExecution({
   // Expiring leases terminate ongoing local SSH sessions on a bounded schedule.
   // SSH hands this string to the user's shell. Only explicit, bounded read-only
   // forms are automatically approved; exact deny rules are not a shell sandbox.
-  // Format, bidi and separator characters can make an approver read a different command than the one executed.
+  // Invisible, bidi and look-alike space characters can make an approver read a different command than the one
+  // executed; shells do not split arguments on non-ASCII spaces.
   function invalidCommand(command) {
-    return /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(command);
+    return /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800]|(?! )\p{Zs}/u.test(command);
   }
   function hardDenied(agent, identity, command) {
     return (

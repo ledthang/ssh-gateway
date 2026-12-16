@@ -24,7 +24,7 @@ test('offline synthetic full-volume backup restores account, encrypted SSH and p
       { headers: {} },
       {
         setHeader(_k, v) {
-          cookie = v.split(';')[0];
+          cookie = [].concat(v)[0].split(';')[0];
         }
       },
       { username: 'admin', password }

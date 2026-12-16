@@ -118,7 +118,7 @@ test('online login rejects excess work, preserves control access and rechecks pa
       { headers: {} },
       {
         setHeader(_k, v) {
-          cookie = v.split(';')[0];
+          cookie = [].concat(v)[0].split(';')[0];
         }
       },
       { username: 'admin', password }
@@ -164,7 +164,7 @@ test('human host enrollment records the creator atomically and refuses API-key e
       { headers: {} },
       {
         setHeader(_k, v) {
-          cookie = v.split(';')[0];
+          cookie = [].concat(v)[0].split(';')[0];
         }
       },
       { username: 'admin', password }
@@ -224,7 +224,7 @@ test('administrator and host owner need an explicit SSH assignment; revocation i
       { headers: {} },
       {
         setHeader(_k, v) {
-          cookie = v.split(';')[0];
+          cookie = [].concat(v)[0].split(';')[0];
         }
       },
       { username: 'admin', password }
@@ -324,7 +324,7 @@ test('SSH capabilities are independent and overlapping grants preserve only effe
       { headers: {} },
       {
         setHeader(_k, v) {
-          cookie = v.split(';')[0];
+          cookie = [].concat(v)[0].split(';')[0];
         }
       },
       { username: 'admin', password }
@@ -506,7 +506,7 @@ test('host owner only may share, read settings and manage credentials; admin sus
         { headers: {} },
         {
           setHeader(_k, v) {
-            cookie = v.split(';')[0];
+            cookie = [].concat(v)[0].split(';')[0];
           }
         },
         { username, password }
@@ -671,7 +671,7 @@ test('ownership transfer resets host authority and execution evidence without af
         { headers: {} },
         {
           setHeader(_k, v) {
-            cookie = v.split(';')[0];
+            cookie = [].concat(v)[0].split(';')[0];
           }
         },
         { username, password }
@@ -876,7 +876,7 @@ test('workspace inventory exposes owned and explicitly shared hosts without glob
         { headers: {} },
         {
           setHeader(_k, v) {
-            cookie = v.split(';')[0];
+            cookie = [].concat(v)[0].split(';')[0];
           }
         },
         { username, password }

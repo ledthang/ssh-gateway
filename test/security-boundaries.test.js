@@ -343,7 +343,7 @@ test('host disable cancels in-flight managed SSH pinning and activation even if 
       { headers: {} },
       {
         setHeader(_k, value) {
-          cookie = value.split(';')[0];
+          cookie = [].concat(value)[0].split(';')[0];
         }
       },
       { username: 'admin', password }
@@ -471,7 +471,7 @@ test('temporary WebUI approval rejects the owner of the requesting API key', asy
       { headers: {} },
       {
         setHeader(_k, v) {
-          cookie = v.split(';')[0];
+          cookie = [].concat(v)[0].split(';')[0];
         }
       },
       { username: 'admin', password }
@@ -515,7 +515,7 @@ test('global outstanding job cap prevents aggregate pressure across keys', async
       { headers: {} },
       {
         setHeader(_k, v) {
-          cookie = v.split(';')[0];
+          cookie = [].concat(v)[0].split(';')[0];
         }
       },
       { username: 'admin', password }

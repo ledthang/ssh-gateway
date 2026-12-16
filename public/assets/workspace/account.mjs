@@ -1,4 +1,4 @@
-import { stateLabel, $, node } from '../shared/dom.mjs';
+import { stateLabel, $, node, visibleCommand } from '../shared/dom.mjs';
 import { UI } from '../shared/dialog.mjs';
 import { state, notice, api } from './state.mjs';
 
@@ -182,7 +182,7 @@ async function refreshRequests(payload, cursor = pageCursor) {
     if (commands.length) list.append(node('h3', 'Commands'));
     for (const row of commands) {
       const section = node('section'),
-        command = node('pre', row.command);
+        command = node('pre', visibleCommand(row.command));
       command.style.whiteSpace = 'pre-wrap';
       command.style.overflowWrap = 'anywhere';
       section.style.overflowWrap = 'anywhere';
@@ -227,7 +227,7 @@ async function refreshRequests(payload, cursor = pageCursor) {
         button.type = 'button';
         button.onclick = async () => {
           if (current !== generation || !requests.open) return;
-          const target = row.account + '@' + row.host + ' — ' + row.command;
+          const target = row.account + '@' + row.host + ' — ' + visibleCommand(row.command);
           const reuse_expires = reuse ? row.reuse_options[reuse] : null;
           const details = reuse
             ? 'Allow this exact command for the same key, SSH account and lease until ' +

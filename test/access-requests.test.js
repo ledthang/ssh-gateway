@@ -7,7 +7,7 @@ const fs = require('node:fs'),
   path = require('node:path');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ssh-access-request-'));
 process.env.DATA_DIR = dir;
-const { server, mcpServer, db, adminAPI } = require('../server');
+const { server, mcpServer, db, adminAPI, allowed, requestBinding } = require('../server');
 const { hashPassword } = require('../src/auth/identity');
 function fixtureGrant(data, actor) {
   if (data.enabled === true) {
@@ -250,4 +250,25 @@ test('access requests are bounded and isolated; only the host owner can grant a 
   assert.equal(approved.approval_source, 'human_webui');
   assert.ok(['queued', 'running', 'failed'].includes(approved.status));
   assert.equal((await send(webURL, '/api/approvals', decision, headers)).status, 404);
+  for (const hidden of ['\u00a0', '\u034f', '\ufe0f', '\u3164', '\u2800', '\u{e0100}'])
+    assert.match(
+      denied(
+        await call('execute', { identity_id: identity, command: 'systemctl restart example' + hidden + '.service' })
+      ),
+      /denied by policy/,
+      JSON.stringify(hidden)
+    );
+  // Rows admitted before the hidden-character rule must still be refused at approval time.
+  const legacy = data(await call('execute', { identity_id: identity, command: 'systemctl restart legacy.service' }));
+  const legacyRow = { ...db.prepare('SELECT * FROM jobs WHERE id=?').get(legacy.job_id) };
+  legacyRow.command = 'systemctl restart legacy\u200b.service';
+  db.prepare('UPDATE jobs SET command=?,request_binding=? WHERE id=?').run(
+    legacyRow.command,
+    requestBinding(legacyRow, allowed(agent.id, identity)),
+    legacy.job_id
+  );
+  const legacyDecision = await send(webURL, '/api/approvals', { job_id: legacy.job_id, approve: true }, headers);
+  assert.equal(legacyDecision.status, 403);
+  assert.match((await legacyDecision.json()).error, /denied by policy/);
+  assert.equal(db.prepare('SELECT status FROM jobs WHERE id=?').get(legacy.job_id).status, 'pending');
 });

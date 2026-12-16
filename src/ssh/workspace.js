@@ -14,6 +14,7 @@ const { rawUpload, attachment } = require('../http/file-transfer');
 const { createSftp, validateRemotePath } = require('./sftp');
 
 const MAX_SESSIONS = 8;
+const MAX_ACCOUNT_SESSIONS = 4;
 const IDLE_TIMEOUT_MS = 15 * 60 * 1000;
 const TICKET_TTL_MS = 30 * 1000;
 
@@ -47,6 +48,7 @@ function installWebFeatures(server, deps) {
         );
   const sessions = new Map();
   const tickets = new Map();
+  const accountUse = (actorId, entries) => [...entries.values()].filter(e => e.actor.id === actorId).length;
   let shuttingDown = false;
   const safeAudit = (...args) => {
     if (!shuttingDown) audit(...args);
@@ -162,7 +164,8 @@ function installWebFeatures(server, deps) {
         entry.expires <= Date.now() ||
         !getTarget(entry.identity) ||
         !authorized(entry) ||
-        sessions.size >= MAX_SESSIONS
+        sessions.size >= MAX_SESSIONS ||
+        accountUse(entry.actor.id, sessions) >= MAX_ACCOUNT_SESSIONS
       )
         return socket.destroy();
       wss.handleUpgrade(req, socket, head, ws => {
@@ -371,8 +374,8 @@ function installWebFeatures(server, deps) {
     if (pathname === '/api/terminal/ticket') {
       const identity = required(body.identity_id, actor);
       expiredTickets();
-      const accountTickets = [...tickets.values()].filter(t => t.actor.id === actor.id).length;
-      if (tickets.size >= 100 || accountTickets >= MAX_SESSIONS || sessions.size >= MAX_SESSIONS)
+      const accountTerminals = accountUse(actor.id, tickets) + accountUse(actor.id, sessions);
+      if (tickets.size >= 100 || accountTerminals >= MAX_ACCOUNT_SESSIONS || sessions.size >= MAX_SESSIONS)
         throw Object.assign(new Error('Terminal session limit exceeded'), { status: 429 });
       const token = crypto.randomBytes(32).toString('base64url');
       const ticket = {

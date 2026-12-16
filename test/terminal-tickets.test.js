@@ -5,7 +5,7 @@ const fs = require('node:fs'),
   os = require('node:os'),
   path = require('node:path');
 
-test('one account cannot exhaust terminal tickets for other accounts', async () => {
+test('one account cannot take more than four of the eight terminal slots', async () => {
   const { createApplication } = require('../src/application'),
     { loadConfig } = require('../src/config'),
     { hashPassword } = require('../src/auth/identity');
@@ -26,7 +26,7 @@ test('one account cannot exhaust terminal tickets for other accounts', async () 
         { headers: {} },
         {
           setHeader(_k, v) {
-            cookie = v.split(';')[0];
+            cookie = [].concat(v)[0].split(';')[0];
           }
         },
         { username, password }
@@ -61,7 +61,7 @@ test('one account cannot exhaust terminal tickets for other accounts', async () 
         headers: { ...headers, 'content-type': 'application/json' },
         body: JSON.stringify({ identity_id: identity })
       }).then(r => r.status);
-    for (let i = 0; i < 8; i++) assert.equal(await ticket(admin.headers), 200, 'ticket ' + i);
+    for (let i = 0; i < 4; i++) assert.equal(await ticket(admin.headers), 200, 'ticket ' + i);
     assert.equal(await ticket(admin.headers), 429);
     assert.equal(await ticket(peer.headers), 200);
   } finally {

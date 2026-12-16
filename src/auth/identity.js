@@ -91,7 +91,9 @@ function install(
       'CREATE TABLE IF NOT EXISTS web_sessions(hash TEXT PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES web_users(id) ON DELETE CASCADE,csrf TEXT NOT NULL,expires INTEGER NOT NULL)',
       'CREATE TABLE IF NOT EXISTS web_mfa_sessions(session_hash TEXT PRIMARY KEY REFERENCES web_sessions(hash) ON DELETE CASCADE)',
       'CREATE TABLE IF NOT EXISTS web_keys(id INTEGER PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES web_users(id) ON DELETE CASCADE,name TEXT NOT NULL,hash TEXT NOT NULL UNIQUE,scopes TEXT NOT NULL,expires INTEGER NOT NULL,revoked INTEGER DEFAULT 0,last_used INTEGER)',
-      'CREATE TABLE IF NOT EXISTS web_attempts(username TEXT PRIMARY KEY,count INTEGER NOT NULL,since INTEGER NOT NULL)'
+      'CREATE TABLE IF NOT EXISTS web_attempts(username TEXT PRIMARY KEY,count INTEGER NOT NULL,since INTEGER NOT NULL)',
+      'CREATE TABLE IF NOT EXISTS web_devices(hash TEXT PRIMARY KEY,username TEXT NOT NULL,count INTEGER NOT NULL DEFAULT 0,since INTEGER NOT NULL DEFAULT 0,expires INTEGER NOT NULL)',
+      'CREATE INDEX IF NOT EXISTS web_devices_username ON web_devices(username,expires)'
     ].join(';') + ';'
   );
   // Older development data receives no new capability automatically.
@@ -307,15 +309,42 @@ function install(
     }
   };
   const secure = process.env.WEB_SECURE_COOKIE === 'true';
-  const cookie = (res, v, clear) =>
-    res.setHeader(
-      'Set-Cookie',
-      'sg_session=' +
-        v +
-        '; HttpOnly; SameSite=Strict; Path=/; ' +
-        (secure ? 'Secure; ' : '') +
-        (clear ? 'Max-Age=0; ' : '')
+  const sessionCookie = (v, clear) =>
+    'sg_session=' +
+    v +
+    '; HttpOnly; SameSite=Strict; Path=/; ' +
+    (secure ? 'Secure; ' : '') +
+    (clear ? 'Max-Age=0; ' : '');
+  const cookie = (res, v, clear) => res.setHeader('Set-Cookie', sessionCookie(v, clear));
+  // A device that has signed in before keeps its own failure counter, so failures from
+  // elsewhere cannot lock the account out of it.
+  const DEVICE_TTL_MS = 30 * 86400000,
+    MAX_DEVICES = 16;
+  const deviceCookie = token =>
+    'sg_device=' +
+    token +
+    '; HttpOnly; SameSite=Strict; Path=/api/auth/login; Max-Age=' +
+    DEVICE_TTL_MS / 1000 +
+    '; ' +
+    (secure ? 'Secure; ' : '');
+  const knownDevice = (req, name) => {
+    const token = (req.headers.cookie || '').match(/(?:^|;\s*)sg_device=([A-Za-z0-9_-]{43})(?:;|$)/)?.[1];
+    return token
+      ? (get('SELECT * FROM web_devices WHERE hash=? AND username=? AND expires>?', digest(token), name, N()) ?? null)
+      : null;
+  };
+  const lockedOut = attempts => attempts?.count >= 8 && attempts.since > N() - 900000;
+  function issueDevice(name) {
+    const token = random();
+    run('INSERT INTO web_devices(hash,username,expires) VALUES(?,?,?)', digest(token), name, N() + DEVICE_TTL_MS);
+    run(
+      'DELETE FROM web_devices WHERE username=? AND hash NOT IN (SELECT hash FROM web_devices WHERE username=? ORDER BY expires DESC LIMIT ?)',
+      name,
+      name,
+      MAX_DEVICES
     );
+    return token;
+  }
   const rateWindow = () => {
     let start = 0,
       count = 0;
@@ -337,8 +366,8 @@ function install(
     loginBudget(async () => {
       loginRate();
       const name = str(b.username, 'username').toLowerCase();
-      const attempts = get('SELECT * FROM web_attempts WHERE username=?', name);
-      if (attempts?.count >= 8 && attempts.since > N() - 900000) fail('Too many login attempts', 429);
+      const failures = () => knownDevice(req, name) ?? get('SELECT * FROM web_attempts WHERE username=?', name);
+      if (lockedOut(failures())) fail('Too many login attempts', 429);
       const row = get("SELECT * FROM web_users WHERE username=? AND kind='human' AND enabled=1", name);
       const verified = await verifyOnline(b.password, row?.password);
       const id = random(),
@@ -346,11 +375,11 @@ function install(
         c = csrfFor(id),
         expires = N() + 12 * 3600000;
       let outcome,
+        newDevice = null,
         invalidCredentials = false;
       db.exec('BEGIN IMMEDIATE');
       try {
-        const latestAttempts = get('SELECT * FROM web_attempts WHERE username=?', name);
-        if (latestAttempts?.count >= 8 && latestAttempts.since > N() - 900000) fail('Too many login attempts', 429);
+        if (lockedOut(failures())) fail('Too many login attempts', 429);
         const current = get("SELECT * FROM web_users WHERE username=? AND kind='human' AND enabled=1", name);
         if (
           !verified ||
@@ -374,7 +403,12 @@ function install(
           invalidCredentials = true;
           fail('Invalid username, password or authenticator code', 401);
         }
-        run('DELETE FROM web_attempts WHERE username=?', name);
+        const device = knownDevice(req, name);
+        if (device) run('UPDATE web_devices SET count=0 WHERE hash=?', device.hash);
+        else {
+          run('DELETE FROM web_attempts WHERE username=?', name);
+          newDevice = issueDevice(name);
+        }
         run('DELETE FROM web_sessions WHERE expires<=?', N());
         if (
           get('SELECT COUNT(*) n FROM web_sessions WHERE user_id=?', current.id).n >= 32 ||
@@ -396,7 +430,15 @@ function install(
         try {
           rollbackAndThrow(db, error);
         } catch (rolledBack) {
-          if (invalidCredentials && row)
+          const device = invalidCredentials && row && knownDevice(req, name);
+          if (device)
+            run(
+              'UPDATE web_devices SET count=CASE WHEN since<? THEN 1 ELSE count+1 END,since=? WHERE hash=?',
+              N() - 900000,
+              N(),
+              device.hash
+            );
+          else if (invalidCredentials && row)
             run(
               'INSERT INTO web_attempts(username,count,since) VALUES(?,1,?) ON CONFLICT(username) DO UPDATE SET count=CASE WHEN since<? THEN 1 ELSE count+1 END,since=excluded.since',
               name,
@@ -406,7 +448,7 @@ function install(
           throw rolledBack;
         }
       }
-      cookie(res, id, false);
+      res.setHeader('Set-Cookie', newDevice ? [sessionCookie(id), deviceCookie(newDevice)] : sessionCookie(id));
       return outcome;
     });
   const logout = (res, a) => {

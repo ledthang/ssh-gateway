@@ -1,5 +1,5 @@
 import { UI } from '../shared/dialog.mjs';
-import { stateLabel, $, text } from '../shared/dom.mjs';
+import { stateLabel, $, text, visibleCommand } from '../shared/dom.mjs';
 import { adminState, rowDialog, notify } from './state.mjs';
 import { applyFilter } from './navigation.mjs';
 import { accountType } from './choices.mjs';
@@ -248,6 +248,7 @@ function createTable(target, items, columns, actions, actionLabel = null, linkCo
       if (col === 'must_change' || col === 'revoked') v = v ? 'Yes' : 'No';
       if (col === 'expires' || col === 'ts') v = new Date(v).toLocaleString();
       if (col === 'last_used') v = v == null ? 'Not recorded' : new Date(v).toLocaleString();
+      if (col === 'command') v = visibleCommand(v);
       const cell = text('td', Array.isArray(v) ? v.join(', ') : v);
       cell.dataset.label = columnLabels[col] || col;
       if (['enabled', 'account_state', 'key_status', 'status'].includes(col))

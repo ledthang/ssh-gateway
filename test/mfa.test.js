@@ -30,7 +30,7 @@ test('administrator MFA gate, enrollment, replay and one-time recovery', async (
       let cookie;
       const res = {
         setHeader(_k, v) {
-          cookie = v.split(';')[0];
+          cookie = [].concat(v)[0].split(';')[0];
         }
       };
       const result = await auth.login({ headers: {} }, res, { username: 'admin', password, otp });
@@ -179,7 +179,7 @@ test('MFA confirmation rolls back enrollment and preserves retry on audit failur
     { headers: {} },
     {
       setHeader(_k, v) {
-        cookie = v.split(';')[0];
+        cookie = [].concat(v)[0].split(';')[0];
       }
     },
     { username: 'admin', password }

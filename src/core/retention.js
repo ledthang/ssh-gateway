@@ -58,6 +58,7 @@ function createRetention({
   function pruneAncillary(now) {
     if (hasTable('web_sessions')) exec('DELETE FROM web_sessions WHERE expires<=?', now);
     if (hasTable('web_attempts')) exec('DELETE FROM web_attempts WHERE since<?', now - 900000);
+    if (hasTable('web_devices')) exec('DELETE FROM web_devices WHERE expires<=?', now);
     if (hasTable('access_requests')) {
       exec("UPDATE access_requests SET status='expired' WHERE status='pending' AND expires<=?", now);
       exec("DELETE FROM access_requests WHERE status<>'pending' AND created<?", now - 7 * DAY);

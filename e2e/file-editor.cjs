@@ -106,6 +106,18 @@ module.exports = async function checkEditor(page) {
   });
   assert.ok(await page.locator('#textPreview').isVisible());
   assert.equal(await source.inputValue(), 'edited line');
+  // Switching terminal tabs asks before discarding a changed draft.
+  const switchAway = () =>
+    page.evaluate(async () => (await import('/assets/workspace/files.mjs')).confirmDiscardDraft());
+  let decision = switchAway();
+  await page.locator('#dialogCancel').click();
+  assert.equal(await decision, false);
+  assert.equal(await source.inputValue(), 'edited line');
+  decision = switchAway();
+  await page.locator('#dialogOK').click();
+  assert.equal(await decision, true);
+  await page.locator('#textPreview').waitFor({ state: 'hidden' });
+  await open();
   await page.evaluate(async () => {
     const { state } = await import('/assets/workspace/state.mjs');
     const { updateFileControls } = await import('/assets/workspace/files.mjs');

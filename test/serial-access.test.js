@@ -55,10 +55,10 @@ test('serial authority requires a live MFA browser credential and explicit revis
   async function login(username, otp) {
     let cookie;
     await webAuth.login(
-      {},
+      { headers: {} },
       {
         setHeader(_name, value) {
-          cookie = value.split(';')[0];
+          cookie = [].concat(value)[0].split(';')[0];
         }
       },
       { username, password, otp }
