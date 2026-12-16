@@ -357,6 +357,22 @@ test('System One shadow records hypothetical decisions without execution; enforc
   const event=events.find(row=>row.job===shadow.job_id);
   assert.equal(event.mode,'shadow');assert.equal(event.would_approve,true);assert.equal(event.protocol,'systemone');
   assert.equal(event.signals.verdict,'APPROVE');
+  const previous=process.env.COMPOUND_SHADOW_SHELL;
+  try{
+   process.env.COMPOUND_SHADOW_SHELL='posix-sh';
+   const compound=request(a.id,i,'uptime && systemctl is-enabled fixture.service && systemctl is-enabled other.service');
+   const observation=()=>db.prepare("SELECT target FROM audit WHERE action='approval.compound_shadow'").all()
+    .map(row=>JSON.parse(row.target)).find(row=>row.job===compound.job_id);
+   for(let n=0;n<100&&!observation();n++)await new Promise(resolve=>setTimeout(resolve,20));
+   assert.equal(observation()?.matched,true);
+   assert.equal(observation().calls,1);
+   assert.equal(calls,2);
+   assert.equal(review(compound),undefined);
+   assert.equal(tool({id:a.id},'get_job',{job_id:compound.job_id}).status,'pending');
+  }finally{
+   if(previous===undefined)delete process.env.COMPOUND_SHADOW_SHELL;
+   else process.env.COMPOUND_SHADOW_SHELL=previous;
+  }
   fixtureReviewer.save({...settings,revision:fixtureReviewer.summary().revision,review_mode:'enforce'});
   assert.equal(tool({id:a.id},'get_job',{job_id:shadow.job_id}).status,'pending','enabling must not promote old shadow decisions');
   const enforced=request(a.id,i,'systemctl is-enabled fixture.service');

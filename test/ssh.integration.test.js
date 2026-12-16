@@ -61,6 +61,18 @@ function fixtureKey(name){
   // including the audit write, has finished before teardown.
   const auditDone=db.prepare("SELECT COUNT(*) AS n FROM audit WHERE action='command.finish' AND target=?").get(command.job_id).n;
   assert.equal(auditDone,1);
+  const compound=await call('execute',{identity_id:i,command:'whoami && pwd'});
+  assert.equal(compound.status,'pending_approval');
+  assert.equal((await call('get_job',{job_id:compound.job_id})).status,'pending');
+  adminAPI('POST','/api/approvals',{job_id:compound.job_id,approve:true},'user:1');
+  let finished;
+  for(let n=0;n<70;n++){
+   finished=await call('get_job',{job_id:compound.job_id});
+   if(!['queued','running'].includes(finished.status))break;
+   await new Promise(r=>setTimeout(r,100));
+  }
+  assert.equal(finished.status,'completed');
+  assert.match(finished.stdout.trim(),/^[^\r\n]+\r?\n\/[^\r\n]*$/);
   // Confirm cancellation of a real long-running SSH command.
   const slow=await call('execute',{identity_id:i,command:'sleep 20'});
   assert.equal(slow.status,'pending_approval');

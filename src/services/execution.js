@@ -126,6 +126,31 @@ function describeApproval(job){
  const known=approvalSources.has(job.approval_source);
  return {phase:'closed',source:known?job.approval_source:'unknown',reason:known?'decision_recorded':'no_recorded_decision'};
 }
+// Separate from reviewJob so a shadow observation cannot queue a job.
+async function observeCompound(id){
+ try{
+  const config=reviewer.settings();
+  if(!config.enabled||config.protocol!=='systemone'||config.review_mode!=='shadow')return;
+  const snapshot=()=>{
+   if(stopping||retention.failed()||!reviewer.unchanged(config))return null;
+   const j=one("SELECT * FROM jobs WHERE id=? AND status='pending' AND expires>?",id,Date.now());
+   if(!j||j.access_mode!=='temporary'||manualApproval(j.agent_id,j.identity_id)||hardDenied(j.agent_id,j.identity_id,j.command))return null;
+   const t=allowed(j.agent_id,j.identity_id);
+   if(!t||t.username==='root'||t.mode!=='temporary'||!validJob(j,t))return null;
+   const binding=reviewBinding(j,t);
+   return binding?{command:j.command,binding}:null;
+  };
+  const initial=snapshot();
+  if(!initial)return;
+  const current=()=>snapshot()?.binding===initial.binding;
+  const query=(shape,onBusy)=>reviewer.query(config,[
+   {role:'system',content:approval.prompt},
+   {role:'user',content:JSON.stringify({operation:shape})}
+  ],{onBusy});
+  const metrics=await require('../approval/compound-shadow').measure(initial.command,'posix-sh',query,current);
+  if(current())audit('ai-reviewer','approval.compound_shadow',JSON.stringify({job:id,settings:config.revision,...metrics}));
+ }catch(error){if(storageError(error))retention.fault();}
+}
 function aiReview(id){return stopping?Promise.resolve():track(reviewJob(id));}
 async function reviewJob(id) {
  try {
@@ -206,6 +231,7 @@ function request(a,i,cmd,clientRequestId){
   audit('agent:'+a,'command.request',id);
  });
  if(status==='queued')void execute(id);else if(!manual&&aiCandidate(cmd,t.username))void aiReview(id);
+ else if(!manual&&t.username!=='root'&&process.env.COMPOUND_SHADOW_SHELL==='posix-sh'&&cmd.includes('&&'))void track(observeCompound(id));
  return {job_id:id,status:status==='pending'?'pending_approval':status};
 }
 function execute(id){return stopping||retention.failed()?Promise.resolve():track(executeJob(id).catch(()=>{retention.fault();terminate(id,'revoked');}));}
