@@ -68,24 +68,32 @@ function privateDM(channel,recipient,id=channel?.id){
   Array.isArray(channel.recipients)&&channel.recipients.length===1&&channel.recipients[0]?.id===recipient&&channel.recipients[0]?.bot!==true;
 }
 function notification(job,c){
- if(job.web_only){
-  const buttons=c.web_url?[{type:1,components:[{type:2,style:5,label:'Open owner inbox',url:c.web_url+'/'}]}]:[];
-  return {exact:false,payload:{content:(job.kind==='lease'?'An SSH temporary access request is pending.':'An SSH approval is pending.')+' Review it in the authenticated WebUI owner inbox.',allowed_mentions:{parse:[]},components:buttons}};
- }
- if(job.kind==='lease'){
-  const exact=c.lease_approvals===true&&c.disclose_destination===true;
-  const content=['SSH temporary access requested','Requester: `'+job.requester+'`','Key: `'+job.key+'`','Target: `'+job.target+'`','Purpose: '+job.purpose,'Duration: '+job.minutes+' minutes','Request: '+job.id.slice(6),'Expires: <t:'+Math.floor(job.expires/1000)+':R>'].join('\n');
-  const buttons=exact?[{type:2,style:3,label:'Grant '+job.minutes+' minutes',custom_id:'sg:a:'+job.id},{type:2,style:4,label:'Deny',custom_id:'sg:d:'+job.id}]:[];
-  if(c.web_url)buttons.push({type:2,style:5,label:'Open WebUI',url:c.web_url+'/'});
-  return {exact,payload:{content:exact?content:'An SSH temporary access request is pending. Review it in the authenticated WebUI owner inbox.',allowed_mentions:{parse:[]},components:buttons.length?[{type:1,components:buttons}]:[]}};
+ const lease=job.kind==='lease';
+ const webButton=c.web_url?[{type:2,style:5,label:'Open WebUI',url:c.web_url+'/'}]:[];
+ const payload=(title,description,buttons,requestId)=>({content:'',allowed_mentions:{parse:[]},
+  embeds:[{title,description,color:0xe0a526,...(requestId?{footer:{text:'Request: '+requestId}}:{})}],
+  components:buttons.length?[{type:1,components:buttons}]:[]});
+ const reminder=()=>({exact:false,payload:payload(lease?'Temporary access requested':'Command approval required',
+  'Review in the authenticated WebUI owner inbox.',
+  c.web_url?[{type:2,style:5,label:'Open owner inbox',url:c.web_url+'/'}]:[])});
+ if(job.web_only)return reminder();
+ const expires='**Expires:** <t:'+Math.floor(job.expires/1000)+':R>';
+ const identity=job.requester&&job.key?'**Requester:** `'+job.requester+'` · **Key:** `'+job.key+'`':null;
+ if(lease){
+  if(c.lease_approvals!==true||c.disclose_destination!==true)return reminder();
+  const description=['**Target:** `'+job.target+'`',identity,'**Duration:** '+job.minutes+' minutes · **Purpose:** '+job.purpose,
+   expires].filter(Boolean).join('\n');
+  return {exact:true,payload:payload('Temporary access requested',description,[
+   {type:2,style:3,label:'Grant '+job.minutes+' minutes',custom_id:'sg:a:'+job.id},
+   {type:2,style:4,label:'Deny',custom_id:'sg:d:'+job.id},...webButton],job.id.slice(6))};
  }
  const commandVisible=canDiscloseCommand(job.command,c),destinationVisible=c.disclose_destination===true;
  const exact=commandVisible&&destinationVisible;
- const content=['SSH approval requested','Request: '+job.id,'Expires: <t:'+Math.floor(job.expires/1000)+':R>',...(commandVisible?[(c.command_mode==='all'?'Command:\n```\n'+job.command+'\n```':'Command: `'+job.command+'`')]:[]),...(destinationVisible&&commandVisible?['Target: '+safeLabel(job.target)]:[]),...(exact&&job.requester&&job.key?['Requester: `'+job.requester+'`','Key: `'+job.key+'`']:[]),...(!exact?['Review in WebUI.']:[])].join('\n');
- const buttons=[];
- if(exact)buttons.push({type:2,style:3,label:'Approve once',custom_id:'sg:a:'+job.id},{type:2,style:4,label:'Deny',custom_id:'sg:d:'+job.id});
- if(c.web_url)buttons.push({type:2,style:5,label:'Open WebUI',url:c.web_url+'/'});
- return {exact,payload:{content,allowed_mentions:{parse:[]},components:buttons.length?[{type:1,components:buttons}]:[]}};
+ if(!commandVisible)return reminder();
+ const description=['```bash\n'+job.command+'\n```',...(exact?['**Target:** `'+safeLabel(job.target)+'`',identity]:['Review in WebUI.']),
+  expires].filter(Boolean).join('\n');
+ const buttons=exact?[{type:2,style:3,label:'Approve once',custom_id:'sg:a:'+job.id},{type:2,style:4,label:'Deny',custom_id:'sg:d:'+job.id}]:[];
+ return {exact,payload:payload('Command approval required',description,[...buttons,...webButton],job.id)};
 }
 function install({db,dir,env=process.env,adminId,audit,linkedActor=()=>true,inspect,decide,ownerScoped=false,pendingJobs,transport=rest,connect=url=>new WebSocket(url,{maxPayload:1024*1024,followRedirects:false,handshakeTimeout:5000}),autoStart=true,clock=Date.now}){
  db.exec("CREATE TABLE IF NOT EXISTS discord_settings(id INTEGER PRIMARY KEY CHECK(id=1),revision INTEGER NOT NULL,enabled INTEGER NOT NULL,config TEXT NOT NULL,secret_box TEXT); CREATE TABLE IF NOT EXISTS discord_deliveries(job_id TEXT PRIMARY KEY,revision INTEGER NOT NULL,binding TEXT NOT NULL,exact INTEGER NOT NULL,channel_id TEXT NOT NULL,message_id TEXT,finished INTEGER NOT NULL DEFAULT 0)");
@@ -330,7 +338,7 @@ function install({db,dir,env=process.env,adminId,audit,linkedActor=()=>true,insp
    // Retire stale messages even if delivery is disabled or the channel changed.
    // A removed/replaced token may no longer own them; retain the warning rather than pretending deletion succeeded.
    if(c.token)for(const row of cleanupBatch(c)){
-    try{await transport(c.token,'PATCH','/channels/'+row.channel_id+'/messages/'+row.message_id,{content:'SSH request closed. Review history in WebUI.',components:[],allowed_mentions:{parse:[]}});db.prepare('UPDATE discord_deliveries SET finished=1 WHERE job_id=?').run(row.job_id);}catch{/* Keep outstanding for retry and operator visibility. */}
+    try{await transport(c.token,'PATCH','/channels/'+row.channel_id+'/messages/'+row.message_id,{content:'SSH request closed. Review history in WebUI.',embeds:[],components:[],allowed_mentions:{parse:[]}});db.prepare('UPDATE discord_deliveries SET finished=1 WHERE job_id=?').run(row.job_id);}catch{/* Keep outstanding for retry and operator visibility. */}
     if(settings().revision!==c.revision)return;
    }
    if(!c.enabled){if(socket)disconnect(0);return;}
