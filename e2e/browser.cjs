@@ -626,7 +626,7 @@ const { chromium } = require('playwright');
       'POST',
       '/api/hosts',
       { name: 'fixture-reader-draft', address: 'draft.example.com' },
-      'user:' + readerId
+      require('../test/principal-fixture').asUser(readerId)
     ).id;
     const grantPage = await context.newPage();
     await grantPage.goto(base + '/admin#users');

@@ -111,11 +111,6 @@ module.exports = async function checkLayout(context, base) {
         }
         return true;
       }, expected);
-    const selection = () =>
-      page.evaluate(async () => {
-        const { state } = await import('/assets/workspace/state.mjs');
-        return state.tabs.get(state.current).terminal.getSelection();
-      });
     sockets[1].send(
       JSON.stringify({ type: 'data', data: '\r\n' + 'older line\r\n'.repeat(45) + 'alpha 界🙂\r\nalpha\r\n' })
     );
@@ -133,7 +128,6 @@ module.exports = async function checkLayout(context, base) {
     await find.fill('alpha');
     await waitStatus('1 / 2');
     await waitSelection('alpha');
-    assert.equal(await selection(), 'alpha');
     await find.press('Enter');
     await waitStatus('2 / 2');
     await find.press('Shift+Enter');
@@ -141,10 +135,9 @@ module.exports = async function checkLayout(context, base) {
     await find.fill('界🙂');
     await waitStatus('1 / 1');
     await waitSelection('界🙂');
-    assert.equal(await selection(), '界🙂');
     await find.fill('missing');
     await waitStatus('No matches');
-    assert.equal(await selection(), '');
+    await waitSelection('');
     await find.fill('older line');
     await waitStatus('1 / 45');
     await page.screenshot({ path: 'browser-screenshots/terminal-find.png' });
