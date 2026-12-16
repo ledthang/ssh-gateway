@@ -12,6 +12,7 @@ src/
   core/                      SQLite schema/migrations, validation, authorization
   auth/identity.js           Users, groups, keys, sessions and CSRF
   access/requests.js         Temporary-access request inbox
+  access/revocation.js       Shared API-key revocation records (runtime and offline)
   ssh/                       Managed credentials, verified transport, workspace,
                              SFTP and telemetry
   approval/                  Versioned policy, provider transport, verdict parser,

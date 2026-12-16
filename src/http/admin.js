@@ -2,8 +2,8 @@
 const path=require('node:path');
 const {createLease}=require('../access/leases');
 const {createHostLifecycle}=require('../services/host-lifecycle');
-function createAdminAPI({one,many,exec,audit,transaction,uuid,hash,err,str,num,webAuth,managed,target,activeAgent,allowed,humanAdmin,reviewOwner,destinationBinding,validJob,executionPolicies,clearStanding,revoke,revokeLease,invalidCommand,hardDenied,manualApproval,approvalReuseOptions,running,terminate,execute,cancelJob,revokeConsole,getWebFeatures,retention}){
-const lifecycle=createHostLifecycle({one,many,exec,audit,transaction,str,num,err,managed,clearStanding,revoke,revokeConsole,getWebFeatures});
+function createAdminAPI({one,many,exec,audit,transaction,uuid,hash,err,str,num,webAuth,managed,target,activeAgent,allowed,humanAdmin,reviewOwner,destinationBinding,validJob,executionPolicies,clearStanding,revoke,revokeLease,invalidCommand,hardDenied,manualApproval,approvalReuseOptions,running,terminate,execute,cancelJob,revokeIdentity,retention}){
+const lifecycle=createHostLifecycle({one,many,exec,audit,transaction,str,num,err,managed,revokeIdentity});
 const atomicRoutes=new Set(['/api/hosts','/api/hosts/transfer','/api/identities','/api/grants','/api/toggle','/api/leases','/api/leases/revoke']);
 function adminAPI(method,route,d,actor='admin',source=null){
  if(method==='POST'&&atomicRoutes.has(route))return transaction(()=>dispatch(method,route,d,actor,source));
@@ -74,10 +74,7 @@ function dispatch(method,route,d,actor,source){
    managed.beforeToggle(account.id,false);
    exec('UPDATE managed_ssh SET verified=0 WHERE identity_id=?',account.id);
    exec('DELETE FROM web_permissions WHERE identity_id=?',account.id);
-   clearStanding(null,account.id);
-   revoke(null,account.id);
-   revokeConsole(account.id,actor);
-   getWebFeatures().revokeSessions(account.id,actor);
+   revokeIdentity(account.id,actor);
   }
   exec('DELETE FROM host_recovery WHERE host_id=?',id);
   exec('INSERT INTO host_ownership(host_id,owner_id,assigned_at) VALUES(?,?,?) ON CONFLICT(host_id) DO UPDATE SET owner_id=excluded.owner_id,assigned_at=excluded.assigned_at',id,next,Date.now());
@@ -128,8 +125,8 @@ function dispatch(method,route,d,actor,source){
    if(on&&one('SELECT h.suspended FROM identities i JOIN hosts h ON h.id=i.host_id WHERE i.id=?',id)?.suspended)err('Host suspended by administrator',403);
    exec('UPDATE '+table+' SET enabled=? WHERE id=?',on,id);
   }
-  if(!on&&d.type==='host')for(const i of many('SELECT id FROM identities WHERE host_id=?',id)){clearStanding(null,i.id);revoke(null,i.id);revokeConsole(i.id,actor);getWebFeatures().revokeSessions(i.id,actor);}
-  if(!on&&d.type==='identity'){clearStanding(null,id);revoke(null,id);revokeConsole(id,actor);getWebFeatures().revokeSessions(id,actor);}
+  if(!on&&d.type==='host')for(const i of many('SELECT id FROM identities WHERE host_id=?',id))revokeIdentity(i.id,actor);
+  if(!on&&d.type==='identity')revokeIdentity(id,actor);
   if(!on&&d.type==='agent'){clearStanding(id,null);revoke(id,null);}
   audit(actor,'toggle.'+d.type,id);return{ok:true};
  }

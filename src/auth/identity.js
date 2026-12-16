@@ -3,6 +3,7 @@ const {rollbackAndThrow}=require('../core/storage');
 const {invalidateDiscordRecovery}=require('../approval/recovery');
 const crypto=require('node:crypto');
 const {actorName}=require('../core/principal');
+const {revokeAgentRecords,revokeUserKeyRecords}=require('../access/revocation');
 const N=Date.now,random=()=>crypto.randomBytes(32).toString('base64url'),digest=s=>crypto.createHash('sha256').update(s).digest('hex');
 const csrfFor=token=>digest('ssh-gateway/csrf/v2:'+token);
 const ACCESS_BITS=Object.freeze({'ssh:connect':1,'sftp:read':2,'sftp:write':4,'mcp:call':8});
@@ -226,16 +227,8 @@ function install(db,log=console.log,revokeRunning=()=>{},onAccessRemoved=()=>{},
   run('UPDATE web_users SET password=?,must_change=0 WHERE id=?',prepared?prepared.hash:hashPassword(b.new_password),a.id);
   run('DELETE FROM web_sessions WHERE user_id=? AND hash<>?',a.id,a.sessionHash);return{ok:true};
  };
- function revokeOwnerKeys(id){
-  run('UPDATE web_keys SET revoked=1 WHERE user_id=?',id);
-  for(const {agent_id} of all('SELECT agent_id FROM web_keys WHERE user_id=? AND agent_id IS NOT NULL',id)){
-   run('UPDATE agents SET enabled=0 WHERE id=?',agent_id);
-   run('UPDATE leases SET revoked=1 WHERE agent_id=?',agent_id);
-   run('DELETE FROM command_grants WHERE agent_id=?',agent_id);
-   run("UPDATE jobs SET result_revoked=1,status=CASE WHEN status IN ('queued','pending') THEN 'denied' ELSE status END WHERE agent_id=?",agent_id);
-   revokeRunning(agent_id);
-  }
- }
+ function revokeAgent(agent){revokeAgentRecords(db,agent);revokeRunning(agent);}
+ function revokeOwnerKeys(id){for(const agent of revokeUserKeyRecords(db,id))revokeRunning(agent);}
  const mutate=(a,route,b,prepared)=>{
   if(route==='/api/auth/password')return changePassword(a,b,prepared);
   if(route==='/api/auth/mfa/start'||route==='/api/auth/mfa/confirm'){
@@ -261,25 +254,7 @@ function install(db,log=console.log,revokeRunning=()=>{},onAccessRemoved=()=>{},
    if(u.role==='admin'&&(!enabled||role!=='admin')&&get("SELECT COUNT(*) n FROM web_users WHERE role='admin' AND enabled=1").n<=1)fail('Last administrator',403);
    run('UPDATE web_users SET role=?,enabled=? WHERE id=?',role,enabled,id);
    run('DELETE FROM web_sessions WHERE user_id=?',id);
-   if(role!==u.role){
-    run('UPDATE web_keys SET revoked=1 WHERE user_id=?',id);
-    for(const entry of all('SELECT agent_id FROM web_keys WHERE user_id=? AND agent_id IS NOT NULL',id)){
-     run('UPDATE agents SET enabled=0 WHERE id=?',entry.agent_id);
-     run('UPDATE leases SET revoked=1 WHERE agent_id=?',entry.agent_id);
-     run('DELETE FROM command_grants WHERE agent_id=?',entry.agent_id);
-     revokeRunning(entry.agent_id);
-    }
-   }
-   if(!enabled){
-    run('UPDATE web_keys SET revoked=1 WHERE user_id=?',id);
-    for(const entry of all('SELECT agent_id FROM web_keys WHERE user_id=? AND agent_id IS NOT NULL',id)){
-     run('UPDATE agents SET enabled=0 WHERE id=?',entry.agent_id);
-     run('UPDATE leases SET revoked=1 WHERE agent_id=?',entry.agent_id);
-     run('DELETE FROM command_grants WHERE agent_id=?',entry.agent_id);
-     run("UPDATE jobs SET status='denied' WHERE agent_id=? AND status IN ('pending','queued')",entry.agent_id);
-     revokeRunning(entry.agent_id);
-    }
-   }
+   if(role!==u.role||!enabled)revokeOwnerKeys(id);
    return user(id);
   }
   if(route==='/api/users/reset'){
@@ -290,14 +265,7 @@ function install(db,log=console.log,revokeRunning=()=>{},onAccessRemoved=()=>{},
    run('UPDATE web_users SET password=?,must_change=1 WHERE id=?',prepared?prepared.hash:hashPassword(password),id);
    invalidateDiscordRecovery(db,id);
    run('DELETE FROM web_sessions WHERE user_id=?',id);
-   run('UPDATE web_keys SET revoked=1 WHERE user_id=?',id);
-   for(const entry of all('SELECT agent_id FROM web_keys WHERE user_id=? AND agent_id IS NOT NULL',id)){
-    run('UPDATE agents SET enabled=0 WHERE id=?',entry.agent_id);
-    run('UPDATE leases SET revoked=1 WHERE agent_id=?',entry.agent_id);
-    run('DELETE FROM command_grants WHERE agent_id=?',entry.agent_id);
-    run("UPDATE jobs SET status='denied' WHERE agent_id=? AND status IN ('pending','queued')",entry.agent_id);
-    revokeRunning(entry.agent_id);
-   }
+   revokeOwnerKeys(id);
    return {username:u.username,password};
   }
   if(route==='/api/groups'){
@@ -364,13 +332,7 @@ function install(db,log=console.log,revokeRunning=()=>{},onAccessRemoved=()=>{},
    if(k.user_id!==a.id)mustAdmin(a);
    run('UPDATE web_keys SET revoked=1 WHERE id=?',id);
    const key=get('SELECT agent_id FROM web_keys WHERE id=?',id);
-   if(key?.agent_id!==null&&key?.agent_id!==undefined){
-    run('UPDATE agents SET enabled=0 WHERE id=?',key.agent_id);
-    run('UPDATE leases SET revoked=1 WHERE agent_id=?',key.agent_id);
-    run('DELETE FROM command_grants WHERE agent_id=?',key.agent_id);
-    run("UPDATE jobs SET status='denied' WHERE agent_id=? AND status IN ('pending','queued')",key.agent_id);
-    revokeRunning(key.agent_id);
-   }
+   if(key?.agent_id!==null&&key?.agent_id!==undefined)revokeAgent(key.agent_id);
    return{ok:true};
   }
   fail('Unknown identity API endpoint',404);

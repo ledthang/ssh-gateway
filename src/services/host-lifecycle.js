@@ -4,7 +4,7 @@ const path = require('node:path');
 
 function createHostLifecycle({
   one, many, exec, audit, transaction, str, num, err, managed,
-  clearStanding, revoke, revokeConsole, getWebFeatures
+  revokeIdentity
 }) {
   function host(id) {
     const record = one('SELECT * FROM hosts WHERE id=? AND archived=0', num(id));
@@ -27,11 +27,7 @@ function createHostLifecycle({
   // Revocations run before metadata changes. On SQL rollback any already-closed
   // local connections stay closed, which is conservative.
   function invalidate(id,actor) {
-    clearStanding(null, id);
-    revoke(null, id);
-    revokeConsole(id,actor);
-    getWebFeatures().revokeSessions(id,actor);
-    exec('UPDATE jobs SET result_revoked=1 WHERE identity_id=?', id);
+    revokeIdentity(id,actor);
     exec('DELETE FROM web_permissions WHERE identity_id=?', id);
   }
 
@@ -72,10 +68,7 @@ function createHostLifecycle({
         for (const account of many('SELECT id FROM identities WHERE host_id=?',record.id)) {
           managed.beforeToggle(account.id,false);
           exec('UPDATE managed_ssh SET verified=0 WHERE identity_id=?',account.id);
-          clearStanding(null,account.id);
-          revoke(null,account.id);
-          revokeConsole(account.id,actor);
-          getWebFeatures().revokeSessions(account.id,actor);
+          revokeIdentity(account.id,actor);
         }
         audit(actor,'host.port.change',JSON.stringify({host_id:record.id,previous_port:record.port,port}));
       }

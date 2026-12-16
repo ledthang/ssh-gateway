@@ -6,6 +6,7 @@ const path=require('node:path');
 const crypto=require('node:crypto');
 const {DatabaseSync}=require('node:sqlite');
 const {hashPassword}=require('../src/auth/identity');
+const {revokeUserKeyRecords}=require('../src/access/revocation');
 const {invalidateDiscordRecovery}=require('../src/approval/recovery');
 const args=process.argv.slice(2);
 if(args.length===1&&['--help','-h'].includes(args[0])){
@@ -60,17 +61,7 @@ try{
   invalidateDiscordRecovery(db,admin.id);
   db.prepare('DELETE FROM web_sessions WHERE user_id=?').run(admin.id);
   db.prepare('DELETE FROM web_attempts WHERE username=?').run(username);
-  db.prepare('UPDATE web_keys SET revoked=1 WHERE user_id=?').run(admin.id);
-  const agents=db.prepare('SELECT agent_id FROM web_keys WHERE user_id=? AND agent_id IS NOT NULL').all(admin.id);
-  for(const a of agents){
-   db.prepare('UPDATE agents SET enabled=0 WHERE id=?').run(a.agent_id);
-   db.prepare('UPDATE leases SET revoked=1 WHERE agent_id=?').run(a.agent_id);
-   db.prepare('DELETE FROM command_grants WHERE agent_id=?').run(a.agent_id);
-   if(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='access_requests'").get())
-    db.prepare("UPDATE access_requests SET status='revoked' WHERE agent_id=? AND status='pending'").run(a.agent_id);
-   db.prepare("UPDATE grants SET mode='denied',enabled=0 WHERE agent_id=? AND mode='standing'").run(a.agent_id);
-   db.prepare("UPDATE jobs SET result_revoked=1,status=CASE WHEN status IN ('pending','queued') THEN 'denied' ELSE status END WHERE agent_id=?").run(a.agent_id);
-  }
+  revokeUserKeyRecords(db,admin.id);
   db.prepare('INSERT INTO audit(ts,actor,action,target) VALUES(?,?,?,?)').run(Date.now(),'local-operator',resetMfa?'auth.recover.mfa':'auth.recover.password',String(admin.id));
   db.exec('COMMIT');
  }catch(e){db.exec('ROLLBACK');throw e;}
