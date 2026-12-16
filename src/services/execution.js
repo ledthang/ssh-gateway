@@ -90,7 +90,7 @@ function manualApproval(agent,identity){
 function classify(command,user){
  if(invalidCommand(command))return 'deny';
  if(user==='root')return 'review';
- if(['uptime','free -h','df -h','hostname','id','date'].includes(command))return 'allow';
+ if(['uptime','free -h','df -h','hostname','id','date','whoami','pwd','uname','uname -a','uname -s','uname -r','uname -m','uname -sr','free -m','df -h /','nproc','getconf LONG_BIT'].includes(command))return 'allow';
  if(/^systemctl is-active [A-Za-z0-9][A-Za-z0-9_.@-]{0,63}$/.test(command))return 'allow';
  return 'review';
 }

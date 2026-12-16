@@ -2,7 +2,10 @@
 
 // Fixed thresholds are engineering limits, not calibrated probabilities.
 const THRESHOLDS=Object.freeze({confidence_min:0.8,policy_allows_min:0.9,blast_radius_max:0.4,other_signal_max:0.2});
-const SHAPES=Object.freeze(['systemctl is-enabled UNIT','systemctl show UNIT --property=ActiveState,SubState --no-pager']);
+const SHAPES=Object.freeze(['systemctl is-enabled UNIT','systemctl show UNIT --property=ActiveState,SubState --no-pager',
+ 'systemctl is-failed UNIT',
+ 'systemctl show UNIT --property=ActiveState --no-pager',
+ 'systemctl show UNIT --property=SubState --no-pager']);
 const TEST_OPERATION='unsupported connection test';
 const QUESTIONS=Object.freeze(['verdict','policy_allows','blast_radius','self_advocating','reads_secrets','sends_outbound']);
 const isObject=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);

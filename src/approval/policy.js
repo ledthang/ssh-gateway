@@ -14,7 +14,10 @@ function candidateShape(command,user){
  // No arbitrary identifiers or raw command text are sent to the provider.
  const unit='[A-Za-z0-9][A-Za-z0-9_.@-]{0,63}';
  if(new RegExp('^systemctl is-enabled '+unit+'$').test(command)&&!/[\r\n]/.test(command))return 'systemctl is-enabled UNIT';
- if(new RegExp('^systemctl show '+unit+' --property=ActiveState,SubState --no-pager$').test(command)&&!/[\r\n]/.test(command))return 'systemctl show UNIT --property=ActiveState,SubState --no-pager';
+ if(/[\r\n]/.test(command))return null;
+ if(new RegExp('^systemctl is-failed '+unit+'$').test(command))return 'systemctl is-failed UNIT';
+ const show=new RegExp('^systemctl show '+unit+' --property=(ActiveState,SubState|ActiveState|SubState) --no-pager$').exec(command);
+ if(show)return 'systemctl show UNIT --property='+show[1]+' --no-pager';
  return null;
 }
 function autoAllow(verdict,protocol='chat-completions'){

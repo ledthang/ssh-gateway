@@ -35,6 +35,14 @@ function fixtureKey(name){
 test.after(async()=>{await server.shutdown();db.close();fs.rmSync(dir,{recursive:true,force:true});});
 test('safe commands require deterministic exact match',()=>{
  assert.equal(classify('uptime','operator'),'allow');
+ for(const command of ["whoami","pwd","uname","uname -a","uname -s","uname -r","uname -m","uname -sr","free -m","df -h /","nproc","getconf LONG_BIT"]){
+  assert.equal(classify(command,'operator'),'allow',command);
+  assert.equal(classify(command,'root'),'review',command);
+  assert.equal(classify(command+'; id','operator'),'review',command);
+  assert.equal(classify(command+' > /tmp/example','operator'),'review',command);
+  assert.equal(classify(command+'\n','operator'),'deny',command);
+ }
+ for(const command of ['df -h /private','ls -la','pwd && id','getconf PATH','uname $(id)'])assert.equal(classify(command,'operator'),'review',command);
  assert.equal(classify('uptime; reboot','operator'),'review');
  assert.equal(classify('systemctl is-active sshd.service','operator'),'allow');
  assert.equal(classify('systemctl is-active sshd;reboot','operator'),'review');
@@ -46,6 +54,11 @@ test('safe commands require deterministic exact match',()=>{
 test('AI review candidates are strictly bounded and exclude root',()=>{
  assert.equal(aiCandidate('systemctl status sshd.service --no-pager','operator'),false);
  assert.equal(aiCandidate('systemctl is-enabled sshd.service','operator'),true);
+ for(const command of ["systemctl is-failed example.service","systemctl show example.service --property=ActiveState --no-pager","systemctl show example.service --property=SubState --no-pager"]){
+  assert.equal(aiCandidate(command,'operator'),true,command);
+  assert.equal(aiCandidate(command,'root'),false,command);
+  assert.equal(aiCandidate(command+'; id','operator'),false,command);
+ }
  assert.equal(aiCandidate('journalctl -u sshd.service -n 50 --no-pager','operator'),false);
  assert.equal(aiCandidate('systemctl show sshd.service --property=ActiveState,SubState --no-pager','operator'),true);
  assert.equal(aiCandidate('journalctl -u sshd.service -n 101 --no-pager','operator'),false);
