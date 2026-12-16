@@ -14,7 +14,7 @@ function useJevDefaults(){
  $('reviewerKey').value='';
  // Never implicitly carry a saved key across destinations. The server also enforces binding.
  const sameDestination=reviewerState?.endpoint===jevEndpoint&&!reviewerState?.destination_ip;
- $('reviewerKeyAction').value=reviewerState?.has_secret&&sameDestination?'keep':reviewerState?.can_store_secret?'replace':reviewerState?.has_secret?'remove':'keep';
+ $('reviewerKeyAction').value=reviewerState?.has_secret&&sameDestination?'keep':reviewerState?.can_store_secret?'replace':'keep';
 }
 function updateReviewerForm(){
  const enabled=!!reviewerState&&!reviewerBusy,custom=$('reviewerMode').value==='custom',replacement=$('reviewerKeyAction').value==='replace';
