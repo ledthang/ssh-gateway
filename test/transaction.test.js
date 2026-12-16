@@ -238,3 +238,31 @@ test('a synchronous callback returning a promise cannot write after rollback', a
   transaction(db, () => add('recovered'));
   assert.deepEqual(names(), ['recovered']);
 });
+
+test('iterator steps pass the same guard as other statements', () => {
+  const { db, add, names } = fixture();
+  db.exec(
+    "CREATE TEMP TRIGGER fixture_auto_rollback BEFORE INSERT ON items WHEN NEW.name='abort' BEGIN SELECT RAISE(ROLLBACK,'fixture automatic rollback'); END"
+  );
+  assert.throws(
+    () =>
+      transaction(db, () => {
+        add('before');
+        // The insert only runs when the iterator first advances.
+        const rows = db.prepare("INSERT INTO items(name) VALUES('abort') RETURNING name").iterate();
+        try {
+          rows.next();
+        } catch {
+          // Swallowed on purpose: the helper must still refuse to continue.
+        }
+        add('after');
+      }),
+    /fixture automatic rollback/
+  );
+  assert.deepEqual(names(), []);
+  add('outside');
+  assert.deepEqual(
+    [...db.prepare('SELECT name FROM items').iterate()].map(r => r.name),
+    ['outside']
+  );
+});

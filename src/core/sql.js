@@ -7,7 +7,7 @@ const raws = new WeakMap(),
   pending = new WeakMap(),
   statements = new WeakMap();
 const MAX_CACHED_STATEMENTS = 256;
-const GUARDED_STATEMENT_METHODS = new Set(['run', 'get', 'all', 'iterate']);
+const GUARDED_STATEMENT_METHODS = new Set(['run', 'get', 'all']);
 const SYNC_ONLY = 'Transaction work must be synchronous';
 const rawOf = db => raws.get(db) ?? db;
 
@@ -45,6 +45,16 @@ function checked(db, run) {
     throw error;
   }
 }
+// Each step of an iterator executes SQL, so each step passes the gate.
+function guardIterator(db, iterator) {
+  return {
+    next: () => checked(db, () => iterator.next()),
+    return: value => iterator.return?.(value) ?? { done: true, value },
+    [Symbol.iterator]() {
+      return this;
+    }
+  };
+}
 function guardStatement(db, prepared) {
   const methods = new Map();
   return new Proxy(prepared, {
@@ -54,9 +64,15 @@ function guardStatement(db, prepared) {
       if (!methods.has(key))
         methods.set(
           key,
-          GUARDED_STATEMENT_METHODS.has(key)
-            ? (...args) => checked(db, () => value.apply(target, args))
-            : value.bind(target)
+          key === 'iterate'
+            ? (...args) =>
+                guardIterator(
+                  db,
+                  checked(db, () => value.apply(target, args))
+                )
+            : GUARDED_STATEMENT_METHODS.has(key)
+              ? (...args) => checked(db, () => value.apply(target, args))
+              : value.bind(target)
         );
       return methods.get(key);
     }
