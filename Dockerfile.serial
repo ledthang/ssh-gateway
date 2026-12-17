@@ -1,5 +1,9 @@
 FROM python:3.13-alpine@sha256:b47659d21a60135f52f162f9a9234784dcef99bdbaf6cd57c8486bfd0eddb29d
 
+# Require the patched SQLite library until the pinned base includes the fix.
+# CVE-2026-119586; retain the upstream multi-architecture base digest.
+RUN apk add --no-cache 'sqlite-libs>=3.54.1-r1'
+
 # The worker uses only the standard library. Remove the base image's installer,
 # bundled bootstrap wheel and third-party libraries from the runtime filesystem.
 RUN rm -rf /usr/local/lib/python3.13/site-packages /usr/local/lib/python3.13/ensurepip \
