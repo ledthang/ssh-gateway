@@ -120,6 +120,8 @@ test('access requests are bounded and isolated; only the host owner can grant a 
   );
   assert.equal(ticket.status, 'pending');
   assert.equal(repeated.request_id, ticket.request_id);
+  assert.match(denied(await call('request_access', { ...input, retry_of: ticket.request_id })), /not denied/);
+  assert.match(denied(await call('request_access', { ...input, retry_of: 'invalid' })), /identifier/);
   assert.match(denied(await call('request_access', { ...input, minutes: 30 })), /already pending/);
   assert.match(denied(await call('get_access_request', { request_id: ticket.request_id }, other.token)), /not found/);
   const resolution = { request_id: ticket.request_id, decision: 'approved', minutes: 5 };
@@ -216,8 +218,25 @@ test('access requests are bounded and isolated; only the host owner can grant a 
   assert.match(denied(await call('get_access_request', { request_id: revoked.request_id })), /not found/);
   setGrant(true);
   assert.equal(data(await call('get_access_request', { request_id: revoked.request_id })).status, 'revoked');
+  let previous = revoked.request_id;
   for (let n = 3; n < 10; n++) {
-    const pending = data(await call('request_access', input));
+    // First prove an ordinary identical submission after denial gets a new ID;
+    // then exercise explicit retries for clients that cache identical calls.
+    const args = n <= 4 ? input : { ...input, retry_of: previous };
+    const pending = data(await call('request_access', args));
+    assert.equal(pending.status, 'pending');
+    assert.notEqual(pending.request_id, previous);
+    assert.equal(data(await call('request_access', args)).request_id, pending.request_id);
+    if (n === 5) {
+      const inbox = await send(webURL, '/api/owner/inbox', undefined, headers);
+      assert.deepEqual(
+        (await inbox.json()).access_requests.map(r => r.id),
+        [pending.request_id]
+      );
+      const replay = { request_id: previous, decision: 'approved', minutes: 5 };
+      assert.equal((await send(webURL, '/api/access-requests', replay, headers)).status, 409);
+      assert.equal(data(await call('get_access_request', { request_id: previous })).status, 'denied');
+    }
     const response = await send(
       webURL,
       '/api/access-requests',
@@ -227,9 +246,11 @@ test('access requests are bounded and isolated; only the host owner can grant a 
     assert.equal(response.status, 200);
     assert.equal((await response.json()).status, 'denied');
     assert.equal(data(await call('get_access_request', { request_id: pending.request_id })).status, 'denied');
+    previous = pending.request_id;
   }
   assert.equal(db.prepare('SELECT COUNT(*) n FROM leases').get().n, 1);
   assert.match(denied(await call('request_access', input)), /limit reached/);
+  assert.match(denied(await call('request_access', { ...input, retry_of: previous })), /limit reached/);
   // A service key's human issuer can review it as the host owner, but
   // the service key itself cannot approve and lease review alone never executes.
   adminAPI('POST', '/api/leases', { agent_id: agent.id, identity_id: identity, minutes: 5 });
