@@ -33,14 +33,15 @@ function createMcp({
     ],
     [
       'request_access',
-      'Request a human host owner to grant temporary access for an already assigned SSH identity. Submission does not create a lease.',
+      'Request human owner review for temporary access. Submission does not grant a lease. Identical pending requests reuse their ID. For a newly authorized request after denial, expiry or revocation, pass the previous request ID as retry_of. Never automatically retry a denial.',
       {
         type: 'object',
         additionalProperties: false,
         properties: {
           identity_id: { type: 'integer', minimum: 1 },
           minutes: { type: 'integer', minimum: 1, maximum: 240 },
-          purpose: { type: 'string', enum: accessRequestModule.purposes }
+          purpose: { type: 'string', enum: accessRequestModule.purposes },
+          retry_of: { type: 'string', format: 'uuid', description: 'Previous denied, expired or revoked request ID' }
         },
         required: ['identity_id', 'minutes', 'purpose']
       }

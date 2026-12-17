@@ -47,8 +47,8 @@ function install({ db, one, webAuth, exec, audit, allowed, admit = () => {} }) {
     return result;
   }
   function submit(agent, input) {
-    validate(input, ['identity_id', 'minutes', 'purpose']);
-    const { identity_id: id, minutes, purpose } = input;
+    validate(input, ['identity_id', 'minutes', 'purpose', 'retry_of']);
+    const { identity_id: id, minutes, purpose, retry_of: retryOf } = input;
     if (
       !Number.isSafeInteger(id) ||
       id < 1 ||
@@ -58,6 +58,8 @@ function install({ db, one, webAuth, exec, audit, allowed, admit = () => {} }) {
       !purposes.includes(purpose)
     )
       fail('Specify an identity, 1–240 minutes and a supported purpose');
+    if (retryOf !== undefined && (typeof retryOf !== 'string' || !idPattern.test(retryOf)))
+      fail('Invalid previous request identifier');
     if (!allowed(agent, id)) fail('SSH identity not granted', 403);
     admit();
     return transaction(() => {
@@ -66,6 +68,19 @@ function install({ db, one, webAuth, exec, audit, allowed, admit = () => {} }) {
         fail('No eligible host owner available to review access requests', 409);
       expire(now);
       exec("DELETE FROM access_requests WHERE status<>'pending' AND created<?", now - 7 * 86400_000);
+      // An explicit renewed request has distinct MCP arguments even when the
+      // desired duration and purpose are unchanged. Never reopen a decision.
+      if (retryOf !== undefined) {
+        const previous = one(
+          'SELECT * FROM access_requests WHERE id=? AND agent_id=? AND identity_id=?',
+          retryOf,
+          agent,
+          id
+        );
+        if (!previous) fail('Previous access request not found', 404);
+        if (!['denied', 'expired', 'revoked'].includes(previous.status))
+          fail('Previous access request is not denied, expired or revoked', 409);
+      }
       const current = one(
         "SELECT * FROM access_requests WHERE agent_id=? AND identity_id=? AND status='pending'",
         agent,
