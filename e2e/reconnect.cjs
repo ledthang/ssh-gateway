@@ -283,13 +283,15 @@ const { chromium } = require('playwright');
     });
     await reconnect.click();
     await stalled;
-    await page.waitForFunction(async () => {
+    // Retain the exact callback as a Playwright handle, not a side effect of polling.
+    const lateReady = await page.waitForFunction(async () => {
       const { state } = await import('/assets/workspace/state.mjs');
       const tab = state.tabs.get(state.current);
-      if (tab.ws.readyState !== WebSocket.OPEN || typeof tab.ws.onmessage !== 'function') return false;
-      window.lateReady = tab.ws.onmessage;
-      return true;
+      return tab?.ws.readyState === WebSocket.OPEN && typeof tab.ws.onmessage === 'function'
+        ? tab.ws.onmessage
+        : false;
     });
+    assert.equal(await lateReady.evaluate(callback => typeof callback), 'function');
     await page.keyboard.type('discard-before-ready');
     await page.clock.fastForward(31000);
     await reconnect.waitFor();
@@ -300,10 +302,19 @@ const { chromium } = require('playwright');
     });
     await reconnect.click();
     await retry;
-    await page.evaluate(() => {
-      window.lateReady({ data: JSON.stringify({ type: 'ready', session_id: 'stale-shell' }) });
-      delete window.lateReady;
+    await lateReady.evaluate(callback => {
+      callback({ data: JSON.stringify({ type: 'ready', session_id: 'stale-shell' }) });
     });
+    await lateReady.dispose();
+    assert.equal(
+      await page.evaluate(async () => {
+        const { state } = await import('/assets/workspace/state.mjs');
+        const tab = state.tabs.get(state.current);
+        return tab.status === 'Connecting' && tab.sessionId === null;
+      }),
+      true,
+      'a stale ready callback cannot attach a shell to the new attempt'
+    );
     assert.ok(await files.isDisabled());
     sessions[3].send(JSON.stringify({ type: 'ready', session_id: 'fixture-shell-4' }));
     await page.locator('#tabs').getByText('Connected', { exact: true }).waitFor();
