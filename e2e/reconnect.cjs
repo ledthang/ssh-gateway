@@ -287,9 +287,8 @@ const { chromium } = require('playwright');
     const lateReady = await page.waitForFunction(async () => {
       const { state } = await import('/assets/workspace/state.mjs');
       const tab = state.tabs.get(state.current);
-      return tab?.ws.readyState === WebSocket.OPEN && typeof tab.ws.onmessage === 'function'
-        ? tab.ws.onmessage
-        : false;
+      if (tab?.ws.readyState !== WebSocket.OPEN || typeof tab.ws.onmessage !== 'function') return false;
+      return tab.ws.onmessage;
     });
     assert.equal(await lateReady.evaluate(callback => typeof callback), 'function');
     await page.keyboard.type('discard-before-ready');
