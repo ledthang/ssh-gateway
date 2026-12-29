@@ -1,4 +1,4 @@
-FROM python:3.13-alpine@sha256:b47659d21a60135f52f162f9a9234784dcef99bdbaf6cd57c8486bfd0eddb29d
+FROM python:3.15-alpine@sha256:13776e2caf0d34b5e76aedb7cec8682d4912b694e2cfda15ec7391124c1d211b
 
 # Require the patched SQLite library until the pinned base includes the fix.
 # CVE-2026-119586; retain the upstream multi-architecture base digest.
@@ -8,8 +8,12 @@ RUN apk add --no-cache 'busybox>=1.38.0-r12' 'busybox-binsh>=1.38.0-r12' 'ssl_cl
 
 # The worker uses only the standard library. Remove the base image's installer,
 # bundled bootstrap wheel and third-party libraries from the runtime filesystem.
-RUN rm -rf /usr/local/lib/python3.13/site-packages /usr/local/lib/python3.13/ensurepip \
- && rm -f /usr/local/bin/pip /usr/local/bin/pip3 /usr/local/bin/pip3.13
+RUN set -eu; \
+    stdlib="$(python3 -c 'import sysconfig; print(sysconfig.get_path("stdlib"))')"; \
+    purelib="$(python3 -c 'import sysconfig; print(sysconfig.get_path("purelib"))')"; \
+    platlib="$(python3 -c 'import sysconfig; print(sysconfig.get_path("platlib"))')"; \
+    rm -rf "$purelib" "$platlib" "$stdlib/ensurepip"; \
+    rm -f /usr/local/bin/pip /usr/local/bin/pip3 /usr/local/bin/pip3.*
 
 ARG BUILD_REVISION=""
 LABEL org.opencontainers.image.revision=$BUILD_REVISION
