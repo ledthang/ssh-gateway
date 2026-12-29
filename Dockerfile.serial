@@ -8,8 +8,12 @@ RUN apk add --no-cache 'busybox>=1.38.0-r12' 'busybox-binsh>=1.38.0-r12' 'ssl_cl
 
 # The worker uses only the standard library. Remove the base image's installer,
 # bundled bootstrap wheel and third-party libraries from the runtime filesystem.
-RUN rm -rf /usr/local/lib/python3.13/site-packages /usr/local/lib/python3.13/ensurepip \
- && rm -f /usr/local/bin/pip /usr/local/bin/pip3 /usr/local/bin/pip3.13
+RUN set -eu; \
+    stdlib="$(python3 -c 'import sysconfig; print(sysconfig.get_path("stdlib"))')"; \
+    purelib="$(python3 -c 'import sysconfig; print(sysconfig.get_path("purelib"))')"; \
+    platlib="$(python3 -c 'import sysconfig; print(sysconfig.get_path("platlib"))')"; \
+    rm -rf "$purelib" "$platlib" "$stdlib/ensurepip"; \
+    rm -f /usr/local/bin/pip /usr/local/bin/pip3 /usr/local/bin/pip3.*
 
 ARG BUILD_REVISION=""
 LABEL org.opencontainers.image.revision=$BUILD_REVISION
