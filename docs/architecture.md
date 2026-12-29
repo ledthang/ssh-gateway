@@ -12,14 +12,17 @@ src/
   core/                      SQLite schema/migrations, validation, authorization
   auth/identity.js           Users, groups, keys, sessions and CSRF
   access/requests.js         Temporary-access request inbox
+  access/policy.js           Agent grants, leases and per-account command policy
+  access/revocation.js       Shared API-key revocation records (runtime and offline)
   ssh/                       Managed credentials, verified transport, workspace,
                              SFTP and telemetry
   approval/                  Versioned policy, provider transport, verdict parser,
-                             Discord integration
+                             owner decisions, Discord integration
   services/                  Command execution, console, host lifecycle,
-                             Discord decision bridge
+                             administration read model, Discord decision bridge
   http/                      Web/MCP listeners, admin/settings handlers,
-                             response helpers and exact asset manifest
+                             response helpers, exact API route table and
+                             exact asset manifest
 public/assets/
   shared/                    Auth, dialogs, DOM helpers
   workspace/                 State, explorer, terminal, file controller,
@@ -37,7 +40,7 @@ docs/                        Operator and developer documentation
 
 The composition root constructs SQLite storage, account auth, authorization, managed SSH, request inbox, execution services, HTTP and Discord integration. Dependencies are passed explicitly; the transport does not own policy. No general-purpose DI framework.
 
-- Web listener authenticates sessions or scoped keys, checks same-origin/CSRF on mutations, then dispatches by route and scope. Admin actions remain server-authorized, never authorized by the UI.
+- Web listener authenticates sessions or scoped keys, checks same-origin/CSRF on mutations, then dispatches by route and scope. Admin actions remain server-authorized, never authorized by the UI. `src/http/admin.js` only maps administrative routes to their owning domain module; it holds no SQL. It receives a frozen principal (`principalOf` in `src/core/principal.js`) whose `userId` and `session` fields carry authority; its `name` is the audit attribution only and is never parsed back into an identity.
 - MCP listener accepts only scoped account-owned bearer credentials, validates before and after body read, and exposes only MCP/health routes. It cannot serve Web assets or terminal upgrades.
 - Core authorization resolves live principal, account/group assignment, identity and host enabled state, key execution mode, lease and distinct human approver for command approval. Revocation invalidates dependent state.
 - Execution validates exact command bytes, checks policy and lease, reserves a job, then uses the bounded local worker queue. AI/Discord decisions bind to the immutable request and are revalidated before dispatch. Local SSH processes run with pinned host keys.
@@ -50,11 +53,11 @@ SQLite WAL database contains host/account records, principals, grants, leases, j
 
 ## UI composition
 
-HTML pages contain markup; native modules import shared DOM/auth/dialog primitives and domain-specific state. Page entry points initialize UI. The file controller owns session/path/generation and workflow state, file-model handles pure path/selection helpers, file-view renders controls and rows without executing SSH, and file-requests owns per-session in-flight requests. The Web listener serves only exact manifest paths; self-only script CSP prohibits inline scripts. Stylesheets preserve ordered design-system and feature layers. See [DESIGN.md](../DESIGN.md) for the current UX contract.
+HTML pages contain markup; native modules import shared DOM/auth/dialog primitives and domain-specific state. Page entry points initialize UI. The file controller owns session/path/generation and workflow state, file-model handles pure path/selection helpers, file-view renders controls and rows without executing SSH, and file-requests owns per-session in-flight requests. Workspace feature modules reach the shell only through hooks registered in `state.mjs` (only `main.mjs` imports `shell.mjs`), and request series use `shared/latest.mjs` so a superseded response is discarded. The Web listener serves only exact manifest paths; self-only script CSP prohibits inline scripts. Stylesheets preserve ordered design-system and feature layers. See [DESIGN.md](../DESIGN.md) for the current UX contract.
 
 ## Extending safely
 
-Add service logic to the owning domain, transport mapping to HTTP, and a unit/behavior test at the same boundary. Keep SQL mutations transactional when they affect permissions or audit. Never introduce a second independent authorization path. Add new browser assets explicitly to the manifest and syntax/lint checks. Maintain the canonical documentation and [security gate](release-readiness.md).
+Add service logic to the owning domain, transport mapping to HTTP, and a unit/behavior test at the same boundary. Keep SQL mutations transactional when they affect permissions or audit. All DDL lives in `src/core/schema.js`; modules never create or alter tables. Change the schema by appending a numbered step to `MIGRATIONS` (never edit or reorder a released step) and extend `test/schema.test.js`. Step 1 is the pre-versioning baseline and is the only step that probes existing columns. Work that must happen on every start, such as interrupting uncertain jobs, belongs in `openStorage` or the owning module, not in a migration. Use the shared `transaction(db, work)` helper from `src/core/sql.js` (re-exported by `src/core/storage.js`) (or `storage.transaction`); it nests through savepoints, so services can call each other inside one transaction. `openStorage` hands out a guarded database handle (`guard` in `src/core/sql.js`); use it, never a raw `DatabaseSync`, so every statement passes one gate. Work must be a synchronous function: async functions are refused before they run, and if work returns a promise the transaction fails and every statement on that database is refused until the promise settles. Keep network and password hashing outside it. If a statement fails and SQLite has discarded the transaction, every later statement in that work is refused and the outermost call fails with the original error, even when work catches it. Never introduce a second independent authorization path: human terminal, file and console access to an SSH identity go through `humanAccess` in `src/core/authorization.js` (live credential, identity capability, enabled target, host trust and storage health), and features such as the administrator-only console only add gates on top of it. Non-interactive SSH commands (console and MCP jobs) start through `runCommand` in `src/ssh/command.js`; callers keep their own job state and rechecks, while the runner terminates its process group on a callback failure or deadline and cleans up credentials after exit. Register every new API path in `src/http/routes.js` with its gate scope, control tier and denial-audit field; unregistered paths return 404 and a handler-authorized route (`scope: null`) is denied if it falls through to the generic gate. Add new browser assets explicitly to the manifest and syntax/lint checks. Maintain the canonical documentation and [security gate](release-readiness.md).
 
 ## Local serial transport foundation
 

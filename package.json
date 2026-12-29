@@ -1,6 +1,6 @@
 {
   "name": "ssh-gateway",
-  "version": "0.7.2",
+  "version": "0.8.0",
   "private": true,
   "license": "MIT",
   "repository": {
@@ -18,18 +18,22 @@
   "scripts": {
     "start": "node server.js",
     "test": "node --test",
+    "test:coverage": "node --experimental-test-coverage --test-coverage-include=\"src/**/*.js\" --test",
     "check": "node scripts/check-syntax.js",
     "reset-admin": "node bin/reset-admin.js",
-    "lint": "eslint \"*.js\" \"src/**/*.js\" \"public/**/*.mjs\" \"scripts/*.js\" \"bin/*.js\" \"test/*.js\" \"e2e/*.cjs\" --max-warnings 0"
+    "lint": "eslint \"*.js\" \"src/**/*.js\" \"public/**/*.mjs\" \"scripts/*.js\" \"bin/*.js\" \"test/*.js\" \"e2e/*.cjs\" --max-warnings 0",
+    "format": "prettier --write \"*.{js,mjs}\" \"{src,bin,scripts,test}/**/*.js\" \"e2e/*.cjs\" \"public/**/*.{mjs,css}\"",
+    "format:check": "prettier --check \"*.{js,mjs}\" \"{src,bin,scripts,test}/**/*.js\" \"e2e/*.cjs\" \"public/**/*.{mjs,css}\""
   },
   "dependencies": {
     "@xterm/addon-fit": "0.11.0",
     "@xterm/xterm": "6.0.0",
     "qrcode-generator": "2.0.4",
-    "ssh2": "1.17.0",
-    "ws": "8.23.2"
+    "ssh2": "2.0.0",
+    "ws": "8.23.4"
   },
   "devDependencies": {
-    "eslint": "10.17.0"
+    "eslint": "10.17.0",
+    "prettier": "3.10.3"
   }
 }

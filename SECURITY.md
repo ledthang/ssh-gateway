@@ -55,15 +55,17 @@ The inbox projection is read-only. GET and POST `/api/access-requests` list and 
 
 A valid agent credential and enabled identity assignment are prerequisites. Temporary access also requires a live lease; explicitly granted standing access is non-root and one-shot human-approved. Command approval never creates access. A hard denial takes precedence over the
 built-in exact read-only rules, the optional reviewer and human approvals.
-Commands containing ASCII control characters are rejected. Compound commands require human approval by default. The only built-in exception
+Commands containing control, format (including bidirectional and zero-width), separator or unpaired surrogate characters are rejected, so an approver sees the exact executed text. Compound commands require human approval by default. The only built-in exception
 is the explicit COMPOUND_POSIX_DIAGNOSTICS target in [command approval](docs/approval.md).
 It permits two to eight exact diagnostic operations joined by spaced `&&` for
-temporary non-root, non-manual access. This affects every eligible agent on that
-identity independently of AI review mode. Shadow observations cannot authorize jobs.
-The operator must trust the remote POSIX shell, startup files, aliases, functions,
-PATH and executables. Matching syntax does not verify their effects. Recheck these
-assumptions after host changes and remove the setting before reusing a destination.
-A failing operation may stop later operations without undoing earlier ones. An eligible human host owner may opt to reuse eligible temporary approval for the exact command on that lease, up to its expiry.
+temporary non-root, non-manual access. Each leaf must pass the built-in classifier
+and exact denial policy; adding a leaf denial revokes matching built-in chains.
+This affects every eligible agent on that identity independently of AI review mode.
+Shadow observations cannot authorize jobs. The operator must trust the remote POSIX
+shell, startup files, aliases, functions, PATH and executables. Matching syntax
+does not verify their effects. Recheck these assumptions after host changes and
+remove the setting before reusing a destination. A failing operation may stop
+later operations without undoing earlier ones. An eligible human host owner may opt to reuse eligible temporary approval for the exact command on that lease, up to its expiry.
 
 A human administrator with a browser session and CSRF token can set or remove an
 exact deny with `POST /api/command-policy/deny` and the JSON fields `agent_id`,
@@ -104,7 +106,7 @@ This is a single-process, single-volume gateway, not a hardened bastion or a dis
 
 ## Administrator MFA
 
-Browser sign-in requests a factor prompt after password verification. A 202 response confirms the password for an enrolled account but grants no session, token or permission. This reveals first-factor validity to someone who supplies a correct password. Both submissions incur login rate limits and the second submission verifies the password again. OTP failures count toward lockout. The browser generates enrollment QR codes locally. Recovery downloads and clipboard copies are plaintext.
+Browser sign-in requests a factor prompt after password verification. A 202 response confirms the password for an enrolled account but grants no session, token or permission. This reveals first-factor validity to someone who supplies a correct password. Both submissions incur login rate limits and the second submission verifies the password again. OTP failures count toward lockout. Eight failures within 15 minutes lock a username for unknown browsers. A browser that previously signed in holds an HttpOnly device cookie (30 days, at most 16 per username) with its own counter, so failures elsewhere cannot lock the account out of it and its successes do not reset the shared counter. A new or cleared browser can still be locked out, and the process-wide limit of 120 attempts per minute remains shared by all clients. Device cookies grant no authority beyond a separate counter. The browser generates enrollment QR codes locally. Recovery downloads and clipboard copies are plaintext.
 
 TOTP uses RFC 6238 (SHA-1, 30-second steps, six digits), bounded drift and an atomic last-step check to reject replay. Secrets are encrypted using the SSH storage master key with per-user domain binding. Enrollment requires a current human session and password confirmation, is time-limited and invalidates prior sessions. Eight random 128-bit one-time recovery codes are hashed in SQLite and shown once. Login rate limits apply to password and OTP failures. `REQUIRE_ADMIN_MFA=true` restricts unenrolled administrators and administrator-owned credentials; existing enrolled users always require a factor. Host-only offline reset can explicitly clear the factor for a confirmed enabled human account, so host filesystem access is a trusted recovery boundary. Named recovery never changes role, grants or ownership; it revokes selected-account credentials and Discord approval links and records an audit event in the same transaction. A persistent enrollment gate restricts a recovered account until password change and successful new MFA enrollment; the gate is cleared in the enrollment transaction. The legacy administrator path cannot promote a non-admin account. Stop all gateway instances before recovery; the CLI cannot prove exclusive runtime access or undo detached remote effects. TOTP is not phishing-resistant; passkeys and SSO are not implemented.
 
@@ -118,11 +120,11 @@ Host destination changes with existing accounts are rejected. Archival is irreve
 
 Command admission now limits outstanding work globally (500 jobs including cancelling) and across all agents (300 new requests/minute), in addition to per-agent limits. The local operator can export and prune audit rows older than a chosen minimum 30-day period; exclusive, synced export precedes transactional deletion. This is not tamper-evident logging and does not bound long-term job-history storage.
 
-Console jobs are bound to the exact initiating credential and live administrator role; old results are revoked at restart. SSH host trust is evaluated through a common fail-closed snapshot for PTY/SFTP and command execution, rejecting matching markers and unsupported key formats rather than ignoring them. Disable affected resources to revoke existing connections before changing trust files.
+Console jobs are bound to the exact initiating credential and live administrator role; old results are revoked at restart. The console reuses the same human SSH access check as the terminal for admission, each output chunk and each result read, so it is not an independent authorization path. It shares the SSH process runner with MCP command execution but does not apply command policy or approval. SSH host trust is evaluated through a common fail-closed snapshot for PTY/SFTP and command execution, rejecting matching markers and unsupported key formats rather than ignoring them. Disable affected resources to revoke existing connections before changing trust files.
 
 Terminal history retention limits logical payload and metadata; audit evidence is preserved and new command admission fails closed on pressure. Reserved Web request slots prioritize status and revocation; two final slots on each HTTP listener protect authenticated SFTP or MCP cancellation from ordinary request pressure. MCP overflow requests are authenticated before a 2 KiB, five-second body parse, and only cancellation may dispatch. Web cancellation uses the same body/deadline limits and existing session, CSRF and transfer ownership checks. Disk quotas, external monitoring and deployment validation remain necessary.
 
-Workspace terminal handshakes and independent SFTP operations are cancelled on explicit account, identity and key revocation, and terminal output is guarded by live authorization. Remote side effects already delivered cannot be undone. Discord cleanup does not require historical executable payload; individual retirement errors do not block unrelated messages. Workspace and management audit events identify the initiating user or scoped key.
+Workspace terminal handshakes and independent SFTP operations are cancelled on explicit account, identity and key revocation, and terminal output is guarded by live authorization. Explicit revocation closes the terminal immediately; to keep bulk output off the SQLite hot path, output may reuse a successful authorization verdict for up to 250 ms, so other state changes (for example credential expiry) can let that much output through before the session closes. Input is checked on every message. Remote side effects already delivered cannot be undone. Discord cleanup does not require historical executable payload; individual retirement errors do not block unrelated messages. Workspace and management audit events identify the initiating user or scoped key.
 
 Temporary human decisions and cached approvals retain their approver identity, are rechecked at dispatch, and cannot regain authority after approver revocation. Temporary results require the original live lease; a new lease cannot revive old results. Historical result access from before the provenance migration is revoked.
 

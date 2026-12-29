@@ -1,70 +1,388 @@
 /* Keep tables readable on narrow screens; scroll the table, not the page. */
-.admin-content #userList table,.admin-content #groupsList table,.admin-content #userGrants table,.admin-content #keysList table{min-width:560px} .admin-content .scope-options input[type=checkbox]{min-width:0;max-width:15px;flex:none} .scope-options.wide{grid-column:1/-1} .admin-content .form-grid button[type=submit],.admin-content .form-grid button:not([type]){justify-self:start} .admin-content #apiKeyForm .scope-options{margin-top:5px} .admin-content #userList td,.admin-content #groupsList td,.admin-content #userGrants td,.admin-content #keysList td{overflow-wrap:normal} .tab button{max-width:225px}
-@media(max-width:760px){.admin-content #userList,.admin-content #groupsList,.admin-content #userGrants,.admin-content #keysList{overflow-x:auto}.admin-content .form-grid{gap:8px}}
-
-.ssh-setup{margin-top:18px;border-top:1px solid var(--border);padding-top:16px;max-width:840px;display:grid;gap:12px}.ssh-setup textarea{width:100%;background:var(--terminal);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:9px;font:12px/1.5 ui-monospace,monospace;resize:vertical}.ssh-setup #pinStep{display:grid;gap:8px;padding:12px 0;border-top:1px solid var(--border);border-bottom:1px solid var(--border)}.ssh-setup #scanResult{white-space:pre-wrap;overflow-wrap:anywhere}.ssh-setup .setup-error{color:var(--danger)}.ssh-setup textarea:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-
-/* Long SSH fingerprints and setup commands must not determine grid track width. */
-.ssh-setup{grid-template-columns:minmax(0,1fr);min-width:0;width:100%}
-.ssh-setup #pinStep{grid-template-columns:minmax(0,1fr);min-width:0}
-.ssh-setup>*,
-.ssh-setup .line>*{min-width:0;max-width:100%}
-.ssh-setup #setupTitle,.ssh-setup #pinnedFingerprint,.ssh-setup #scanResult,.ssh-setup .description{overflow-wrap:anywhere}
-.ssh-setup textarea{min-width:0;max-width:100%}
-.ssh-setup #setupTitle{flex:1 1 180px}
-@media(max-width:760px){.admin-layout{grid-template-columns:minmax(0,1fr)}}
-
-/* Resource-first management console. Forms live in dialogs, not list pages. */
-.admin-content{padding:28px 32px;max-width:1400px}
-.admin-page .admin-layout{grid-template-columns:224px minmax(0,1fr)}
-.admin-page .admin-nav{padding:14px 12px;gap:18px;max-height:calc(100dvh - 48px);overflow:auto}
-.nav-group{display:grid;gap:3px;min-width:0}
-.nav-label{color:var(--muted);font-size:11px;padding:0 10px 5px;font-weight:600}
-.admin-nav .workspace-link{display:flex;justify-content:space-between;align-items:center;padding:8px 10px;border:1px solid var(--border);border-radius:4px}
-.admin-nav button{display:flex;align-items:center;justify-content:space-between;gap:6px;width:100%;min-height:34px;text-align:left;white-space:normal}
-#pendingCount{font-variant-numeric:tabular-nums;color:var(--text);font-size:12px}
-.page-heading{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;margin-bottom:20px;flex-wrap:wrap}
-.page-heading h2{font-size:24px;line-height:1.3;font-weight:650}
-.page-heading .description{margin:6px 0 0}
-#pageActions{justify-content:flex-end}
-.list-toolbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px;min-width:0}
-.search-label{flex:0 1 300px;min-width:0}.search-label input{width:100%;min-width:0}
-#resultCount{margin-left:auto;font-variant-numeric:tabular-nums}
-.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
-.admin-content #tables section,.admin-content #identityTables section{padding:0;margin:0;border:0}
-.admin-content #identityTables section>div,.admin-content #tables .table-scroll{margin:0;border:1px solid var(--border);border-radius:4px;overflow:auto}
-.admin-content td,.admin-content th{padding:11px 14px}
-.admin-content td:last-child{white-space:normal}.admin-content tr:last-child td{border-bottom:0}
-.admin-content .empty-row{padding:28px 14px;color:var(--muted)}
-.admin-content .table-scroll table{min-width:450px}
-.admin-content #ownerFilter select{min-width:150px}
-.admin-editor,.admin-setup-dialog{width:min(520px,calc(100vw - 24px));padding:22px}
-.admin-setup-dialog{width:min(720px,calc(100vw - 24px))}
-.dialog-heading{display:flex;gap:12px;align-items:center;justify-content:space-between;margin-bottom:10px}
-.dialog-heading h2{margin:0;min-width:0;overflow-wrap:anywhere}
-.admin-editor form{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;align-items:stretch;margin:0}
-.admin-editor form>.field,.admin-editor form>input,.admin-editor form>select{min-width:0;width:100%;max-width:none}
-.admin-editor form>button{justify-self:end;margin-top:5px}
-.admin-editor input[type=checkbox]{width:15px;min-height:15px}
-.admin-editor .scope-options{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));min-width:0}
-.admin-editor .row-action-list{display:grid;gap:8px;align-items:stretch}
-.admin-editor .row-action-list button{text-align:left;white-space:normal}
-.admin-setup-dialog .ssh-setup{border:0;padding:0;margin:0;max-width:none}
-.admin-setup-dialog .ssh-setup h3{font-size:16px}
-.admin-setup-dialog .ssh-setup .description{margin:0;overflow-wrap:anywhere}
-.admin-setup-dialog .ssh-setup textarea{min-height:140px}
-@media(max-width:760px){
- .admin-page .admin-layout{grid-template-columns:minmax(0,1fr)}
- .admin-page .admin-nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;max-height:none;padding:12px}
- .admin-page .admin-nav .workspace-link{grid-column:1/-1}
- .admin-page .admin-nav button{padding:6px 8px}
- .admin-content{padding:16px}
- .page-heading{margin-bottom:14px;gap:10px}.page-heading h2{font-size:21px}
- #pageActions{justify-content:flex-start}
- .search-label{flex:1 1 180px}
- .admin-editor,.admin-setup-dialog{padding:14px}
+.admin-content #userList table,
+.admin-content #groupsList table,
+.admin-content #userGrants table,
+.admin-content #keysList table {
+  min-width: 560px;
+}
+.admin-content .scope-options input[type='checkbox'] {
+  min-width: 0;
+  max-width: 15px;
+  flex: none;
+}
+.scope-options.wide {
+  grid-column: 1/-1;
+}
+.admin-content .form-grid button[type='submit'],
+.admin-content .form-grid button:not([type]) {
+  justify-self: start;
+}
+.admin-content #apiKeyForm .scope-options {
+  margin-top: 5px;
+}
+.admin-content #userList td,
+.admin-content #groupsList td,
+.admin-content #userGrants td,
+.admin-content #keysList td {
+  overflow-wrap: normal;
+}
+.tab button {
+  max-width: 225px;
+}
+@media (max-width: 760px) {
+  .admin-content #userList,
+  .admin-content #groupsList,
+  .admin-content #userGrants,
+  .admin-content #keysList {
+    overflow-x: auto;
+  }
+  .admin-content .form-grid {
+    gap: 8px;
+  }
 }
 
-.mobile-nav{display:none}
-@media(max-width:760px){.admin-page .admin-nav{display:flex;flex-direction:row;align-items:center;flex-wrap:wrap;gap:10px}.admin-page .admin-nav .nav-group{display:none}.admin-page .admin-nav .workspace-link{flex:0 1 auto}.mobile-nav{display:flex;align-items:center;gap:8px;min-width:0;flex:1;font-size:12px;color:var(--muted)}.mobile-nav select{min-width:0;flex:1;width:100%;color:var(--text)}}
+.ssh-setup {
+  margin-top: 18px;
+  border-top: 1px solid var(--border);
+  padding-top: 16px;
+  max-width: 840px;
+  display: grid;
+  gap: 12px;
+}
+.ssh-setup textarea {
+  width: 100%;
+  background: var(--terminal);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 9px;
+  font:
+    12px/1.5 ui-monospace,
+    monospace;
+  resize: vertical;
+}
+.ssh-setup #pinStep {
+  display: grid;
+  gap: 8px;
+  padding: 12px 0;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+.ssh-setup #scanResult {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.ssh-setup .setup-error {
+  color: var(--danger);
+}
+.ssh-setup textarea:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
 
+/* Long SSH fingerprints and setup commands must not determine grid track width. */
+.ssh-setup {
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  width: 100%;
+}
+.ssh-setup #pinStep {
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+}
+.ssh-setup > *,
+.ssh-setup .line > * {
+  min-width: 0;
+  max-width: 100%;
+}
+.ssh-setup #setupTitle,
+.ssh-setup #pinnedFingerprint,
+.ssh-setup #scanResult,
+.ssh-setup .description {
+  overflow-wrap: anywhere;
+}
+.ssh-setup textarea {
+  min-width: 0;
+  max-width: 100%;
+}
+.ssh-setup #setupTitle {
+  flex: 1 1 180px;
+}
+@media (max-width: 760px) {
+  .admin-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Resource-first management console. Forms live in dialogs, not list pages. */
+.admin-content {
+  padding: 28px 32px;
+  max-width: 1400px;
+}
+.admin-page .admin-layout {
+  grid-template-columns: 224px minmax(0, 1fr);
+}
+.admin-page .admin-nav {
+  padding: 14px 12px;
+  gap: 18px;
+  max-height: calc(100dvh - 48px);
+  overflow: auto;
+}
+.nav-group {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.nav-label {
+  color: var(--muted);
+  font-size: 11px;
+  padding: 0 10px 5px;
+  font-weight: 600;
+}
+.admin-nav .workspace-link {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+.admin-nav button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+  min-height: 34px;
+  text-align: left;
+  white-space: normal;
+}
+#pendingCount {
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+  font-size: 12px;
+}
+.page-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+  margin-bottom: 20px;
+  flex-wrap: wrap;
+}
+.page-heading h2 {
+  font-size: 24px;
+  line-height: 1.3;
+  font-weight: 650;
+}
+.page-heading .description {
+  margin: 6px 0 0;
+}
+#pageActions {
+  justify-content: flex-end;
+}
+.list-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+  min-width: 0;
+}
+.search-label {
+  flex: 0 1 300px;
+  min-width: 0;
+}
+.search-label input {
+  width: 100%;
+  min-width: 0;
+}
+#resultCount {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.admin-content #tables section,
+.admin-content #identityTables section {
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+.admin-content #identityTables section > div,
+.admin-content #tables .table-scroll {
+  margin: 0;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  overflow: auto;
+}
+.admin-content td,
+.admin-content th {
+  padding: 11px 14px;
+}
+.admin-content td:last-child {
+  white-space: normal;
+}
+.admin-content tr:last-child td {
+  border-bottom: 0;
+}
+.admin-content .empty-row {
+  padding: 28px 14px;
+  color: var(--muted);
+}
+.admin-content .table-scroll table {
+  min-width: 450px;
+}
+.admin-content #ownerFilter select {
+  min-width: 150px;
+}
+.admin-editor,
+.admin-setup-dialog {
+  width: min(520px, calc(100vw - 24px));
+  padding: 22px;
+}
+.admin-setup-dialog {
+  width: min(720px, calc(100vw - 24px));
+}
+.dialog-heading {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+.dialog-heading h2 {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.admin-editor form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  align-items: stretch;
+  margin: 0;
+}
+.admin-editor form > .field,
+.admin-editor form > input,
+.admin-editor form > select {
+  min-width: 0;
+  width: 100%;
+  max-width: none;
+}
+.admin-editor form > button {
+  justify-self: end;
+  margin-top: 5px;
+}
+.admin-editor input[type='checkbox'] {
+  width: 15px;
+  min-height: 15px;
+}
+.admin-editor .scope-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  min-width: 0;
+}
+.admin-editor .row-action-list {
+  display: grid;
+  gap: 8px;
+  align-items: stretch;
+}
+.admin-editor .row-action-list button {
+  text-align: left;
+  white-space: normal;
+}
+.admin-setup-dialog .ssh-setup {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  max-width: none;
+}
+.admin-setup-dialog .ssh-setup h3 {
+  font-size: 16px;
+}
+.admin-setup-dialog .ssh-setup .description {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.admin-setup-dialog .ssh-setup textarea {
+  min-height: 140px;
+}
+@media (max-width: 760px) {
+  .admin-page .admin-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .admin-page .admin-nav {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+    max-height: none;
+    padding: 12px;
+  }
+  .admin-page .admin-nav .workspace-link {
+    grid-column: 1/-1;
+  }
+  .admin-page .admin-nav button {
+    padding: 6px 8px;
+  }
+  .admin-content {
+    padding: 16px;
+  }
+  .page-heading {
+    margin-bottom: 14px;
+    gap: 10px;
+  }
+  .page-heading h2 {
+    font-size: 21px;
+  }
+  #pageActions {
+    justify-content: flex-start;
+  }
+  .search-label {
+    flex: 1 1 180px;
+  }
+  .admin-editor,
+  .admin-setup-dialog {
+    padding: 14px;
+  }
+}
+
+.mobile-nav {
+  display: none;
+}
+@media (max-width: 760px) {
+  .admin-page .admin-nav {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .admin-page .admin-nav .nav-group {
+    display: none;
+  }
+  .admin-page .admin-nav .workspace-link {
+    flex: 0 1 auto;
+  }
+  .mobile-nav {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    flex: 1;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .mobile-nav select {
+    min-width: 0;
+    flex: 1;
+    width: 100%;
+    color: var(--text);
+  }
+}

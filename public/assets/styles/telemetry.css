@@ -1,17 +1,130 @@
 /* Session telemetry is flat, compact, scrollable inside the footer. */
-.session-footer{gap:0;padding:0 5px;min-height:31px;overflow:hidden}
-.session-footer #activeSessionInfo{flex:none;max-width:34%;padding:5px 8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.session-footer #sessionEndpoint{display:none}
-.host-metrics{display:flex;align-items:stretch;overflow-x:auto;min-width:0;flex:1;scrollbar-width:thin;align-self:stretch}
-.host-metrics .metric{display:flex;gap:5px;align-items:center;white-space:nowrap;padding:4px 8px;border-left:1px solid var(--border);font-size:11px;font-variant-numeric:tabular-nums;flex:none}
-.host-metrics .metric strong{font-weight:550}
-.session-footer>.grow{min-width:0;flex:0}
-.session-footer #toggleFiles{margin-left:auto}
-.work-split.split-open{grid-template-columns:minmax(0,1fr) 5px minmax(0,var(--file-width,40%))}
-.split-handle{background:var(--panel);cursor:col-resize;touch-action:none;border-left:1px solid var(--border);border-right:1px solid var(--border)}
-.split-handle:hover,.split-handle:focus-visible{background:var(--accent)}
-.work-split [data-pane=files]{border-left:0}
-@media(max-width:760px){.work-split.split-open{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(160px,1fr) minmax(160px,1fr)}.split-handle{display:none}.session-footer #activeSessionInfo{max-width:40%}.host-metrics .metric{padding:4px 6px}}
+.session-footer {
+  gap: 0;
+  padding: 0 5px;
+  min-height: 31px;
+  overflow: hidden;
+}
+.session-footer #activeSessionInfo {
+  flex: none;
+  max-width: 34%;
+  padding: 5px 8px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.session-footer #sessionEndpoint {
+  display: none;
+}
+.host-metrics {
+  display: flex;
+  align-items: stretch;
+  overflow-x: auto;
+  min-width: 0;
+  flex: 1;
+  scrollbar-width: thin;
+  align-self: stretch;
+}
+.host-metrics .metric {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  white-space: nowrap;
+  padding: 4px 8px;
+  border-left: 1px solid var(--border);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+.host-metrics .metric strong {
+  font-weight: 550;
+}
+.session-footer > .grow {
+  min-width: 0;
+  flex: 0;
+}
+.session-footer #toggleFiles {
+  margin-left: auto;
+}
+.work-split.split-open {
+  grid-template-columns: minmax(0, 1fr) 5px minmax(0, var(--file-width, 40%));
+}
+.split-handle {
+  background: var(--panel);
+  cursor: col-resize;
+  touch-action: none;
+  border-left: 1px solid var(--border);
+  border-right: 1px solid var(--border);
+}
+.split-handle:hover,
+.split-handle:focus-visible {
+  background: var(--accent);
+}
+.work-split [data-pane='files'] {
+  border-left: 0;
+}
+@media (max-width: 760px) {
+  .work-split.split-open {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(160px, 1fr) minmax(160px, 1fr);
+  }
+  .split-handle {
+    display: none;
+  }
+  .session-footer #activeSessionInfo {
+    max-width: 40%;
+  }
+  .host-metrics .metric {
+    padding: 4px 6px;
+  }
+}
 
-.resource-row{cursor:pointer}.resource-row .resource-link{font-weight:600}.account-properties{display:grid;border:0!important;overflow:visible!important;max-width:760px}.account-property{display:grid;grid-template-columns:minmax(110px,1fr) minmax(130px,1.4fr) auto;align-items:center;gap:12px;border-bottom:1px solid var(--border);padding:12px 0;min-height:46px}.account-property>span{color:var(--muted);font-size:13px}.account-property>strong{font-weight:500;overflow-wrap:anywhere}.account-property>button{justify-self:end}.account-property:last-child{border-bottom:0}#accountTypeHint{margin:0;font-size:12px;grid-column:1/-1}@media(max-width:760px){.account-property{grid-template-columns:minmax(75px,1fr) minmax(90px,1fr) auto;gap:7px}.account-property>button{font-size:12px}}
-
+.resource-row {
+  cursor: pointer;
+}
+.resource-row .resource-link {
+  font-weight: 600;
+}
+.account-properties {
+  display: grid;
+  border: 0 !important;
+  overflow: visible !important;
+  max-width: 760px;
+}
+.account-property {
+  display: grid;
+  grid-template-columns: minmax(110px, 1fr) minmax(130px, 1.4fr) auto;
+  align-items: center;
+  gap: 12px;
+  border-bottom: 1px solid var(--border);
+  padding: 12px 0;
+  min-height: 46px;
+}
+.account-property > span {
+  color: var(--muted);
+  font-size: 13px;
+}
+.account-property > strong {
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.account-property > button {
+  justify-self: end;
+}
+.account-property:last-child {
+  border-bottom: 0;
+}
+#accountTypeHint {
+  margin: 0;
+  font-size: 12px;
+  grid-column: 1/-1;
+}
+@media (max-width: 760px) {
+  .account-property {
+    grid-template-columns: minmax(75px, 1fr) minmax(90px, 1fr) auto;
+    gap: 7px;
+  }
+  .account-property > button {
+    font-size: 12px;
+  }
+}
