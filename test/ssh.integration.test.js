@@ -119,6 +119,77 @@ test('real SSH: agent grant + lease + MCP command execution', { skip: !enabled }
     }
     assert.equal(finished.status, 'completed');
     assert.match(finished.stdout.trim(), /^[^\r\n]+\r?\n\/[^\r\n]*$/);
+    const previous = process.env.COMPOUND_POSIX_DIAGNOSTICS;
+    const previousShadow = process.env.COMPOUND_SHADOW_SHELL;
+    try {
+      delete process.env.COMPOUND_SHADOW_SHELL;
+      const pending = async command => {
+        const job = await call('execute', { identity_id: i, command });
+        assert.equal(job.status, 'pending_approval');
+        await call('cancel_job', { job_id: job.job_id });
+      };
+      const setDeny = enabled =>
+        adminAPI('POST', '/api/command-policy/deny', {
+          agent_id: a.id,
+          identity_id: i,
+          command: 'whoami',
+          enabled
+        });
+      process.env.COMPOUND_POSIX_DIAGNOSTICS = JSON.stringify([
+        i + 1,
+        'testoperator',
+        '127.0.0.1',
+        Number(process.env.TEST_SSH_PORT)
+      ]);
+      await pending('pwd && whoami');
+      process.env.COMPOUND_POSIX_DIAGNOSTICS = JSON.stringify([
+        i,
+        'testoperator',
+        '127.0.0.1',
+        Number(process.env.TEST_SSH_PORT)
+      ]);
+      await pending('pwd && systemctl is-enabled example.service');
+      await pending('pwd && whoami | wc -c');
+      await pending('pwd && date');
+      process.env.COMPOUND_SHADOW_SHELL = 'posix-sh';
+      await pending('pwd && whoami');
+      delete process.env.COMPOUND_SHADOW_SHELL;
+      setDeny(true);
+      const denied = await fetch(url, {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + a.token, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: ++rid,
+          method: 'tools/call',
+          params: { name: 'execute', arguments: { identity_id: i, command: 'whoami && uname -r' } }
+        })
+      });
+      assert.match(JSON.stringify((await denied.json()).result), /Command denied by policy/);
+      setDeny(false);
+      const direct = await call('execute', { identity_id: i, command: 'whoami && uname -r' });
+      assert.equal(direct.status, 'queued');
+      let result;
+      for (let n = 0; n < 70; n++) {
+        result = await call('get_job', { job_id: direct.job_id });
+        if (!['queued', 'running'].includes(result.status)) break;
+        await new Promise(r => setTimeout(r, 100));
+      }
+      assert.equal(result.status, 'completed');
+      assert.match(result.stdout.trim(), /^testoperator\r?\n[^\r\n]+$/);
+      const stored = () => db.prepare('SELECT approval_source,result_revoked FROM jobs WHERE id=?').get(direct.job_id);
+      assert.equal(stored().approval_source, 'built_in');
+      assert.equal(stored().result_revoked, 0);
+      setDeny(true);
+      assert.equal(stored().result_revoked, 1);
+      setDeny(false);
+      assert.equal(stored().result_revoked, 1, 'removing a leaf deny must not revive a built-in chain approval');
+    } finally {
+      if (previous === undefined) delete process.env.COMPOUND_POSIX_DIAGNOSTICS;
+      else process.env.COMPOUND_POSIX_DIAGNOSTICS = previous;
+      if (previousShadow === undefined) delete process.env.COMPOUND_SHADOW_SHELL;
+      else process.env.COMPOUND_SHADOW_SHELL = previousShadow;
+    }
     // Confirm cancellation of a real long-running SSH command.
     const slow = await call('execute', { identity_id: i, command: 'sleep 20' });
     assert.equal(slow.status, 'pending_approval');

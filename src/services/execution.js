@@ -1,6 +1,7 @@
 'use strict';
 const { performance } = require('node:perf_hooks');
 const approval = require('../approval/policy');
+const { diagnosticLeaves } = require('../approval/analyzer');
 const { runCommand } = require('../ssh/command');
 const { createOutput, boundedAppend } = require('../ssh/output');
 const { storageError } = require('../http/control');
@@ -152,6 +153,23 @@ function createExecution({
   }
   function manualApproval(agent, identity) {
     return !!one('SELECT 1 FROM manual_command_approval WHERE agent_id=? AND identity_id=?', agent, identity);
+  }
+  // Independent of shadow observations: only an explicitly opted-in target.
+  // Recheck exact leaf denials as well as the full command's existing denial.
+  function compoundDiagnostic(command, agent, identity, t) {
+    if (
+      !command.includes('&&') ||
+      !t ||
+      t.mode !== 'temporary' ||
+      !t.username ||
+      t.username === 'root' ||
+      process.env.COMPOUND_POSIX_DIAGNOSTICS !== JSON.stringify([identity, t.username, t.address, t.port]) ||
+      process.env.COMPOUND_SHADOW_SHELL
+    )
+      return null;
+    const leaves = diagnosticLeaves(command);
+    if (!leaves || !leaves.every(leaf => classify(leaf, t.username) === 'allow')) return null;
+    return leaves.some(leaf => hardDenied(agent, identity, leaf)) ? 'deny' : 'allow';
   }
   function classify(command, user) {
     if (invalidCommand(command)) return 'deny';
@@ -440,6 +458,8 @@ function createExecution({
       lease = t?.mode === 'temporary' ? activeLease(a, i) : null;
     if (!t || (t.mode === 'temporary' && !lease)) err('Permission or active lease required', 403);
     if (hardDenied(a, i, cmd)) err('Command denied by policy', 403);
+    const compound = compoundDiagnostic(cmd, a, i, t);
+    if (compound === 'deny') err('Command denied by policy', 403);
     const manual = t.mode === 'standing' || manualApproval(a, i);
     const cached =
       !manual &&
@@ -476,7 +496,13 @@ function createExecution({
       reviewOwner(a, i, cached.approval_user, Date.now())
         ? cached
         : null;
-    const source = manual ? null : reusable ? 'remembered' : classify(cmd, t.username) === 'allow' ? 'built_in' : null;
+    const source = manual
+      ? null
+      : reusable
+        ? 'remembered'
+        : classify(cmd, t.username) === 'allow' || compound === 'allow'
+          ? 'built_in'
+          : null;
     const id = uuid(),
       status = source ? 'queued' : 'pending';
     transaction(() => {
@@ -533,6 +559,20 @@ function createExecution({
     }
     if (j.expires <= Date.now()) {
       exec("UPDATE jobs SET status='expired' WHERE id=?", id);
+      return;
+    }
+    const compound = compoundDiagnostic(j.command, j.agent_id, j.identity_id, t);
+    if (
+      compound === 'deny' ||
+      (j.approval_source === 'built_in' &&
+        j.command.includes('&&') &&
+        (j.access_mode !== 'temporary' ||
+          manualApproval(j.agent_id, j.identity_id) ||
+          compound !== 'allow' ||
+          !j.request_binding ||
+          j.request_binding !== requestBinding(j, t)))
+    ) {
+      exec("UPDATE jobs SET status='denied',result_revoked=1 WHERE id=?", id);
       return;
     }
     const external = one('SELECT * FROM discord_decisions WHERE job_id=?', id);

@@ -1,5 +1,6 @@
 'use strict';
 const { createLease } = require('./leases');
+const { diagnosticLeaves } = require('../approval/analyzer');
 
 // Administrative changes to agent access: grants, leases and per-account command
 // policy. HTTP authenticates the principal and gates each route; standing grants
@@ -105,6 +106,17 @@ function createAccessPolicy({
           command
         )
       : [];
+    // A leaf denial also invalidates built-in approvals of that exact leaf in
+    // diagnostic chains. Historical human approvals of other full commands
+    // retain their existing exact-command policy semantics.
+    const compoundJobs = d.enabled
+      ? many(
+          "SELECT id,command FROM jobs WHERE agent_id=? AND identity_id=? AND approval_source='built_in' AND result_revoked=0 AND instr(command,'&&')>0",
+          a,
+          i
+        ).filter(j => diagnosticLeaves(j.command)?.includes(command))
+      : [];
+    const compoundIds = new Set(compoundJobs.map(j => j.id));
     transaction(() => {
       if (d.enabled) {
         exec('INSERT OR IGNORE INTO command_denials(agent_id,identity_id,command_hash) VALUES(?,?,?)', a, i, digest);
@@ -113,10 +125,16 @@ function createAccessPolicy({
       exec('DELETE FROM command_grants WHERE agent_id=? AND identity_id=? AND command_hash=?', a, i, digest);
       for (const j of outstanding)
         exec("UPDATE jobs SET status='denied' WHERE id=? AND status IN ('pending','queued')", j.id);
+      for (const j of compoundJobs)
+        exec(
+          "UPDATE jobs SET result_revoked=1,status=CASE WHEN status IN ('pending','queued') THEN 'denied' ELSE status END WHERE id=?",
+          j.id
+        );
       audit(principal.name, d.enabled ? 'policy.deny.add' : 'policy.deny.remove', a + ':' + i);
     });
     if (d.enabled)
-      for (const [id, p] of running) if (p.a === a && p.i === i && p.command === command) terminate(id, 'revoked');
+      for (const [id, p] of running)
+        if (p.a === a && p.i === i && (p.command === command || compoundIds.has(id))) terminate(id, 'revoked');
     return { ok: true };
   }
 

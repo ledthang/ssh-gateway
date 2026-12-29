@@ -1,6 +1,6 @@
 'use strict';
 
-// Offline only. A match describes syntax, never permission or an executable plan.
+// A match describes syntax, never permission or an executable plan.
 const { candidateShape } = require('./policy');
 const diagnostics = new Map([
   ['uptime', 'uptime'],
@@ -43,4 +43,11 @@ function analyze(command, shell) {
   return operations.length === 1 ? operations[0] : { kind: 'and', operations };
 }
 
-module.exports = { analyze };
+// Only complete chains of exact diagnostic leaves are eligible for built-in policy.
+function diagnosticLeaves(command) {
+  const tree = analyze(command, 'posix-sh');
+  if (tree.kind !== 'and' || !tree.operations.every(op => op.kind === 'diagnostic')) return null;
+  return tree.operations.map(op => command.slice(op.start, op.end));
+}
+
+module.exports = { analyze, diagnosticLeaves };

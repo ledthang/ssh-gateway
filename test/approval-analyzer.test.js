@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { analyze } = require('../src/approval/analyzer');
+const { analyze, diagnosticLeaves } = require('../src/approval/analyzer');
 const parse = command => analyze(command, 'posix-sh');
 const chain = n => Array(n).fill('uptime').join(' && ');
 
@@ -18,6 +18,14 @@ test('tracks complete source spans and ordered shapes without unit names', () =>
   assert.equal(JSON.stringify(mixed).includes('example.service'), false);
   assert.equal(parse('systemctl is-failed ' + 'a'.repeat(64)).kind, 'semantic');
   assert.equal(parse(chain(8)).operations.length, 8);
+});
+
+test('built-in diagnostic leaves require a complete diagnostic-only chain', () => {
+  assert.deepEqual(diagnosticLeaves('pwd && whoami && uname -r'), ['pwd', 'whoami', 'uname -r']);
+  assert.equal(diagnosticLeaves('pwd'), null);
+  assert.equal(diagnosticLeaves('pwd && systemctl is-enabled example.service'), null);
+  assert.equal(diagnosticLeaves('pwd && date'), null);
+  assert.equal(diagnosticLeaves('pwd && whoami | wc -c'), null);
 });
 
 test('unsupported inputs never yield partial operations', () => {
